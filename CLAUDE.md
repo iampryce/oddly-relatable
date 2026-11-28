@@ -53,6 +53,11 @@ The new-style cast was found in the WaveSpeed account history (2026-11-25) and s
 **Waiting on the owner:** WaveSpeed top-up (balance $0.05) and a go for the flat-cap man's parts sheet (about $0.97,
 ceiling $1.50, ~$0.042 per nano-banana 2.1 edit); naming and approving the other candidates.
 
+**Cost options for the parts (2026-11-28, owner not yet decided):** WaveSpeed nano-banana 2.1 edit ~$0.042/image
+(recommended now; same model as the master). Gemini API nano-banana 2.1 ~$0.034/image, Batch about half; no free tier,
+needs Google billing (recommended for the full cast later, ~320 parts). nano-banana is closed and cannot run on RunPod;
+RunPod is for the Wan acting test and a Qwen-Image-Edit side-by-side.
+
 **Next, in order:** (1) parts sheet after the go; owner approves each part; (2) cut parts to transparent and swap them
 into `beat-rebuild`; compare with the target; (3) Rhubarb lip-sync from real audio; (4) acting test with Wan 2.2 Animate
 (needs a GPU top-up and a go); (5) later: land asset-import, variety guard, fix `categories.py`, update
