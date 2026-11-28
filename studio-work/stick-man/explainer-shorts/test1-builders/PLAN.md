@@ -54,3 +54,31 @@ solid fills only, black outlines."
 ## Drift check after the runs (A vs B)
 Per panel and per second of video, score each character 0/1 on: cap shape and colour, hair tufts, blush, eye style, limb
 thickness, hand shape, torso shape, ground shadow. Report the drift count for A and B and the worst frames.
+
+## Prices and alternative routes (read-only research, 2026-11-28; nothing bought, no account made)
+
+### WaveSpeed (the planned route)
+| Model | Price | Source |
+|---|---|---|
+| nano-banana 2.1 edit (sheets) | ~$0.04 + $0.002 per reference image | wavespeed.ai/pricing |
+| Seedance 2.0 i2v / reference-to-video, 480p | ~$0.108-0.216/s (pages disagree) | wavespeed.ai/models/bytedance/seedance-2.0 |
+| Seedance 2.5 i2v, 480p | ~$0.16/s; reference-to-video not confirmed | wavespeed.ai/models/bytedance/seedance-2.5/image-to-video |
+| OpenAI gpt-image-2 / 2.5 / 2.6 (grid; all on our key) | $8 in / $30 out per M image tokens; ~$0.20-0.30 per 1536x1024 high | developers.openai.com/api/docs/pricing |
+
+### Pollo API (docs.pollo.ai), alternative
+| Model | Reference-to-video endpoint | Max refs | Duration | Resolutions | Audio | $/s 480p | $/s 720p |
+|---|---|---|---|---|---|---|---|
+| Seedance 2.5 | not listed on Pollo | - | - | - | - | - | - |
+| Gemini Omni 1.2 Flash | POST /v1/generation/google/gemini-omni-1-2-flash/video (`input.refs`) | 13 (image or video) | 3-15 s (default 5) | 360p, 720p, 1080p, 4K (no 480p) | not stated | n/a | not stated |
+| Wan 3.0 | POST /v1/generation/alibaba/wan-v3-0/video (`input.refs`) | 10 images (22 refs total incl. 5 videos, 5 audios) | 2-30 s (default 5) | 480p, 720p, 1080p | `generateAudio` (default ON: dialogue, music, SFX); voice via audio ref | not stated | not stated |
+| Vidu Q4 Preview | not listed (Q3 Pro is the newest Vidu) | - | - | - | - | - | - |
+| Kling 4.0 | POST /v1/generation/kling-ai/kling-v4/video (`input.refs`) | 10 images (+5 videos, 3 voice refs) | 3-30 s (default 10) | 720p, 1080p (no 480p) | no on/off field; voice via 5-30 s audio ref | n/a | not stated |
+
+Sources: docs.pollo.ai/llms.txt, /google/gemini-omni-1-2-flash.md, /alibaba/wan-v3-0.md, /kling-ai/kling-v4.md, /pricing.md,
+/quick-start.md. **Prices not verified:** api.pollo.ai/pricing returned HTTP 403 to automated fetches; the docs only say
+"Top-up packages start at $80" (no per-model rate, no credit-to-USD rate). Generated videos are kept for two weeks.
+**Terms not verified:** no Pollo terms of service, API terms or privacy policy could be reached (pollo.ai returned 403; the
+docs link to none). Commercial use, output ownership and use of uploads/outputs (training, sharing) are UNKNOWN.
+Before using Pollo: owner opens api.pollo.ai/pricing and the pollo.ai footer legal pages in a browser. Notes: Pollo's
+minimum top-up ($80) is above this test's $10 ceiling; Wan 3.0 audio must be turned off (`generateAudio: false`) for
+"no dialogue, no music"; Kling 4.0 and Gemini Omni have no 480p tier.
