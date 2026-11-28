@@ -1,4 +1,4 @@
-# Test 1: two builders (Path A, Explainer Short). PLAN ONLY, nothing generated yet.
+# Test 1: two builders (Path A, Explainer Short). REPLACED on 2026-11-29 by `../video1-perfectionist/PLAN.md` (kept for reference).
 
 Message: "It doesn't have to be perfect, just start." 8 panels, 15 s, one set, no dialogue, no music.
 Purpose: test the WHOLE-FRAME route (image model + Seedance) for drift, shaded (A) vs flat (B), against the puppet route.
