@@ -32,31 +32,34 @@ Updated 2026-11-28. Longer detail lives in the docs linked in section 5; this fi
 - `docs/RIVET-STYLE-GUIDE.md` and `studio-app/api/oddstudio/house_style.py` still describe the old look; update
   them to this style (not done yet).
 
-## 4. Current status (updated 2026-11-28 evening)
-**Done and live:** `studio-work` restructure (log: `studio-work/MOVES.md`); `docs/studios.md`; server cleaned (disk 53%,
-46 GB free; maintenance keeps the live release plus 2 previous); 3D camera (#109) reverted as 42d31b0; studio switcher
-(dbd9e1c, Stick Man active, other two locked) pushed, CI green, Deploy succeeded, live release tree f93fce9c.
-`categories.py` (#108) is in main: dead code, no test, docstring names providers (`code-kit`, `gemini-tts`,
-`omni-flash`) missing from `capabilities.py`.
+## 4. Current status (updated 2026-11-28, end of session)
+**Live:** studio switcher (dbd9e1c, Deploy green); 3D camera (#109) reverted (42d31b0); restructure done (log:
+`studio-work/MOVES.md`); server disk ~53%. `categories.py` (#108) is dead code, no test, names providers missing from
+`capabilities.py`. Backups on the remote (never merge `backup/*`): asset-import-pr1 (migration 0016 must become 0018+),
+cinematic-mode (locked), 3d-camera, clean-dashboard.
 
-**Backups on the remote (never merge `backup/*`):** `backup/asset-import-pr1` (Import screen, provenance; migration 0016
-collides, renumber to 0018+, drop the pose part, land when the cast import needs it), `backup/cinematic-mode` (locked),
-`backup/3d-camera`, `backup/clean-dashboard`. Already in main, branches can be archived: episode-sets, edit-seats,
-clean-dashboard, plan-unconfirmed-persons. The Mac has no Python deps; API tests run only in CI.
+**Target and method:** `stick-man-target.mp4` (repo root, untracked) is cut-out puppet animation, not AI video: one wide flat
+set with camera pan/zoom/drift and punch-ins, rigid puppets snapping pose to pose, whole-face and mouth swaps on the beat,
+word-by-word captions, title banner. Copy the method only (it contains a real-person likeness and song lyrics).
+Free proofs: `stick-man/explainer-shorts/flat-set-test/` (flat set), `beat-rebuild/` (one 5 s beat rebuilt in the kit
+canvas, 0.04 s/frame), `blender-test/` (Blender 4.5.17 in ~/Applications; works but 2.5 s/frame on CPU).
 
-**Blocked on the owner:** the new stickman reference images (`studio-work/refs/` does not exist yet); then copy to
-`_shared/cast/` with a README (WaveSpeed, owner-supplied, 2026-11-28, not approved as masters). Engine shootout needs
-the owner's go and shown costs (~$10 ceiling).
+**Characters:** code-drawn stickmen look worse than the WaveSpeed art, so the plan is HYBRID: WaveSpeed draws parts
+(heads per expression, hands, poses) from an approved master; code moves them; Rhubarb mouth swaps for talking.
+The new-style cast was found in the WaveSpeed account history (2026-11-25) and saved to `studio-work/refs/wavespeed-history/`
+(links expire after ~7 days). **Approved master:** `studio-work/_shared/cast/new-style/MASTER-flat-cap-man.png` (owner,
+2026-11-28). The other 15 `candidate-*.png` are unnamed and unapproved.
 
-**Open decisions:** kit painted sets vs flat outlined sets for the new style; cut-out vs whole-frame generation; rebuild
-or replace kit characters; parent brand name; where kit rendering runs (server has no node/Chromium, none wanted).
+**Waiting on the owner:** WaveSpeed top-up (balance $0.05) and a go for the flat-cap man's parts sheet (about $0.97,
+ceiling $1.50, ~$0.042 per nano-banana 2.1 edit); naming and approving the other candidates.
 
-**Next, in order:** (1) first test frame: a flat outlined code-drawn set plus the new stickman as a cut-out (free);
-(2) engine shootout after the owner's go (Path A builders action; Path B a 5 s spoken line); (3) YouTube research feeds
-1-2 (leads: Wan 2.2 Animate, SCAIL-2; treat as leads only); (4) later: land asset-import, variety guard, fix
-`categories.py`, update `docs/RIVET-STYLE-GUIDE.md` and `house_style.py`, Codex/OpenAI image-terms check.
+**Next, in order:** (1) parts sheet after the go; owner approves each part; (2) cut parts to transparent and swap them
+into `beat-rebuild`; compare with the target; (3) Rhubarb lip-sync from real audio; (4) acting test with Wan 2.2 Animate
+(needs a GPU top-up and a go); (5) later: land asset-import, variety guard, fix `categories.py`, update
+`docs/RIVET-STYLE-GUIDE.md` and `house_style.py` to the new style, decide parent brand name.
 
-**Known risks:** main deploys to production on any `studio-app` change; Mac cannot run API tests locally.
+**Known risks:** main deploys to production on any `studio-app` change; the Mac cannot run API tests (CI only);
+Homebrew does not work on this Mac.
 
 ## 5. Pointers
 - `docs/studios.md`: studios, gates, target folder tree, migration list, open decisions.
