@@ -1,7 +1,8 @@
 # Video 1: Perfectionist vs Just Started. PLAN ONLY, nothing generated. Replaces Test 1 (`../test1-builders/PLAN.md`).
 
 **Format:** 30-32 s, 9:16 (1080x1920), two stacked panels on the SAME set, one character per panel, never both in one
-frame. Top = THE PERFECTIONIST, bottom = JUST STARTED. Message: "It doesn't have to be perfect. Just start."
+frame. Panel labels: top = **PERFECTIONISM** (flat-cap man), bottom = **CONSISTENCY** (starter) (owner's choice 2026-11-29;
+the working names in the shot list stay Perfectionist / Just Started). Message: "It doesn't have to be perfect. Just start."
 
 ## Cast
 - Perfectionist: flat-cap man, `_shared/cast/new-style/MASTER-flat-cap-man.png` (approved 2026-11-28).
@@ -50,7 +51,7 @@ Gemini paid tier. Free fallback: Kokoro (local) or the owner's own voice.
 1. Concatenate each panel's 5 clips, then hold the last frame 2 s.
 2. Scale each panel to 1080x1080 and crop to 1080x960 (the top 60 px and bottom 60 px are wall/floor only).
 3. `vstack` top over bottom = 1080x1920.
-4. Labels: `drawtext` "THE PERFECTIONIST" (top-left of the top panel) and "JUST STARTED" (top-left of the bottom panel),
+4. Labels: `drawtext` "PERFECTIONISM" (top-left of the top panel) and "CONSISTENCY" (top-left of the bottom panel),
    bold white with a black outline.
 5. Captions: word-by-word from the TTS word timings, burned in as ASS subtitles across the seam between the panels.
 6. End card 30-32 s: a white box with "It doesn't have to be perfect. Just start." over both panels.
@@ -58,8 +59,8 @@ Gemini paid tier. Free fallback: Kokoro (local) or the owner's own voice.
 ```
 ffmpeg -i top.mp4 -i bottom.mp4 -i voice.wav -filter_complex \
  "[0]scale=1080:1080,crop=1080:960[t];[1]scale=1080:1080,crop=1080:960[b];[t][b]vstack=inputs=2,\
-  drawtext=text='THE PERFECTIONIST':x=40:y=40:fontsize=54:fontcolor=white:borderw=5,\
-  drawtext=text='JUST STARTED':x=40:y=1000:fontsize=54:fontcolor=white:borderw=5,\
+  drawtext=text='PERFECTIONISM':x=40:y=40:fontsize=54:fontcolor=white:borderw=5,\
+  drawtext=text='CONSISTENCY':x=40:y=1000:fontsize=54:fontcolor=white:borderw=5,\
   subtitles=captions.ass[v]" -map "[v]" -map 2:a -c:v libx264 -crf 18 -pix_fmt yuv420p -c:a aac -shortest video1.mp4
 ```
 Known limit: 480p clips upscaled to 1080 px wide will look soft; 720p doubles the video price.
