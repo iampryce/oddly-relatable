@@ -1,7 +1,8 @@
 """Video categories: which engines, voices and rules each kind of video uses (owner, 2026-11-27).
 
 The first step of the "New short" wizard is choosing a category. A category only names capability providers that
-already exist in `capabilities.CAPABILITIES` (or are listed there as planned); it never replaces them.
+are listed in `capabilities.CAPABILITIES` (implemented or planned; tests/test_categories.py checks this); it never
+replaces them.
 `easy_path` marks what to build and test first (free: code kit + Gemini TTS).
 """
 from __future__ import annotations
