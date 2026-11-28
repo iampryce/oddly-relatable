@@ -139,8 +139,10 @@ class Adapter:
 _REGISTRY: dict[str, Adapter] = {}
 
 
-def register(adapter: Adapter) -> Adapter:
-    _REGISTRY[adapter.id] = adapter
+def register(adapter):
+    """Register an adapter instance, or a class (used as a decorator: an instance is registered, the class returned)."""
+    inst = adapter() if isinstance(adapter, type) else adapter
+    _REGISTRY[inst.id] = inst
     return adapter
 
 
