@@ -11,7 +11,10 @@ Story JSON, schema_version 1 (STORY_SCHEMA_VERSION; later versions add fields, n
   "panels": [{"id": "top", "label": "SAVER" | null, "set": "...", "cast": ["sam"],
               "camera": {"zoom": 1.0, "x": 500, "fit": "cover|width"},
               "scene": {"piles": [{"id": "heap", "prop": "block", "count": 9, "at": "left|center|right|<x>"}],
-                        "slots": [{"id": "wall", "prop": "block", "cols": 3, "rows": 3, "at": "right"}]}}],
+                        "slots": [{"id": "wall", "prop": "block", "cols": 3, "rows": 3, "at": "right"}],
+                        "items": [{"id": "desk1", "prop": "desk", "at": "right"},            # furniture: chair, desk, bed
+                                  {"id": "chair1", "prop": "chair", "at": "desk1"},          # a chair beside a desk
+                                  {"id": "laptop1", "prop": "laptop", "on": "desk1", "at": "right"}]}}],
   "beats": [{"beat": 1, "seconds": 6,
              "steps": {"top": [{"who": "sam", "action": "pick_up", "emotion": "calm", "target": "heap",
                                 "seconds": 1.3, "detail": "free text for people, ignored by the renderer"}]}}],
@@ -34,6 +37,7 @@ from . import actions as A
 from .characters import check as check_character
 from .props import PROPS, get_prop
 from .rig import BODY0, FACE0, auto_blinks
+from .draw import FLOOR
 from .sets import SETS, set_id
 from .styles import check_style
 from .timeline import Rig
@@ -44,8 +48,10 @@ MAX_SECONDS = 120
 PILE_AT = {"left": 290.0, "center": 500.0, "centre": 500.0, "right": 784.0}
 SLOT_AT = {"left": 216.0, "center": 500.0, "centre": 500.0, "right": 784.0}
 HOLDING_ACTIONS = {"pick_up", "carry", "place"}
+FURN_AT = {"left": 230.0, "center": 500.0, "centre": 500.0, "right": 770.0}   # where furniture and loose items go
+AT_MIN, AT_MAX = A.STAGE_MIN, A.STAGE_MAX    # a numeric "at" must be where a character can stand (nothing cropped)
 # size limits (a pasted story is untrusted input: keep compile and render time bounded)
-LIMITS = {"panels": 4, "characters": 8, "beats": 40, "steps_per_beat": 30, "pile": 30, "slots": 30}
+LIMITS = {"panels": 4, "characters": 8, "beats": 40, "steps_per_beat": 30, "pile": 30, "slots": 30, "items": 12}
 
 
 def _flag(flags, where, kind, message, value=None):
@@ -106,8 +112,9 @@ def normalise(story: dict) -> dict:
     return s
 
 
-def _pile_layout(prop, n, at, seed):
-    """A heap: rows of 5, 3, 2, 1 ... from the floor up, slightly jumbled. Returned top first (the next to pick)."""
+def _pile_layout(prop, n, at, seed, base=FLOOR):
+    """A heap: rows of 5, 3, 2, 1 ... from the base (the floor, or a desk top) up, slightly jumbled. Returned top first
+    (the next to pick)."""
     rnd = random.Random(seed)
     cx = PILE_AT.get(at, at) if isinstance(at, str) else float(at)
     rows, left = [], n
@@ -122,7 +129,7 @@ def _pile_layout(prop, n, at, seed):
         left -= 1
     pos = []
     for r, k in enumerate(rows):
-        y = prop.rest_y - r * (prop.h - 2) - (3 if r else 0)
+        y = prop.rest_y - (FLOOR - base) - r * (prop.h - 2) - (3 if r else 0)
         for i in range(k):
             x = cx + (i - (k - 1) / 2) * (prop.w + 6) + rnd.uniform(-8, 8)
             pos.append((x, y, rnd.uniform(-0.35, 0.35) if r else rnd.uniform(-0.08, 0.08)))
@@ -130,12 +137,12 @@ def _pile_layout(prop, n, at, seed):
     return pos
 
 
-def _slot_layout(prop, cols, rows, at):
+def _slot_layout(prop, cols, rows, at, base=FLOOR):
     cx = SLOT_AT.get(at, at) if isinstance(at, str) else float(at)
     out = []
     for r in range(rows):
         for c in range(cols):
-            out.append({"x": cx + (c - (cols - 1) / 2) * (prop.w + 2), "y": prop.rest_y - r * prop.h, "r": 0.0, "obj": None})
+            out.append({"x": cx + (c - (cols - 1) / 2) * (prop.w + 2), "y": prop.rest_y - (FLOOR - base) - r * prop.h, "r": 0.0, "obj": None})
     return out
 
 
@@ -159,6 +166,136 @@ def _infer_scene(panel, beats, cast_specs):
     return scene
 
 
+def _check_overlaps(st, scene_def: dict, where: str, flags: list):
+    """Furniture must not stand on other furniture, and piles / slot groups on the floor must not stand on furniture (a chair
+    beside its desk is the one intended overlap). Footprints are the props' widths around their x."""
+    def span(f):
+        half = get_prop(f.prop).w / 2
+        return f.x - half, f.x + half
+    furn = list(st.furniture.values())
+    for i, a in enumerate(furn):
+        for b in furn[i + 1:]:
+            if a.beside == b.id or b.beside == a.id:
+                continue
+            (a0, a1), (b0, b1) = span(a), span(b)
+            if a0 < b1 and b0 < a1:
+                _flag(flags, where + ".items", "layout", f"the {a.prop} {a.id!r} and the {b.prop} {b.id!r} overlap: move one "
+                      f"with 'at' (a desk is about a third of the panel wide, a bed about half)", a.id)
+    for kind, key in (("piles", "pile"), ("slots", "slots")):
+        for g in scene_def.get(kind, []) or []:
+            if g.get("on") or g.get("prop", "block") not in PROPS:
+                continue
+            p = get_prop(g.get("prop", "block"))
+            at = g.get("at", "left" if kind == "piles" else "right")
+            try:
+                cx = (PILE_AT if kind == "piles" else SLOT_AT).get(at, at) if isinstance(at, str) else float(at)
+                cx = float(cx)
+            except (TypeError, ValueError):
+                continue
+            n = min(5, int(g.get("count", 5) or 1)) if kind == "piles" else int(g.get("cols", 3) or 1)
+            half = n * (p.w + (6 if kind == "piles" else 2)) / 2
+            for f in furn:
+                f0, f1 = span(f)
+                if cx - half < f1 and f0 < cx + half:
+                    _flag(flags, where + f".{kind}", "layout", f"the {kind[:-1] if kind == 'slots' else 'pile'} "
+                          f"{g.get('id', key)!r} overlaps the {f.prop} {f.id!r}: move one with 'at' (or put it 'on' the desk)",
+                          g.get("id"))
+
+
+def _check_at_numbers(scene_def: dict, where: str, flags: list):
+    """A numeric `at` outside the visible stage would put things (or the actor walking up to them) off screen."""
+    groups = [("items", g) for g in scene_def.get("items", []) or []] + [
+        ("piles", g) for g in scene_def.get("piles", []) or []] + [("slots", g) for g in scene_def.get("slots", []) or []]
+    for kind, g in groups:
+        at = g.get("at") if isinstance(g, dict) else None
+        if at is None or isinstance(at, str):
+            continue
+        try:
+            ok = AT_MIN <= float(at) <= AT_MAX
+        except (TypeError, ValueError):
+            continue
+        if not ok:
+            _flag(flags, f"{where}.{kind}", "layout", f"'at': {at} is outside the visible stage ({AT_MIN:.0f} to {AT_MAX:.0f}); "
+                  f"use left, center, right or a number in that range", g.get("id"))
+
+
+def _is_kind(prop_id, kind) -> bool:
+    return prop_id in PROPS and PROPS[prop_id].kind == kind
+
+
+def _place_furniture(items: list, where: str, flags: list) -> dict:
+    """Chairs, desks and beds from a panel's items -> {id: FurnitureState}. `at` is left | center | right, an x, or (for a
+    chair) the id of a desk, which puts the chair where one sits at it."""
+    out: dict = {}
+    pending = [it for it in items if _is_kind(it.get("prop"), "furniture")]
+    for _ in range(len(pending) + 1):
+        for it in list(pending):
+            at = it.get("at", "center")
+            if isinstance(at, str) and at not in FURN_AT:
+                ref = out.get(at)
+                if ref is None:
+                    continue                                   # its desk may come later in the list
+                dx = get_prop(ref.prop).anchors.get("chair_dx")
+                if dx is None or "seat" not in get_prop(it["prop"]).anchors:
+                    _flag(flags, f"{where}.items", "unknown_item", f"{it['prop']} {it.get('id')!r}: 'at': {at!r} only works "
+                          f"for a chair beside a desk", at)
+                    pending.remove(it)
+                    continue
+                x = ref.x + dx
+            elif isinstance(at, str):
+                x = FURN_AT[at]
+            else:
+                try:
+                    x = float(at)
+                except (TypeError, ValueError):
+                    _flag(flags, f"{where}.items", "unknown_item", f"{it.get('prop')} {it.get('id')!r}: 'at' {at!r} is not "
+                          f"left, center, right, a number or a desk id", at)
+                    pending.remove(it)
+                    continue
+            fid = str(it.get("id") or it["prop"])
+            if fid in out:
+                _flag(flags, f"{where}.items", "unknown_item", f"two items are called {fid!r}", fid)
+            out[fid] = A.FurnitureState(fid, it["prop"], x, beside=at if isinstance(at, str) and at not in FURN_AT else None)
+            pending.remove(it)
+    for it in pending:
+        _flag(flags, f"{where}.items", "unknown_item", f"{it.get('prop')} {it.get('id')!r}: no furniture called "
+              f"{it.get('at')!r} to put it beside", it.get("at"))
+    return out
+
+
+def _surface(defn: dict, furniture: dict, where: str, flags: list):
+    """For a pile, slot group or item that sits `on` a piece of furniture: (the furniture, the surface y), else None."""
+    on = defn.get("on")
+    if not on:
+        return None
+    f = furniture.get(on)
+    if f is None or "surface" not in get_prop(f.prop).anchors:
+        _flag(flags, where, "unknown_item", f"'on': {on!r} is not a desk (or other furniture with a top) in this panel's items", on)
+        return None
+    return f, get_prop(f.prop).anchors["surface"]["y"]
+
+
+def _surface_x(defn: dict, f, default: str) -> float:
+    at = defn.get("at", default)
+    if isinstance(at, str):
+        return get_prop(f.prop).surface_x(at, f.x)
+    return float(at)
+
+
+def _free_xs(furniture: dict, n: int) -> list:
+    """Starting x for n actors: the free spots on the stage furthest from any furniture."""
+    spots = [200.0, 300.0, 400.0, 600.0, 700.0, 800.0]          # inside the safe area of the frame
+    def clearance(x):
+        return min([abs(x - f.x) - get_prop(f.prop).w / 2 for f in furniture.values()] or [1e9])
+    out = []
+    for x in sorted(spots, key=lambda x: -clearance(x)):         # the emptiest spots first, but not on top of each other
+        if all(abs(x - o) >= 180 for o in out):
+            out.append(x)
+    while len(out) < n:
+        out.append(out[len(out) % max(1, len(out))] if out else 500.0)
+    return out[:n]
+
+
 def compile_story(story: dict, set_override: str | None = None, fps: int = FPS) -> dict:
     """-> {"story": normalised, "scene": scene dict (or None), "flags": [...], "plan": [...steps with times]}."""
     flags: list[dict] = []
@@ -173,6 +310,9 @@ def compile_story(story: dict, set_override: str | None = None, fps: int = FPS) 
         _flag(flags, "layout", "schema", f"layout {layout.get('type')!r} not supported (stack, side, single)")
     if layout.get("type") == "single" and len(s["panels"]) != 1:
         _flag(flags, "layout", "schema", "a single layout has exactly one panel")
+    if layout.get("type") == "side" and len(s["panels"]) > 2:
+        _flag(flags, "layout", "schema", "a vertical video is too narrow for more than 2 side-by-side panels "
+              "(use stack, or 2 panels)")
     # size limits (checked first; an oversized story is not compiled further)
     n_before = len(flags)
     if len(s.get("panels") or []) > LIMITS["panels"]:
@@ -189,6 +329,8 @@ def compile_story(story: dict, set_override: str | None = None, fps: int = FPS) 
         for pile in sd.get("piles", []) or []:
             if not 1 <= int(pile.get("count", 5) or 0) <= LIMITS["pile"]:
                 _flag(flags, f"panels[{pi}].scene.piles", "schema", f"a pile holds 1-{LIMITS['pile']} things")
+        if len(sd.get("items", []) or []) > LIMITS["items"]:
+            _flag(flags, f"panels[{pi}].scene.items", "schema", f"at most {LIMITS['items']} items per panel")
         for grp in sd.get("slots", []) or []:
             if not 1 <= int(grp.get("cols", 3) or 0) * int(grp.get("rows", 1) or 0) <= LIMITS["slots"]:
                 _flag(flags, f"panels[{pi}].scene.slots", "schema", f"a slot group has 1-{LIMITS['slots']} slots")
@@ -268,16 +410,49 @@ def compile_story(story: dict, set_override: str | None = None, fps: int = FPS) 
         scene_def = p.get("scene") or _infer_scene(p, beats, cast_specs)
         st = A.PanelState()
         z = 0
+        where = f"panels[{pi}].scene"
+        items = [it for it in (scene_def.get("items") or []) if isinstance(it, dict)]
+        for it in items:
+            if it.get("prop") not in PROPS:
+                _flag(flags, f"{where}.items", "unknown_prop", f"item prop {it.get('prop')!r} is not in the prop registry "
+                      f"({', '.join(PROPS)})", it.get("prop"))
+            elif get_prop(it["prop"]).kind == "hand_tool":
+                _flag(flags, f"{where}.items", "unknown_prop", f"{it['prop']!r} is a hand tool (a measure action brings it out)",
+                      it["prop"])
+        if not flags:
+            st.furniture = _place_furniture(items, where, flags)
+            for k, it in enumerate(i for i in items if _is_kind(i.get("prop"), "object")):
+                prop = get_prop(it["prop"])
+                oid = str(it.get("id") or it["prop"])
+                if oid in st.objects:
+                    _flag(flags, f"{where}.items", "unknown_item", f"two items are called {oid!r}", oid)
+                    continue
+                sf = _surface(it, st.furniture, f"{where}.items", flags)
+                if sf:
+                    x, y = _surface_x(it, sf[0], "center"), sf[1] - prop.h / 2
+                else:
+                    at = it.get("at", "center")
+                    try:
+                        x = FURN_AT[at] if isinstance(at, str) and at in FURN_AT else float(at)
+                    except (TypeError, ValueError):
+                        _flag(flags, f"{where}.items", "unknown_item", f"{oid!r}: 'at' {at!r} is not left, center, right or a number", at)
+                        continue
+                    y = prop.rest_y
+                st.objects[oid] = A.ObjectState(oid, it["prop"], Rig(bx=x, by=y, br=0.0, bf=1.0, bs=prop.s0), z=1 + k)
         for pile in scene_def.get("piles", []):
             prop = pile.get("prop", "block")
             if prop not in PROPS or get_prop(prop).kind != "object":
                 _flag(flags, f"panels[{pi}].scene.piles", "unknown_prop", f"prop {prop!r} is not an object prop", prop)
                 continue
-            pos = _pile_layout(get_prop(prop), int(pile.get("count", 5)), pile.get("at", "left"), seed=sum(map(ord, str(pid))))
+            sf = _surface(pile, st.furniture, f"{where}.piles", flags)
+            base = sf[1] if sf else FLOOR
+            at = _surface_x(pile, sf[0], "left") if sf else pile.get("at", "left")
+            pos = _pile_layout(get_prop(prop), int(pile.get("count", 5)), at, seed=sum(map(ord, str(pid))), base=base)
             ids = []
             for k, (x, y, r) in enumerate(pos):
                 oid = f"{pile.get('id', 'pile')}{k}"
-                st.objects[oid] = A.ObjectState(oid, prop, Rig(bx=x, by=y, br=r, bf=1.0), z=-(z + k), home=pile.get("id"))
+                st.objects[oid] = A.ObjectState(oid, prop, Rig(bx=x, by=y, br=r, bf=1.0, bs=get_prop(prop).s0),
+                                                z=-(z + k), home=pile.get("id"))
                 ids.append(oid)
             z += len(pos)
             st.piles[pile.get("id", "pile")] = ids
@@ -286,17 +461,28 @@ def compile_story(story: dict, set_override: str | None = None, fps: int = FPS) 
             if prop not in PROPS or get_prop(prop).kind != "object":
                 _flag(flags, f"panels[{pi}].scene.slots", "unknown_prop", f"prop {prop!r} is not an object prop", prop)
                 continue
-            st.slots[grp.get("id", "slots")] = _slot_layout(get_prop(prop), int(grp.get("cols", 3)),
-                                                            int(grp.get("rows", 1)), grp.get("at", "right"))
+            sf = _surface(grp, st.furniture, f"{where}.slots", flags)
+            st.slots[grp.get("id", "slots")] = _slot_layout(
+                get_prop(prop), int(grp.get("cols", 3)), int(grp.get("rows", 1)),
+                _surface_x(grp, sf[0], "right") if sf else grp.get("at", "right"), sf[1] if sf else FLOOR)
+        _check_at_numbers(scene_def, where, flags)
+        if st.furniture or st.objects:
+            _check_overlaps(st, scene_def, where, flags)
+        if layout.get("type") == "side" and not p.get("camera"):
+            # a side panel is half the frame wide: zoom 1.2 still shows the whole visible stage (nothing cropped); characters
+            # are small there, which is why the prompt prefers stack
+            p["camera"] = {"zoom": 1.2}
         # actors
         actors = {}
         pile_x = [st.obj(ids[0]).at(0)[0] for ids in st.piles.values() if ids]
         start0 = (max(pile_x) + 140) if pile_x else 380.0
+        free = _free_xs(st.furniture, len(p.get("cast", []))) if st.furniture else None
         for k, cid in enumerate(p.get("cast", [])):
             spec = specs[cid]
             face = {**A.face_for("calm"), **{kk: v for kk, v in spec.get("face", {}).items() if kk in FACE0}}
             face = {**FACE0, **face}
-            x0 = float(p.get("start_x", {}).get(cid, start0 + 150 * k)) if isinstance(p.get("start_x"), dict) else start0 + 150 * k
+            dflt = free[k] if free else start0 + 150 * k
+            x0 = float(p.get("start_x", {}).get(cid, dflt)) if isinstance(p.get("start_x"), dict) else dflt
             rig = Rig(x=x0, tool=0.0, bub=0.0, **BODY0, **face)
             actors[cid] = A.ActorState(cid, rig, x0, spec)
         # beats
@@ -340,7 +526,8 @@ def compile_story(story: dict, set_override: str | None = None, fps: int = FPS) 
                            "actors": [{"id": cid, "spec": a.spec, "rig": a.rig,
                                        "blinks": auto_blinks(total + ec_secs, seed=(pi * 31 + k * 7 + 3))}
                                       for k, (cid, a) in enumerate(actors.items())],
-                           "objects": objs})
+                           "objects": objs,
+                           "furniture": [{"id": f.id, "prop": f.prop, "x": f.x} for f in st.furniture.values()]})
     if flags:
         return {"story": s, "scene": None, "flags": flags, "plan": plan}
     end_card = None

@@ -53,9 +53,10 @@ word, field...) is flagged and the video cannot be made until it is replaced, so
 
 STYLE: <<STYLES>>
 
-LAYOUT: "stack" (panels on top of each other, e.g. a comparison), "side" (side by side) or "single" (one scene).
+LAYOUT: "stack" (panels on top of each other, e.g. a comparison: the best choice for two characters), "single" (one scene)
+or "side" (exactly 2 panels side by side; each is narrow in a vertical video, so keep the action small).
 1 to 3 panels. Each panel: "id" (short, lower-case), "label" (short UPPER-CASE text, or null), "set", "cast" (the
-character ids in that panel), and, when people carry things, a "scene".
+character ids in that panel), and, when people carry things or use furniture, a "scene".
 
 SETS (per panel, or one default "set"): <<SETS>>
 
@@ -63,7 +64,16 @@ PROPS: <<PROPS>>
 - Piles and slots use OBJECT props only. A pile: {"id", "prop", "count" (1-30), "at": "left" | "center" | "right"}.
   A slot group (where things are put): {"id", "prop", "cols", "rows" (cols x rows = 1-30), "at"}. Piles usually left,
   slots right. Hand tools (tape measure, spirit level) are never in piles: the measure actions bring them out.
-- "signature_prop": one prop id from the list (or null).
+- Furniture and loose objects go in the scene's "items" (up to 12 per panel):
+  {"id" (short, unique), "prop", "at": "left" | "center" | "right"}. Furniture: a desk, a bed, a chair. A chair can sit
+  beside a desk: {"id": "chair1", "prop": "chair", "at": "<the desk's id>"}. A bed is wide (about half the panel): give it
+  "center". An object can stand on a desk: {"id": "laptop1", "prop": "laptop", "on": "<the desk's id>", "at": "left" |
+  "center" | "right"}. Piles and slot groups can also sit on a desk with "on". Things must not overlap: a desk is about a
+  third of the panel wide, a bed about half, a chair a tenth; a bed in the middle leaves room only at the far left and right,
+  so put piles and slot groups there ("at": "left" / "right") or on a desk. Actions that need furniture (sit, sleep) use the
+  items; actions that use an object (use_phone, read, eat, drink, type_laptop, wake_up's alarm) find it among the items or
+  piles by prop, or by "target": "<its id>"; the objects they use are picked up automatically.
+- "signature_prop": one object or hand tool id from the list (or null); never furniture.
 
 BEATS: 3 to 8 beats, any lengths ("seconds"), total 10 to 60 seconds. Each beat: {"beat", "seconds", "steps": {<panel
 id>: [steps]}}. A step: {"who" (a character id in that panel), "action", "emotion", "target" (optional), "seconds"
@@ -122,6 +132,8 @@ def build_prompt(db: Session, idea: str) -> str:
         extra = [f"about {a['seconds']:g} s (at least {a['min_seconds']:g} s)"]
         if a["needs"]:
             extra.append("needs " + a["needs"])
+        if a["uses"]:
+            extra.append("works with: " + ", ".join(f'"{p.id}"' for p in props.PROPS.values() if a["uses"] in p.tags))
         if a["params"]:
             extra.append("options: " + ", ".join(f'"{k}" ({v})' for k, v in a["params"].items()))
         return f"- {a['name']}: {a['doc']} [{'; '.join(extra)}]"
@@ -136,7 +148,9 @@ def build_prompt(db: Session, idea: str) -> str:
             .replace("<<PROPS>>", "objects: " + ", ".join(f'"{p.id}" ({p.label.lower()})' for p in props.PROPS.values()
                                                           if p.kind == "object")
                      + "; hand tools: " + ", ".join(f'"{p.id}" ({p.label.lower()})' for p in props.PROPS.values()
-                                                   if p.kind == "hand_tool"))
+                                                   if p.kind == "hand_tool")
+                     + "; furniture: " + ", ".join(f'"{p.id}" ({p.label.lower()})' for p in props.PROPS.values()
+                                                  if p.kind == "furniture"))
             .replace("<<ACTIONS>>", act)
             .replace("<<EMOTIONS>>", ", ".join(actions.EMOTIONS))
             .replace("<<CHARACTER_SCHEMA>>", json.dumps(characters.schema())))

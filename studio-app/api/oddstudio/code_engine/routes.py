@@ -182,7 +182,7 @@ def preview_character(body: SpecIn):
     if sp:
         p = props.get_prop(sp)
         if p.kind == "object":
-            objects.append({"id": "sig", "prop": sp, "rig": Rig(bx=640.0, by=p.rest_y, br=0.0, bf=1.0), "z": 0, "holds": []})
+            objects.append({"id": "sig", "prop": sp, "rig": Rig(bx=640.0, by=p.rest_y, br=0.0, bf=1.0, bs=p.s0), "z": 0, "holds": []})
         else:
             from .actions import tool_pose
             rig = Rig(x=470.0, **{**BODY0, **face, **tool_pose(p, 470.0)})

@@ -9,11 +9,16 @@ Every action is called as fn(ctx, actor, t0, dur, emotion, params) where
          crooked (place), times (nod, measure), ... (see each action's doc)
 The face follows the emotion (EMOTIONS) unless the action sets its own face.
 
+Every actor has a posture ("stand", "sit" on a chair or bed edge, "lie" in a bed). Each action lists the postures it works
+in (default: standing only); a step in the wrong posture is FLAGGED with what to do first (sit, stand_up, wake_up), never
+guessed. The everyday actions (sit, sleep, use_phone, read, eat, run, jump, wave ...) are in actions_everyday.py.
+
 Movements reuse anim.py v6's poses (crouch to reach, carry at shoulder height, the sigh, the shrug, the proud pose,
 the tape measure and spirit level hand positions), scaled to the step's duration."""
 from __future__ import annotations
 
 import math
+import functools
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -67,6 +72,17 @@ class ActorState:
     held: str | None = None                        # object id in the hands
     carry_side: float = 1.0
     t: float = 0.0                                 # where this actor's timeline has reached
+    posture: str = "stand"                         # "stand" | "sit" | "lie"
+    seat: str | None = None                        # the furniture id they sit or lie on
+    base_crouch: float = 0.0                       # the crouch of their resting posture (sitting = about 0.9)
+
+
+@dataclass
+class FurnitureState:
+    id: str
+    prop: str
+    x: float
+    beside: str | None = None      # a chair placed beside this desk (the one allowed overlap)
 
 
 @dataclass
@@ -75,6 +91,7 @@ class PanelState:
     piles: dict = field(default_factory=dict)      # pile id -> [object ids, top first]
     slots: dict = field(default_factory=dict)      # slot group id -> [{"x", "y", "r", "obj"}]
     last_placed: str | None = None
+    furniture: dict = field(default_factory=dict)  # id -> FurnitureState (chairs, desks, beds: fixed)
 
     def obj(self, oid) -> ObjectState:
         return self.objects[oid]
@@ -93,6 +110,7 @@ class Action:
     doc: str
     params: dict
     needs: str = ""
+    uses: str = ""      # the capability tag of the objects it works with (props.py), e.g. "drinkable"
 
 
 # What must be true before each action (told to ChatGPT; the compiler flags a step that breaks it).
@@ -104,17 +122,48 @@ NEEDS = {"pick_up": "empty hands", "carry": "holding an object", "place": "holdi
 
 ACTIONS: dict[str, Action] = {}
 
+ALL_POSTURES = ("stand", "sit", "lie")
+_POSTURE_WORD = {"stand": "standing", "sit": "sitting", "lie": "lying in bed"}
+_POSTURE_NEEDS = {("stand",): "standing", ("sit",): "sitting", ("lie",): "lying in bed", ("stand", "sit"): ""}
 
-def action(name: str, default_s: float, min_s: float, doc: str, params: dict | None = None):
+
+def _needs_text(name: str, postures: tuple) -> str:
+    parts = [NEEDS.get(name, "")]
+    parts.append(_POSTURE_NEEDS.get(tuple(p for p in ALL_POSTURES if p in postures), ""))
+    return "; ".join(x for x in parts if x)
+
+
+def _posture_error(name: str, now: str, postures: tuple) -> str:
+    """The flag text for a step in the wrong posture: what the actor is, what the action needs, what to do first."""
+    if "stand" in postures:
+        fix = "stand_up first" if now == "sit" else "wake_up, then stand_up"
+    elif "sit" in postures:
+        fix = "sit down first" if now == "stand" else "wake_up first"
+    else:
+        fix = "sleep first"
+    return (f"{name}: the actor is {_POSTURE_WORD[now]} but this action needs them "
+            f"{' or '.join(_POSTURE_WORD[p] for p in postures)} ({fix})")
+
+
+def action(name: str, default_s: float, min_s: float, doc: str, params: dict | None = None,
+           postures: tuple = ("stand",), needs: str | None = None, uses: str = ""):
+    """Register an action. postures: where the actor may be when it starts ("stand", "sit", "lie"); the registered
+    function checks it and raises ActionError (a flag) otherwise. The undecorated function is returned for direct calls."""
     def deco(fn):
-        ACTIONS[name] = Action(name, fn, default_s, min_s, doc, params or {}, NEEDS.get(name, ""))
+        @functools.wraps(fn)
+        def checked(ctx, actor, t0, dur, emotion, params_):
+            if actor.posture not in postures:
+                raise ActionError(_posture_error(name, actor.posture, postures))
+            return fn(ctx, actor, t0, dur, emotion, params_)
+        ACTIONS[name] = Action(name, checked, default_s, min_s, doc, params or {},
+                               needs if needs is not None else _needs_text(name, postures), uses)
         return fn
     return deco
 
 
 def list_actions() -> list[dict]:
     return [{"name": a.name, "seconds": a.default_s, "min_seconds": a.min_s, "doc": a.doc, "params": a.params,
-             "needs": a.needs} for a in ACTIONS.values()]
+             "needs": a.needs, "uses": a.uses} for a in ACTIONS.values()]
 
 
 # ---------- helpers ----------
@@ -131,6 +180,8 @@ def _resolve_x(ctx: PanelState, target, default=None) -> float:
             return ANCHORS[target]
         if target in ctx.objects:
             return ctx.obj(target).at(1e9)[0]
+        if target in ctx.furniture:
+            return ctx.furniture[target].x
         if target in ctx.piles and ctx.piles[target]:
             return ctx.obj(ctx.piles[target][0]).at(0)[0]
         if target in ctx.slots:
@@ -141,10 +192,20 @@ def _resolve_x(ctx: PanelState, target, default=None) -> float:
     raise ActionError(f"unknown target {target!r}")
 
 
+STAGE_MIN, STAGE_MAX = 120.0, 880.0    # where a character's centre may be so the body is not cropped (the frame shows 50-950)
+
+
+def check_on_stage(x: float, what: str = "walk"):
+    if not STAGE_MIN <= x <= STAGE_MAX:
+        raise ActionError(f"the {what} would go off the stage (x = {x:.0f}; the stage is {STAGE_MIN:.0f} to {STAGE_MAX:.0f}): "
+                          f"move the thing it goes to nearer the middle")
+
+
 def _walk(actor, t0, t1, x, ctx=None, look=None):
     """Walk to x (the held object comes along)."""
     if abs(x - actor.x) < 1:
         return
+    check_on_stage(x)
     side = 1.0 if x > actor.x else -1.0
     look = side if look is None else look
     actor.rig.move(t0, min(t0 + 0.25, t1), px=look * 0.9, py=0.4, crouch=0.0, lean=0.0, hw=0.0)
@@ -178,7 +239,7 @@ def _target_object(ctx: PanelState, actor: ActorState, params) -> ObjectState:
 
 
 # ---------- actions ----------
-@action("idle", 2.0, 0.3, "Stand and breathe; the face shows the emotion.")
+@action("idle", 2.0, 0.3, "Stand (or sit) and breathe; the face shows the emotion.", postures=ALL_POSTURES)
 def a_idle(ctx, actor, t0, dur, emotion, params):
     _face(actor, t0, t0 + min(0.5, dur), emotion)
 
@@ -419,7 +480,7 @@ def a_spirit_level(ctx, actor, t0, dur, emotion, params):
     _tool_on_object(ctx, actor, t0, dur, emotion, params, "spirit_level", hands, jitter)
 
 
-@action("frown", 1.5, 0.5, "Frown hard (a small head shake when frustrated).")
+@action("frown", 1.5, 0.5, "Frown hard (a small head shake when frustrated).", postures=ALL_POSTURES)
 def a_frown(ctx, actor, t0, dur, emotion, params):
     actor.rig.move(t0, t0 + min(0.8, dur * 0.5), eye=0.8, brow=-1.0, mc=-0.9, mo=0.0)
     if emotion == "frustrated" and dur > 1.0:
@@ -427,7 +488,7 @@ def a_frown(ctx, actor, t0, dur, emotion, params):
         actor.rig.move(t0 + dur * 0.85, t0 + dur, shake=0)
 
 
-@action("sigh", 2.5, 1.2, "A big sigh: breathe in, shoulders drop with an open mouth, settle.")
+@action("sigh", 2.5, 1.2, "A big sigh: breathe in, shoulders drop with an open mouth, settle.", postures=ALL_POSTURES)
 def a_sigh(ctx, actor, t0, dur, emotion, params):
     k = dur / 2.8
     actor.rig.move(t0, t0 + 0.7 * k, sh=-9, hdy=-6, eye=0.95, brow=0.4, mc=-0.1)
@@ -435,16 +496,16 @@ def a_sigh(ctx, actor, t0, dur, emotion, params):
     actor.rig.move(t0 + 2.0 * k, t0 + 2.8 * k, mo=0.0, eye=0.5, sh=0, hdy=0)
 
 
-@action("slump", 2.0, 1.0, "Slump: shoulders and head drop, tired face (stays slumped).")
+@action("slump", 2.0, 1.0, "Slump: shoulders and head drop, tired face (stays slumped).", postures=("stand", "sit"))
 def a_slump(ctx, actor, t0, dur, emotion, params):
     k = dur / 3.5
-    actor.rig.move(t0, t0 + 1.6 * k, sh=22, lean=0.12, crouch=0.24, hdy=20, htilt=0.12, eye=0.45, brow=0.85,
+    actor.rig.move(t0, t0 + 1.6 * k, sh=22, lean=0.12, crouch=actor.base_crouch + 0.24, hdy=20, htilt=0.12, eye=0.45, brow=0.85,
                    mc=-0.8, px=0.6, py=1)
     actor.rig.move(t0 + 1.9 * k, t0 + 2.5 * k, mo=0.3, eye=0.3)
     actor.rig.move(t0 + 2.5 * k, t0 + 3.5 * k, mo=0.0, eye=0.42)
 
 
-@action("shrug", 1.5, 0.8, "Shrug with open hands and a happy squint, then relax.")
+@action("shrug", 1.5, 0.8, "Shrug with open hands and a happy squint, then relax.", postures=("stand", "sit"))
 def a_shrug(ctx, actor, t0, dur, emotion, params):
     if actor.held:
         raise ActionError("shrug: hands are full")
@@ -453,11 +514,12 @@ def a_shrug(ctx, actor, t0, dur, emotion, params):
     actor.rig.move(t0, t0 + 0.35 * k, px=1, py=0.6, brow=0.75, mc=0.0)
     actor.rig.set(t0 + 0.35 * k, hlx=x - 118, hly=548, hrx=x + 118, hry=548)
     actor.rig.move(t0 + 0.35 * k, t0 + 0.8 * k, hw=1, sh=-14, htilt=0.16, brow=0.9, mc=0.75, eye=0.0, happy=1)
-    actor.rig.move(t0 + 1.25 * k, t0 + 1.7 * k, hw=0, sh=0, htilt=0, happy=0,
+    actor.rig.move(t0 + 1.25 * k, t0 + 1.7 * k, sh=0, htilt=0, happy=0,
                    **{k_: v for k_, v in face_for(emotion).items() if k_ in ("eye", "mc", "brow")})
+    release_hands(actor, t0 + 1.25 * k, t0 + 1.7 * k)
 
 
-@action("nod", 1.0, 0.4, "Nod (times: 1-3).", {"times": "how many nods"})
+@action("nod", 1.0, 0.4, "Nod (times: 1-3).", {"times": "how many nods"}, postures=ALL_POSTURES)
 def a_nod(ctx, actor, t0, dur, emotion, params):
     n = max(1, min(3, int(params.get("times", 2))))
     step = dur / n
@@ -486,3 +548,62 @@ def a_proud_pose(ctx, actor, t0, dur, emotion, params):
                    htilt=-0.06, happy=1)
     actor.rig.move(t0 + 1.8 * k, t0 + 2.2 * k, hdy=-5)
     actor.rig.move(t0 + 2.2 * k, t0 + 2.6 * k, hdy=0)
+
+
+# ---------- shared helpers for posture, hands and held objects (used by actions_everyday.py) ----------
+def hs_of(actor) -> float:
+    return float(actor.spec["body"]["height"])
+
+
+def hip_y(actor, crouch: float | None = None) -> float:
+    hs = hs_of(actor)
+    return FLOOR - 132 * hs + (actor.base_crouch if crouch is None else crouch) * 60 * hs
+
+
+def shoulder_y(actor, crouch: float | None = None) -> float:
+    return hip_y(actor, crouch) - 105 * hs_of(actor) + 8
+
+
+def head_y(actor, crouch: float | None = None) -> float:
+    return hip_y(actor, crouch) - 105 * hs_of(actor) - 80
+
+
+def hand_rest(actor, side: str) -> tuple:
+    """Where a hand hangs (standing) or lies (sitting: on the lap)."""
+    x, hs = actor.x, hs_of(actor)
+    if actor.posture == "sit":      # hands on the knees (wide and a little below the hips: the arms stay nearly straight)
+        return (x - 58, hip_y(actor) + 6) if side == "l" else (x + 58, hip_y(actor) + 6)
+    y = hip_y(actor) + 51 * hs + 8
+    return (x - 44, y) if side == "l" else (x + 44, y)
+
+
+def hands_to(actor, t0, t1, left: tuple, right: tuple):
+    """Both hands to explicit points over t0..t1 (the hand that is not busy is given its rest point)."""
+    if actor.rig.T["hw"](t0) < 0.02:       # hands at rest: the targets are invisible, so they may jump to the new points
+        actor.rig.set(t0, hlx=left[0], hly=left[1], hrx=right[0], hry=right[1])
+    else:
+        actor.rig.move(t0, t1, hlx=left[0], hly=left[1], hrx=right[0], hry=right[1])
+    actor.rig.move(t0, t1, hw=1.0)
+
+
+def release_hands(actor, t0, t1):
+    """Hands back to rest: hanging when standing, on the lap when sitting."""
+    if actor.posture == "sit":
+        hands_to(actor, t0, t1, hand_rest(actor, "l"), hand_rest(actor, "r"))
+    else:
+        actor.rig.move(t0, t1, hw=0.0)
+
+
+def shift_held(ctx, actor, t0, t1, dy: float):
+    """An object in the hands follows the body up or down (sitting down / standing up)."""
+    if actor.held:
+        o = ctx.obj(actor.held)
+        o.rig.move(t0, t1, by=o.rig(t0)["by"] + dy)
+
+
+def carry_pose(actor) -> tuple:
+    """Where a carried object rests in the hands (anim.py's carry; lower when seated)."""
+    return actor.x + 50 * actor.carry_side, CARRY_Y + 60 * hs_of(actor) * actor.base_crouch
+
+
+from . import actions_everyday  # noqa: E402,F401  (registers sit, stand_up, sleep, ... on import)
