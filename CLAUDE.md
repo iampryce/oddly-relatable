@@ -62,6 +62,20 @@ flow is kept (code and data) but shown on the Episodes page as "Legacy (narrated
 runs) and `test_audio_video_notes` (short window clip upload) failed once. Run alone, 3 of 3 passes on both origin/main and
 the new commits, and GitHub CI passed. Treated as load/timing flakes; if either fails in CI again, fix the test's timing.
 
+**Everyday library (built 2026-11-29, local commits on main, NOT pushed: waiting for the owner's visual review of
+`~/Downloads/explainer-review/`):** 17 actions (sit, stand_up, sleep, wake_up, use_phone, type_laptop, read, eat, drink, run, jump,
+point, wave, laugh, cry, celebrate, think; `code_engine/actions_everyday.py`), props (phone, laptop, book, mug, water_bottle, coin_stack,
+alarm_clock, sandwich) and furniture (chair, desk, bed with back/front draw layers) in `props.py`, sets bedroom/office/kitchen/street in
+`sets.py`. Rules (DECISIONS E-14..E-16): all registry data plus reusable code, no story-specific code; actions find objects by capability
+tag (drinkable, edible, readable, phone, typeable), so a new prop with the tag works with no other change (the water bottle commit touches
+only props.py); postures stand/sit/lie are checked by the compiler; a panel's `scene.items` place furniture and objects (`on` a desk, a
+chair `at` a desk); the compiler flags overlaps, `at` numbers outside 120-880 and steps that would walk off stage; prompt lists every
+registry entry and what works with what. Tests: `test_code_engine_everyday.py`, `test_code_engine_random.py` (10 stories built from the
+registries, the real compiler as the validity oracle), `test_explainer_ideas_api.py` (the three review ideas through the dashboard's API
+flow, one to the export); review fixtures in `tests/fixtures/ideas/` (test data only). Video 1 is pixel-identical (768/768, hand-keyed and
+JSON) to the pushed version. Known visual limits: seated legs are cartoon-splayed (knees out), `side` layout (2 panels max) makes characters
+small (prefer stack), sleep/wake transitions pass through an in-between pose.
+
 **Waiting on the owner:** the Pixabay licence link for the AtlasAudio "Inspirational" track (upload it in Music);
 running the flow with a new ChatGPT story.
 
