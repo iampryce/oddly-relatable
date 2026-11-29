@@ -7,7 +7,7 @@
 | **AP-50** | **This confirmation establishes ownership and architectural direction. It is NOT blanket approval to execute every infrastructure change.** Each separate implementation gate still needs the owner's approval. Acknowledging it required no install, deployment, SSH change, firewall change or code change. |
 # Decisions Register — Stickman Comedy Studio
 
-**Last updated:** 2026-11-28 · Statuses: **APPROVED** (owner has decided) · **PROPOSED** (recommendation awaiting approval) · **OPEN** (needs owner input).
+**Last updated:** 2026-11-29 · Statuses: **APPROVED** (owner has decided) · **PROPOSED** (recommendation awaiting approval) · **OPEN** (needs owner input).
 Rule: nothing PROPOSED is treated as decided. The owner has final approval; ChatGPT is the creative and architectural decision partner.
 
 ## A. Approved decisions
@@ -221,6 +221,15 @@ Nothing below is approved. The owner asked for an architecture assessment; **no 
 | **G18** | How the repository itself is backed up (it has no `.git`) | Decide separately from Garage | **OPEN** |
 
 Key facts behind these: the renderer **rejects URLs** and needs a real local `output/`; nothing in the repository uses S3 or Garage; Garage (official docs, v2.5.0 examples) has **no object versioning, no object lock, no bucket policies**, partial lifecycle, SSE-C only; bucket quotas, a no-create-bucket key flag and a separate delete permission are **unconfirmed**.
+
+### Owner decisions, 2026-11-29 (Explainer Shorts engine)
+
+| # | Decision | Status |
+|---|---|---|
+| E-1 | **Explainer Shorts use the CODE ENGINE**: vector-drawn characters, sets and blocks (pycairo), keyframed timing, no AI video model, $0 per video. Proof: `studio-work/stick-man/explainer-shorts/video1-perfectionist/code-engine/anim.py` (32 s, 1080x1920, rendered in 68 s of CPU on the studio server). | APPROVED |
+| E-2 | AI video models (Pollo, WaveSpeed Seedance) are kept for the **Remake Audio** path and for close-up acting if it is needed later. Pollo stays parked. | APPROVED |
+| E-3 | The two characters in `anim.py` are approved as they look: the **flat-cap man = PERFECTIONIST**, the **dark-messy-hair builder = CONSISTENCY**. The `candidate-*.png` pick is no longer needed for Video 1. | APPROVED |
+| E-4 | Video 1 has **no voiceover**; optional background music (trimmed, 1 s fade-out). The track must have a licence covering commercial YouTube use (to pick later). | APPROVED (track OPEN) |
 
 ### Owner decisions, 2026-11-28 (workflow, studios, style)
 

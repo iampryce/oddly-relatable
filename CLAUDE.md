@@ -32,7 +32,7 @@ Updated 2026-11-28. Longer detail lives in the docs linked in section 5; this fi
 - `docs/RIVET-STYLE-GUIDE.md` and `studio-app/api/oddstudio/house_style.py` still describe the old look; update
   them to this style (not done yet).
 
-## 4. Current status (updated 2026-11-29)
+## 4. Current status (updated 2026-11-29, later)
 **Live on main / production:** engine layer (`studio-app/api/oddstudio/engines.py`, `engine_adapters.py`): one interface,
 capability data, spend guard (estimate first, per-run ceiling ODD_ENGINE_RUN_CEILING_USD $10, daily ODD_ENGINE_DAILY_CEILING_USD
 $20, approve flag), JSONL generation records. Adapters: WaveSpeed Seedance 2.0 reference-to-video (terms unknown: off until
@@ -40,17 +40,18 @@ named in ODD_ENGINES_ENABLED), Kling 2.6 (existing fal route, wrapped), Pollo Wa
 no key, terms unknown), fal stub. Migration **0018** (asset provenance + parent link, no pose dimension) is applied in
 production. Studio switcher live. `categories.py` reconciled with `capabilities.py` (test).
 
-**Video 1, "Perfectionist vs Consistency"** (`studio-work/stick-man/explainer-shorts/video1-perfectionist/`): plan, shot list,
-labels PERFECTIONIST / CONSISTENCY, end card "Consistency beats perfection. Just start."; set images from the kit
-(`set-plate.png`, `set-plate-scattered.png` = blocks scattered, per the Pollo test); wall-growth stages; voiceover (Gemini
-Charon, 6 lines, real length 38.2 s, so the video is about 40.5 s); `assemble.py` (two-panel ffmpeg assembly, tested);
-animatic; `video1_core.py` + thin `run_video1.py` over the engine layer (Stage A = clip 1 per panel, $1.44 at Seedance list
-price). **Pollo test, 29 Nov (owner, free tier, watermarked):** character, colours and floor held over a 4 s 480p clip with 2
-references; the model reshapes a pile (use scattered blocks, one beat per clip); one mood arc reads, exact gestures are ignored.
+**Explainer Shorts = CODE ENGINE (owner, 2026-11-29; DECISIONS E-1..E-4):** vector-drawn characters, sets and blocks
+(pycairo), keyframed timing, no AI video model, $0 per video. Proof: `video1-perfectionist/code-engine/anim.py` renders
+Video 1 (32 s, 1080x1920, 768 frames) in 68 s of CPU on the server (pycairo + cairo + ffmpeg; no Chromium). Approved
+characters: flat-cap man = PERFECTIONIST, dark-messy-hair builder = CONSISTENCY (no candidate pick needed). Music goes on
+with `assemble.add_music()` (trim + 1 s fade-out); no voiceover. Module plan: `code-engine/PROPOSAL.md` (not built).
+AI video models (Pollo, WaveSpeed) stay for Remake Audio and close-up acting; Pollo parked.
 
-**Waiting on the owner:** pick the consistency builder (a `candidate-*.png`); credits (WaveSpeed balance $0.05; Pollo top-ups
-start at $80, nothing smaller is documented; Pollo terms not found); then the shrug test (he lays a block, one lands crooked,
-he shrugs, carries on). The API docs list no "Pollo 3.0": whether the app's Pollo 3.0 is the API's Wan 3.0 is unconfirmed.
+**Video 1 assets** (`studio-work/stick-man/explainer-shorts/video1-perfectionist/`): plan + script table (no voiceover),
+kit set images (incl. `set-plate-heap.png`), wall stages, `assemble.py` (two-panel assembly + music), animatic, and the
+earlier engine-layer CLI (`video1_core.py`, `run_video1.py`) from the AI-video route.
+
+**Waiting on the owner:** a music track with a commercial-YouTube licence; the go to build the code-engine module.
 
 **Next:** slice 2 continues (port `asset_import.py` from backup/asset-import-pr1 without the pose fields, then the Import
 screen); Video 1 Stage A after the go; shorten the narration or accept 40 s.
