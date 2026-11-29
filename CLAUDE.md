@@ -32,39 +32,31 @@ Updated 2026-11-28. Longer detail lives in the docs linked in section 5; this fi
 - `docs/RIVET-STYLE-GUIDE.md` and `studio-app/api/oddstudio/house_style.py` still describe the old look; update
   them to this style (not done yet).
 
-## 4. Current status (updated 2026-11-28, end of session)
-**Live:** studio switcher (dbd9e1c, Deploy green); 3D camera (#109) reverted (42d31b0); restructure done (log:
-`studio-work/MOVES.md`); server disk ~53%. `categories.py` (#108) is dead code, no test, names providers missing from
-`capabilities.py`. Backups on the remote (never merge `backup/*`): asset-import-pr1 (migration 0016 must become 0018+),
-cinematic-mode (locked), 3d-camera, clean-dashboard.
+## 4. Current status (updated 2026-11-29)
+**Live on main / production:** engine layer (`studio-app/api/oddstudio/engines.py`, `engine_adapters.py`): one interface,
+capability data, spend guard (estimate first, per-run ceiling ODD_ENGINE_RUN_CEILING_USD $10, daily ODD_ENGINE_DAILY_CEILING_USD
+$20, approve flag), JSONL generation records. Adapters: WaveSpeed Seedance 2.0 reference-to-video (terms unknown: off until
+named in ODD_ENGINES_ENABLED), Kling 2.6 (existing fal route, wrapped), Pollo Wan 3.0 reference-to-video (implemented, off:
+no key, terms unknown), fal stub. Migration **0018** (asset provenance + parent link, no pose dimension) is applied in
+production. Studio switcher live. `categories.py` reconciled with `capabilities.py` (test).
 
-**Target and method:** `stick-man-target.mp4` (repo root, untracked) is cut-out puppet animation, not AI video: one wide flat
-set with camera pan/zoom/drift and punch-ins, rigid puppets snapping pose to pose, whole-face and mouth swaps on the beat,
-word-by-word captions, title banner. Copy the method only (it contains a real-person likeness and song lyrics).
-Free proofs: `stick-man/explainer-shorts/flat-set-test/` (flat set), `beat-rebuild/` (one 5 s beat rebuilt in the kit
-canvas, 0.04 s/frame), `blender-test/` (Blender 4.5.17 in ~/Applications; works but 2.5 s/frame on CPU).
+**Video 1, "Perfectionist vs Consistency"** (`studio-work/stick-man/explainer-shorts/video1-perfectionist/`): plan, shot list,
+labels PERFECTIONIST / CONSISTENCY, end card "Consistency beats perfection. Just start."; set images from the kit
+(`set-plate.png`, `set-plate-scattered.png` = blocks scattered, per the Pollo test); wall-growth stages; voiceover (Gemini
+Charon, 6 lines, real length 38.2 s, so the video is about 40.5 s); `assemble.py` (two-panel ffmpeg assembly, tested);
+animatic; `video1_core.py` + thin `run_video1.py` over the engine layer (Stage A = clip 1 per panel, $1.44 at Seedance list
+price). **Pollo test, 29 Nov (owner, free tier, watermarked):** character, colours and floor held over a 4 s 480p clip with 2
+references; the model reshapes a pile (use scattered blocks, one beat per clip); one mood arc reads, exact gestures are ignored.
 
-**Characters:** code-drawn stickmen look worse than the WaveSpeed art, so the plan is HYBRID: WaveSpeed draws parts
-(heads per expression, hands, poses) from an approved master; code moves them; Rhubarb mouth swaps for talking.
-The new-style cast was found in the WaveSpeed account history (2026-11-25) and saved to `studio-work/refs/wavespeed-history/`
-(links expire after ~7 days). **Approved master:** `studio-work/_shared/cast/new-style/MASTER-flat-cap-man.png` (owner,
-2026-11-28). The other 15 `candidate-*.png` are unnamed and unapproved.
+**Waiting on the owner:** pick the consistency builder (a `candidate-*.png`); credits (WaveSpeed balance $0.05; Pollo top-ups
+start at $80, nothing smaller is documented; Pollo terms not found); then the shrug test (he lays a block, one lands crooked,
+he shrugs, carries on). The API docs list no "Pollo 3.0": whether the app's Pollo 3.0 is the API's Wan 3.0 is unconfirmed.
 
-**Waiting on the owner:** WaveSpeed top-up (balance $0.05) and a go for the flat-cap man's parts sheet (about $0.97,
-ceiling $1.50, ~$0.042 per nano-banana 2.1 edit); naming and approving the other candidates.
+**Next:** slice 2 continues (port `asset_import.py` from backup/asset-import-pr1 without the pose fields, then the Import
+screen); Video 1 Stage A after the go; shorten the narration or accept 40 s.
 
-**Cost options for the parts (2026-11-28, owner not yet decided):** WaveSpeed nano-banana 2.1 edit ~$0.042/image
-(recommended now; same model as the master). Gemini API nano-banana 2.1 ~$0.034/image, Batch about half; no free tier,
-needs Google billing (recommended for the full cast later, ~320 parts). nano-banana is closed and cannot run on RunPod;
-RunPod is for the Wan acting test and a Qwen-Image-Edit side-by-side.
-
-**Next, in order:** (1) parts sheet after the go; owner approves each part; (2) cut parts to transparent and swap them
-into `beat-rebuild`; compare with the target; (3) Rhubarb lip-sync from real audio; (4) acting test with Wan 2.2 Animate
-(needs a GPU top-up and a go); (5) later: land asset-import, variety guard, fix `categories.py`, update
-`docs/RIVET-STYLE-GUIDE.md` and `house_style.py` to the new style, decide parent brand name.
-
-**Known risks:** main deploys to production on any `studio-app` change; the Mac cannot run API tests (CI only);
-Homebrew does not work on this Mac.
+**Known risks:** main deploys only when the NEWEST pushed commit touches `studio-app/` (Deploy diffs HEAD~1): push app commits
+last or alone; the Mac cannot run the API suite (CI only); Homebrew does not work on this Mac.
 
 ## 5. Pointers
 - `docs/studios.md`: studios, gates, target folder tree, migration list, open decisions.
