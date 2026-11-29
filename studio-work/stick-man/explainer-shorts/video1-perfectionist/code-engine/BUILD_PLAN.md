@@ -17,6 +17,19 @@ Rules: main branch, small commits, no AI attribution, push when CI is green and 
 4. Music via the existing `assemble.py` `music=` / `add_music()`.
 5. Tests: 3 frames at fixed times (size, non-blank); a 2 s smoke render in CI.
 
+## Design rule (owner 2026-11-29, DECISIONS E-10): generic and data-driven
+Video 1 is only a test case; nothing is hard-coded to it. Layout: any number of panels, vertical split / side by side /
+single, labels and end card optional. Any number of beats and beat lengths. Cast per panel from the story (presets are
+shortcuts). Prop registry (data + a draw function). Generic per-panel scene objects (piles, slots, positions). Action
+registry with parameters (target, duration, emotion, position); new actions plug in without changing the compiler. Set
+library: code-drawn and uploaded images. Music, thumbnail and caption from data and templates. Versioned story schema.
+Test: besides Video 1, a deliberately different story (single panel, 3 beats, other set and props) renders with no
+story-specific code.
+
+## Build order (owner 2026-11-29): M0 v6 port + Poppins + maintenance --apply; M1 cast and sets; M2 action library and
+compiler (story JSON -> render spec; ChatGPT JSON uses our action names, so no paid call); M3 music library; M4 the
+Explainer Short screen (story -> review -> cast and set -> preview stills -> render -> Try music -> approve -> export).
+
 ## Phase 2: cast builder and sets
 Character spec: body width, shirt/shoe/glove colours, headgear (none / neat hair / hard hat / cap / messy hair),
 accessories (glasses, tie, pencil, tool belt). Both Video 1 characters as presets. Sets = a library with ID + preview. Characters are per story: there is no fixed
@@ -43,6 +56,9 @@ Music library (with Phase 3, DECISIONS E-9). No paid calls.
   if fewer remain, flagged); shuffle for 3 more; clicking plays a fast low-res preview with the track mixed in;
   "Use this track" makes the final with the 1 s fade (`code_engine/music.py`) and records the track on the video.
 - No matching track: say so, stay silent; never fall back to a track not cleared for the platform.
+- Safety (E-11): licence link and platforms are required; risk per source (Pixabay medium, YouTube Audio Library low,
+  owned low); a "claimed" flag removes a track from auto-pick for good; final mix about -15 LUFS; start offset chosen
+  so the loudest part lands on the last beat.
 - Posting check (Phase 6): a track not allowed on TikTok or Facebook warns and keeps that switch off until swapped.
 
 ## Phase 4: dashboard
@@ -64,6 +80,8 @@ time. Facebook: Reels via the Graph API to our own Page. YouTube: videos.insert;
 lands private or public. TikTok: Content Posting API flow + the audit application; until it passes, the dashboard marks
 TikTok "manual upload". Tokens are server secrets. Brand name: Mister Archibald (the account is the owner's studio
 Google account; not written here while the repository is public).
+YouTube uploads go up Private; Public only after the owner confirms the copyright check is clear (E-11). After
+publishing, the video ID is recorded and its status checked through the YouTube API where available.
 
 ## To record (CLAUDE.md + DECISIONS.md)
 Explainer Shorts = code engine, a new cast and set per story, ChatGPT writes stories, Claude writes specs.
