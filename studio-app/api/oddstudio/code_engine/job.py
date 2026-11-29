@@ -1,8 +1,12 @@
-"""The code_render worker job: renders a code-engine story through the engine layer (provider `code`, $0, recorded
-like every generation), optionally puts a music track under it, and stores the video.
+"""The code_render worker job: renders a code-engine scene through the engine layer (provider `code`, $0, recorded like
+every generation), optionally puts a music track under it, and stores the video.
 
-payload: {"story": "video1_perfectionist", "set": "sunset-site", "seconds": 32 (optional),
-          "music_key": "<storage key of a licensed track>" (optional), "fade_s": 1.0 (optional)}
+payload: a render source plus options
+  {"story": "video1_perfectionist", "set": "construction_sunset"}   hand-keyframed story (Video 1's v6 port)
+  {"story_json": {...}}                                              a story JSON (compiled by compiler.py)
+  "seconds": optional cut, "music_key": storage key of a licensed track (optional), "fade_s": 1.0,
+  "short_id": the Explainer Short this render belongs to (optional; the short's record gets the asset)
+Progress: job.progress = {"frames_done", "frames"} while rendering.
 """
 from __future__ import annotations
 
@@ -16,24 +20,88 @@ from ..tasks import Ctx, store_asset, task
 def code_render(ctx: Ctx) -> dict:
     from .. import engines as E
     from ..storage import storage
-    from .stories import load
-    p = ctx.job.payload or {}
-    story_name = p.get("story") or "video1_perfectionist"
-    story = load(story_name)
-    seconds = int(round(float(p.get("seconds") or story["seconds"])))
+    from .render import load_scene
+    p = dict(ctx.job.payload or {})
+    source = {k: p[k] for k in ("story", "set", "story_json") if p.get(k) is not None}
+    if not source:
+        source = {"story": "video1_perfectionist"}
+    scene = load_scene(source)       # fails fast (before the engine record) when a story JSON does not compile
+    seconds = float(p.get("seconds") or scene["seconds"])
+    name = scene.get("id") or "story"
     work = ctx.folder("code-engine", f"job{ctx.job.id}")
     music = None
     if p.get("music_key"):
         music = storage().get_to_file(p["music_key"], work / ("music" + Path(p["music_key"]).suffix))
-    req = E.Request(engine="code-engine", mode="code", duration_s=seconds, resolution="1080p", aspect_ratio="9:16",
-                    prompt=json.dumps({"story": story_name, "set": p.get("set") or story["default_set"]}),
-                    note=f"code_render job {ctx.job.id}")
-    rec = E.generate(req, ctx={"out": work / "render.mp4", "log": ctx.log, "music": music, "fade_s": p.get("fade_s", 1.0)})
-    out = rec["output"]
-    a = store_asset(ctx.db, ep_id=ctx.job.episode_id, src=Path(out),
-                    key=f"code-engine/job{ctx.job.id}/{story_name}.mp4", kind="video",
-                    label=f"Code engine: {story_name} ({json.loads(req.prompt)['set']})", content_type="video/mp4",
-                    job_id=ctx.job.id)
+
+    def progress(i, n):
+        ctx.job.progress = {"frames_done": i, "frames": n}
+        ctx.db.commit()
+
+    req = E.Request(engine="code-engine", mode="code", duration_s=max(1, int(round(seconds))), resolution="1080p",
+                    aspect_ratio="9:16", prompt=json.dumps(source, sort_keys=True), note=f"code_render job {ctx.job.id}")
+    rec = E.generate(req, ctx={"out": work / "render.mp4", "log": ctx.log, "music": music, "seconds": seconds,
+                               "fade_s": p.get("fade_s", 1.0), "progress": progress})
+    out = Path(rec["output"])
+    a = store_asset(ctx.db, ep_id=ctx.job.episode_id, src=out, key=f"code-engine/job{ctx.job.id}/{name}.mp4",
+                    kind="video", label=f"Code engine: {name}", content_type="video/mp4", job_id=ctx.job.id)
+    ctx.job.progress = {"frames_done": 1, "frames": 1}
+    if p.get("short_id"):
+        from ..models import ExplainerShort
+        short = ctx.db.get(ExplainerShort, int(p["short_id"]))
+        if short and short.render_job_id == ctx.job.id:
+            short.render_key = a.storage_key
+            short.status = "rendered"
     ctx.db.commit()
-    ctx.log(f"Code engine: {story_name} rendered, {seconds} s, $0 (record {rec['id']})")
-    return {"asset_id": a.id, "record": rec["id"], "seconds": seconds, "music": bool(music)}
+    ctx.log(f"Code engine: {name} rendered, {seconds:g} s, $0 (record {rec['id']})")
+    return {"asset_id": a.id, "storage_key": a.storage_key, "record": rec["id"], "seconds": seconds,
+            "music": bool(music), "short_id": p.get("short_id")}
+
+
+@task
+def explainer_export(ctx: Ctx) -> dict:
+    """The approved short's export: the final mix (track from its auto offset, about -15 LUFS, 1 s fade-out; or the
+    silent render), the 1080x1920 thumbnail (the last story frame with the hook line) and the caption with hashtags.
+    Records the track's use (the no-repeat rule and the licence record read it)."""
+    from ..models import ExplainerShort, MusicTrack, MusicUsage, now
+    from ..storage import storage
+    from . import music as M
+    from .compiler import compile_story
+    from .scene import thumbnail
+    s = ctx.db.get(ExplainerShort, int(ctx.job.payload["short_id"]))
+    if not s or not s.approved_at or not s.render_key:
+        raise RuntimeError("the short is not approved or has no render")
+    work = ctx.folder("code-engine", f"job{ctx.job.id}")
+    st = storage()
+    video = st.get_to_file(s.render_key, work / "render.mp4")
+    res = compile_story(s.story)
+    if res["flags"]:
+        raise RuntimeError("the story no longer compiles: " + res["flags"][0]["message"])
+    sc = res["scene"]
+    story = res["story"]
+    name = sc["id"]
+    out = work / f"{name}.mp4"
+    track = ctx.db.get(MusicTrack, s.music_track_id) if s.music_track_id else None
+    if track:
+        if track.claimed:
+            raise RuntimeError("the chosen track was marked claimed: choose another")
+        audio = st.get_to_file(track.storage_key, work / ("track" + Path(track.storage_key).suffix))
+        M.mix(video, out, audio, s.music_offset, final=True)
+        ctx.log(f"Export: {track.title} from {s.music_offset:.1f} s, -15 LUFS, 1 s fade")
+    else:
+        out = video
+        ctx.log("Export: no music (silent)")
+    t_thumb = (sc["end_card"]["start"] - 0.05) if sc["end_card"] else max(0.0, sc["seconds"] - 0.05)
+    hook = ((story.get("thumbnail") or {}).get("hook") or story.get("title") or "").strip()
+    thumb = work / f"{name}-thumbnail.png"
+    thumbnail(sc, t_thumb, hook).write_to_png(str(thumb))
+    cap = story.get("caption") or {}
+    tags = " ".join(t if t.startswith("#") else "#" + t for t in (cap.get("hashtags") or []))
+    caption = "\n\n".join(x for x in [(cap.get("text") or story.get("title") or "").strip(), tags] if x)
+    base = f"code-engine/short{s.id}/job{ctx.job.id}"
+    st.put_file(f"{base}/{name}.mp4", out, "video/mp4")
+    st.put_file(f"{base}/{name}-thumbnail.png", thumb, "image/png")
+    s.final_key, s.thumbnail_key, s.caption, s.status = f"{base}/{name}.mp4", f"{base}/{name}-thumbnail.png", caption, "exported"
+    if track:
+        ctx.db.add(MusicUsage(track_id=track.id, short_id=s.id, offset=s.music_offset, used_at=now(), platform_ids={}))
+    ctx.db.commit()
+    return {"final_key": s.final_key, "thumbnail_key": s.thumbnail_key, "music": track.id if track else None}

@@ -119,6 +119,9 @@ from . import speaker_cast  # noqa: E402  (the episode page's Characters: speake
 app.include_router(speaker_cast.router)
 from . import local_describe  # noqa: E402  (character descriptions on this server, free, or typed by the owner)
 app.include_router(local_describe.router)
+from .code_engine import explainer as explainer_routes, routes as code_engine_routes  # noqa: E402  (Explainer Shorts)
+app.include_router(code_engine_routes.router)
+app.include_router(explainer_routes.router)
 from . import shot_chat  # noqa: E402
 app.include_router(shot_chat.router)
 from . import assembly, autopilot, clip_qa  # noqa: E402  (guided steps 10-11 and "Make whole episode")

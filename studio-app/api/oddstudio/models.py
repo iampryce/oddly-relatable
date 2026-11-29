@@ -326,3 +326,69 @@ class BinItem(Base):
     deleted_by: Mapped[str] = mapped_column(String(120), default="")
     files: Mapped[list | None] = mapped_column(JSON, nullable=True, default=None)    # storage keys removed for good
     extra: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)    # what restore needs
+
+
+# ------------------------------------------------------------------ Explainer Shorts (code engine, 2026-11-29)
+class ExplainerShort(Timestamps, Base):
+    """One Explainer Short, from the owner's idea to the export: idea -> ChatGPT prompt -> story JSON (story, beats,
+    character specs, style) -> review -> preview -> render -> music -> approve -> export (code_engine/explainer.py)."""
+    __tablename__ = "explainer_shorts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(200), default="")
+    idea: Mapped[str] = mapped_column(Text, default="")
+    prompt: Mapped[str] = mapped_column(Text, default="")             # the ChatGPT prompt built from the idea
+    story: Mapped[dict | None] = mapped_column(JSON, nullable=True)   # the story JSON (as pasted, then edited)
+    status: Mapped[str] = mapped_column(String(30), default="idea")   # idea | story | rendering | rendered | approved | exported
+    render_job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    render_key: Mapped[str] = mapped_column(String(500), default="")  # the silent render (storage key)
+    render_story_hash: Mapped[str] = mapped_column(String(64), default="")
+    music_track_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    music_offset: Mapped[float] = mapped_column(Float, default=0.0)
+    final_job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    final_key: Mapped[str] = mapped_column(String(500), default="")   # render + music (the export)
+    thumbnail_key: Mapped[str] = mapped_column(String(500), default="")
+    caption: Mapped[str] = mapped_column(Text, default="")
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SavedCharacter(Timestamps, Base):
+    """A character spec the owner chose to keep for reuse. Optional: stories never need one."""
+    __tablename__ = "saved_characters"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    spec: Mapped[dict] = mapped_column(JSON)
+
+
+class MusicTrack(Timestamps, Base):
+    """A licensed background-music track (manual upload). platforms: where the licence allows it (youtube, tiktok,
+    facebook); risk: low (YouTube Audio Library, owned) or medium (Pixabay); claimed: excluded from auto-pick for good."""
+    __tablename__ = "music_tracks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(200))
+    artist: Mapped[str] = mapped_column(String(200), default="")
+    source: Mapped[str] = mapped_column(String(40))                   # youtube_audio_library | pixabay | owned
+    licence_url: Mapped[str] = mapped_column(String(1000))
+    platforms: Mapped[list] = mapped_column(JSON, default=list)
+    moods: Mapped[list] = mapped_column(JSON, default=list)
+    content_id: Mapped[bool] = mapped_column(Boolean, default=False)  # Pixabay shield: registered with Content ID
+    claimed: Mapped[bool] = mapped_column(Boolean, default=False)
+    storage_key: Mapped[str] = mapped_column(String(500))
+    file_name: Mapped[str] = mapped_column(String(300), default="")
+    duration: Mapped[float] = mapped_column(Float, default=0.0)
+    loudness: Mapped[dict] = mapped_column(JSON, default=dict)        # integrated LUFS + per-second short-term loudness
+    waveform: Mapped[list] = mapped_column(JSON, default=list)        # peaks for the waveform drawing
+    notes: Mapped[str] = mapped_column(Text, default="")
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class MusicUsage(Base):
+    """A track used on a short's final export (the no-repeat-in-last-5 rule and the licence record read this);
+    platform video ids are filled in by publishing (Phase 6)."""
+    __tablename__ = "music_usage"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    track_id: Mapped[int] = mapped_column(Integer)
+    short_id: Mapped[int] = mapped_column(Integer)
+    offset: Mapped[float] = mapped_column(Float, default=0.0)
+    used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    platform_ids: Mapped[dict] = mapped_column(JSON, default=dict)
