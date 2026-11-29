@@ -1,0 +1,285 @@
+{
+ "schema_version": 1,
+ "idea": "Early riser vs snoozer",
+ "title": "Early riser vs snoozer",
+ "style": "code_vector",
+ "layout": "stack",
+ "set": "bedroom",
+ "music_mood": "upbeat",
+ "characters": {
+  "rae": {
+   "spec_version": 1,
+   "name": "Rae",
+   "body": {
+    "width": "slim",
+    "height": "average"
+   },
+   "skin_tone": "#F1C9A5",
+   "hair": {
+    "type": "bun",
+    "colour": "#7A3E2B"
+   },
+   "headgear": {
+    "type": "none"
+   },
+   "top": {
+    "colour": "#F4A261",
+    "neckline": "none"
+   },
+   "bottom": {
+    "type": "trousers",
+    "colour": "#264653"
+   },
+   "shoes": {
+    "colour": "#222222",
+    "size": 1.0
+   },
+   "hands": {
+    "colour": "#111111"
+   },
+   "accessories": [],
+   "signature_prop": null
+  },
+  "ned": {
+   "spec_version": 1,
+   "name": "Ned",
+   "body": {
+    "width": "broad",
+    "height": "tall"
+   },
+   "skin_tone": "#C68E65",
+   "hair": {
+    "type": "short",
+    "colour": "#222222"
+   },
+   "headgear": {
+    "type": "beanie",
+    "colour": "#6C5CE7"
+   },
+   "top": {
+    "colour": "#9AA5B1",
+    "neckline": "none"
+   },
+   "bottom": {
+    "type": "trousers",
+    "colour": "#5A6A7A"
+   },
+   "shoes": {
+    "colour": "#444444",
+    "size": 1.0
+   },
+   "hands": {
+    "colour": "#111111"
+   },
+   "accessories": [],
+   "signature_prop": null
+  }
+ },
+ "panels": [
+  {
+   "id": "top",
+   "label": "EARLY RISER",
+   "cast": [
+    "rae"
+   ],
+   "set": "bedroom",
+   "scene": {
+    "items": [
+     {
+      "id": "bed1",
+      "prop": "bed",
+      "at": "center"
+     },
+     {
+      "id": "clock1",
+      "prop": "alarm_clock",
+      "at": "right"
+     },
+     {
+      "id": "mug1",
+      "prop": "mug",
+      "at": 150
+     }
+    ]
+   }
+  },
+  {
+   "id": "bottom",
+   "label": "SNOOZER",
+   "cast": [
+    "ned"
+   ],
+   "set": "bedroom",
+   "scene": {
+    "items": [
+     {
+      "id": "bed2",
+      "prop": "bed",
+      "at": "center"
+     },
+     {
+      "id": "clock2",
+      "prop": "alarm_clock",
+      "at": "right"
+     }
+    ]
+   }
+  }
+ ],
+ "beats": [
+  {
+   "beat": 1,
+   "seconds": 5,
+   "steps": {
+    "top": [
+     {
+      "who": "rae",
+      "action": "sleep",
+      "emotion": "calm",
+      "detail": "fast asleep",
+      "target": "bed1"
+     }
+    ],
+    "bottom": [
+     {
+      "who": "ned",
+      "action": "sleep",
+      "emotion": "calm",
+      "detail": "fast asleep",
+      "target": "bed2"
+     }
+    ]
+   }
+  },
+  {
+   "beat": 2,
+   "seconds": 5,
+   "steps": {
+    "top": [
+     {
+      "who": "rae",
+      "action": "wake_up",
+      "emotion": "happy",
+      "detail": "the alarm rings, up she gets",
+      "target": "clock1"
+     },
+     {
+      "who": "rae",
+      "action": "stand_up",
+      "emotion": "happy",
+      "detail": ""
+     }
+    ],
+    "bottom": [
+     {
+      "who": "ned",
+      "action": "wake_up",
+      "emotion": "tired",
+      "detail": "the alarm rings",
+      "target": "clock2"
+     },
+     {
+      "who": "ned",
+      "action": "sleep",
+      "emotion": "tired",
+      "detail": "five more minutes",
+      "target": "bed2"
+     }
+    ]
+   }
+  },
+  {
+   "beat": 3,
+   "seconds": 5,
+   "steps": {
+    "top": [
+     {
+      "who": "rae",
+      "action": "jump",
+      "emotion": "happy",
+      "detail": "ready for the day",
+      "times": 2,
+      "seconds": 1.6
+     },
+     {
+      "who": "rae",
+      "action": "celebrate",
+      "emotion": "happy",
+      "detail": ""
+     }
+    ],
+    "bottom": [
+     {
+      "who": "ned",
+      "action": "wake_up",
+      "emotion": "frustrated",
+      "detail": "the alarm again",
+      "target": "clock2"
+     },
+     {
+      "who": "ned",
+      "action": "frown",
+      "emotion": "frustrated",
+      "detail": "too late"
+     }
+    ]
+   }
+  },
+  {
+   "beat": 4,
+   "seconds": 5,
+   "steps": {
+    "top": [
+     {
+      "who": "rae",
+      "action": "drink",
+      "emotion": "satisfied",
+      "detail": "a calm coffee",
+      "target": "mug1",
+      "put_back": true
+     },
+     {
+      "who": "rae",
+      "action": "proud_pose",
+      "emotion": "proud",
+      "detail": ""
+     }
+    ],
+    "bottom": [
+     {
+      "who": "ned",
+      "action": "stand_up",
+      "emotion": "frustrated",
+      "detail": ""
+     },
+     {
+      "who": "ned",
+      "action": "run",
+      "emotion": "frustrated",
+      "detail": "rushing out the door",
+      "target": "left"
+     }
+    ]
+   }
+  }
+ ],
+ "end_card": {
+  "lines": [
+   "Win the morning,",
+   "win the day."
+  ],
+  "seconds": 2
+ },
+ "thumbnail": {
+  "hook": "Early riser vs snoozer"
+ },
+ "caption": {
+  "text": "One alarm, two mornings.",
+  "hashtags": [
+   "#morning",
+   "#routine",
+   "#productivity",
+   "#shorts"
+  ]
+ }
+}
