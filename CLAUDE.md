@@ -32,7 +32,7 @@ Updated 2026-11-28. Longer detail lives in the docs linked in section 5; this fi
 - `docs/RIVET-STYLE-GUIDE.md` and `studio-app/api/oddstudio/house_style.py` still describe the old look; update
   them to this style (not done yet).
 
-## 4. Current status (updated 2026-11-29, evening)
+## 4. Current status (updated 2026-11-29, night)
 **Live on main / production:** engine layer (`studio-app/api/oddstudio/engines.py`, `engine_adapters.py`): one interface,
 capability data, spend guard (estimate first, per-run ceiling ODD_ENGINE_RUN_CEILING_USD $10, daily ODD_ENGINE_DAILY_CEILING_USD
 $20, approve flag), JSONL generation records. Adapters: WaveSpeed Seedance 2.0 reference-to-video (terms unknown: off until
@@ -53,6 +53,14 @@ music_tracks, music_usage). Dashboard: Explainer Shorts (top bar), /explainer/[i
 characters, music, prompt template). Poppins Bold in the image; weekly maintenance cron runs with --apply.
 **Owner tests everything in the dashboard** (no CLI-only features; each milestone report lists the clicks and a
 non-Video-1 test idea). Plan: `studio-work/stick-man/explainer-shorts/video1-perfectionist/code-engine/BUILD_PLAN.md`.
+
+**Pushed 2026-11-29:** M1 to M4 + the legacy relabel (`4ef152a`..`9f5cd3d`) went to main in one push; CI green on GitHub (x86).
+Migration 0019 deploys behind the deploy-time backup (deploy.sh backs up first and aborts on failure). The old "New short"
+flow is kept (code and data) but shown on the Episodes page as "Legacy (narrated, paid)".
+
+**Watch item:** in one 66-minute full-suite run on the Mac (x86 emulation in Docker) `test_gpu` (cap reached while a clip
+runs) and `test_audio_video_notes` (short window clip upload) failed once. Run alone, 3 of 3 passes on both origin/main and
+the new commits, and GitHub CI passed. Treated as load/timing flakes; if either fails in CI again, fix the test's timing.
 
 **Waiting on the owner:** the Pixabay licence link for the AtlasAudio "Inspirational" track (upload it in Music);
 running the flow with a new ChatGPT story.
