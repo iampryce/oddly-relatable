@@ -1,0 +1,22 @@
+<!doctype html><meta charset=utf-8><body style="margin:0"><canvas id=c width=1024 height=1024></canvas><script>
+// Animatic still: a background (set plate / wall stage) + optionally the approved master cut out of its white
+// background (flood fill from the border) and placed standing on the floor line. ?bg=..&char=..&x=<feet centre x>
+const q = new URLSearchParams(location.search), c = document.getElementById('c'), g = c.getContext('2d'), FLOOR = 760;
+const load = s => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = s; });
+(async () => {
+  g.drawImage(await load(q.get('bg')), 0, 0, 1024, 1024);
+  if (q.get('char')) {
+    const im = await load(q.get('char')), cv = document.createElement('canvas');
+    cv.width = im.width; cv.height = im.height; const x = cv.getContext('2d'); x.drawImage(im, 0, 0);
+    const d = x.getImageData(0, 0, cv.width, cv.height), p = d.data, W = cv.width, H = cv.height, seen = new Uint8Array(W * H);
+    const white = k => p[k * 4] > 235 && p[k * 4 + 1] > 235 && p[k * 4 + 2] > 235;
+    const st = []; for (let i = 0; i < W; i++) st.push(i, (H - 1) * W + i); for (let j = 0; j < H; j++) st.push(j * W, j * W + W - 1);
+    while (st.length) { const k = st.pop(); if (seen[k] || !white(k)) continue; seen[k] = 1; p[k * 4 + 3] = 0;
+      const i = k % W, j = (k / W) | 0; if (i > 0) st.push(k - 1); if (i < W - 1) st.push(k + 1); if (j > 0) st.push(k - W); if (j < H - 1) st.push(k + W); }
+    x.putImageData(d, 0, 0);
+    const h = 600, w = h * W / H, fx = +(q.get('x') || 300);
+    g.drawImage(cv, fx - w / 2, FLOOR + 22 - h, w, h);   // the master's shadow sits about 22 px below its feet
+  }
+  window.ready = true;
+})().catch(e => { window.err = String(e); });
+</script>

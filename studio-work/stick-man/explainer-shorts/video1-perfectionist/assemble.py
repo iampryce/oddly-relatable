@@ -62,9 +62,11 @@ def write_ass(words: list[tuple[float, float, str]], path: Path, per_screen: int
     return path
 
 
-def _input_args(p: Path, still_s: float) -> list[str]:
+def _input_args(item, still_s: float) -> list[str]:
+    """A clip path, a still path (shown for still_s) or (path, seconds) for a still with its own length."""
+    p, secs = (Path(item[0]), float(item[1])) if isinstance(item, (tuple, list)) else (Path(item), still_s)
     if p.suffix.lower() in (".png", ".jpg", ".jpeg"):
-        return ["-loop", "1", "-framerate", str(FPS), "-t", str(still_s), "-i", str(p)]
+        return ["-loop", "1", "-framerate", str(FPS), "-t", f"{secs:.3f}", "-i", str(p)]
     return ["-i", str(p)]
 
 
@@ -79,7 +81,7 @@ def build_command(top: list, bottom: list, out: Path, voice: Path | None = None,
     for panel_name, clips in (("t", top), ("b", bottom)):
         labs = []
         for c in clips:
-            args += _input_args(Path(c), still_s)
+            args += _input_args(c, still_s)
             chains.append(f"[{idx}:v]scale={W}:{W}:force_original_aspect_ratio=increase,crop={W}:{PANEL_H},"
                           f"fps={FPS},setsar=1,format=yuv420p[{panel_name}{idx}]")
             labs.append(f"[{panel_name}{idx}]")
