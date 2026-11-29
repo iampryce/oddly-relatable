@@ -1,10 +1,13 @@
-"""Video 1, "Perfectionist vs Consistency" (from anim.py v6, unchanged keyframes): the heap, the wall slots, both
-characters' timelines and the end card. Kept out of the engine code; the engine only reads the dict build() returns.
+"""Video 1, "Perfectionist vs Consistency", hand-keyframed (from anim.py v6, unchanged keyframes). Kept as the
+regression test that the generic renderer (scene.py) draws exactly what v6 drew; new stories are story JSON compiled
+by compiler.py, which is how Video 1 is made from now on (stories/json/video1_perfectionist.json).
 
-PERFECTIONIST (kind 'perf'): places ONE block, measures it with a tape, checks it with a spirit level (the bubble
-won't settle), nudges it, sighs, measures again and again, then reaches for a second block (23-25 s) and slumps. CONSISTENCY (kind 'cons'): builds the full nine-block wall, shrugs at the crooked
-one, ends proud. Final set: 'sunset-site' (render_set.py B).
+PERFECTIONIST (PERF_SPEC): places ONE block, measures it with a tape, checks it with a spirit
+level (the bubble won't settle), nudges it, sighs, measures again and again, then reaches for a second block (23-25 s)
+and slumps. CONSISTENCY (CONS_SPEC): builds the full nine-block wall, shrugs at the crooked one, ends
+proud. Final set: construction_sunset (render_set.py B).
 """
+from ..characters import resolve
 from ..props import grips
 from ..timeline import Rig, clamp
 
@@ -151,16 +154,51 @@ def build_cons():
 
 
 
-def build() -> dict:
-    """The story as data for the engine: fresh rigs every call (keyframes are added while building)."""
+def _objects(lifted, actor_id):
+    """The nine heap blocks as scene objects: the ones the character lifts keep their keyframed rig and get their hold
+    windows; the rest stay where they are. (anim.py matched lifted blocks to heap blocks by their start position.)"""
+    objs = []
+    for i, (hx, hy, hr) in enumerate(HEAP):
+        rig, holds = None, []
+        for B, ts, te in lifted:
+            if B.T['bx'].k[0][1] == hx and B.T['by'].k[0][1] == hy:
+                rig = rig or B
+                holds.append((actor_id, ts, te))
+        objs.append({"id": f"block{i}", "prop": "block", "rig": rig or Rig(bx=hx, by=hy, br=hr, bf=1.0),
+                     "z": -i, "holds": holds})
+    return objs
+
+
+# The two builders as character specs (v1): exactly anim.py v6's 'perf' and 'cons' looks.
+PERF_SPEC = {"spec_version": 1, "name": "The perfectionist builder", "body": {"width": 25 / 28, "height": 1.0},
+             "skin_tone": "#FFFFFF", "hair": {"type": "short", "colour": "#2E2A29"},
+             "headgear": {"type": "hard_hat", "colour": "#F4F4F2"}, "top": {"colour": "#6FA8DC", "neckline": "v"},
+             "shoes": {"colour": "#4A3B30", "size": 1.0}, "hands": {"colour": "#9AA3AD"},
+             "accessories": ["glasses", "tool_belt"], "signature_prop": "spirit_level"}
+CONS_SPEC = {"spec_version": 1, "name": "The consistent builder", "body": {"width": 33 / 28, "height": 1.0},
+             "skin_tone": "#FFFFFF", "hair": {"type": "short", "colour": "#2E2A29"},
+             "headgear": {"type": "hard_hat", "colour": "#F5C518"}, "top": {"colour": "#F08A3C", "neckline": "v"},
+             "shoes": {"colour": "#6B4226", "size": 21 / 19}, "hands": {"colour": "#D9A066"},
+             "accessories": ["tool_belt"], "signature_prop": "block",
+             "face": {"mc": 0.6, "brow": 0.25, "px": -0.5, "py": 0.4}}
+
+
+def build(set_name: str = "construction_sunset") -> dict:
+    """The story as a generic scene (scene.py): fresh rigs every call (keyframes are added while building)."""
     perf, perf_blocks = build_perf()
     cons, cons_blocks = build_cons()
+
+    def panel(pid, label, spec, rig, lifted, blinks):
+        return {"id": pid, "set": set_name, "label": {"text": label, "position": "top"},
+                "actors": [{"id": pid + "-1", "spec": resolve(spec), "rig": rig, "blinks": blinks}],
+                "objects": _objects(lifted, pid + "-1")}
     return {
-        "id": "video1_perfectionist", "fps": 24, "seconds": 32.0, "end": 30.0, "default_set": "sunset-site",
-        "heap": HEAP,
-        "panels": [
-            {"label": "PERFECTIONIST", "kind": "perf", "rig": perf, "blocks": perf_blocks, "blinks": BLINK_P},
-            {"label": "CONSISTENCY", "kind": "cons", "rig": cons, "blocks": cons_blocks, "blinks": BLINK_C},
-        ],
-        "end_card": [("Consistency beats", 78, "#FFFFFF"), ("perfection.", 78, "#FFFFFF"), ("Just start.", 104, "#FFD24A")],
+        "id": "video1_perfectionist", "fps": 24, "seconds": 32.0, "size": [1080, 1920],
+        "layout": {"type": "stack", "divider": 10}, "default_set": "construction_sunset",
+        "panels": [panel("top", "PERFECTIONIST", PERF_SPEC, perf, perf_blocks, BLINK_P),
+                   panel("bottom", "CONSISTENCY", CONS_SPEC, cons, cons_blocks, BLINK_C)],
+        "end_card": {"start": 30.0, "fade": 0.4, "dim": 0.62, "y": 1920 / 2 - 130,
+                     "lines": [{"text": "Consistency beats", "size": 78, "colour": "#FFFFFF"},
+                               {"text": "perfection.", "size": 78, "colour": "#FFFFFF"},
+                               {"text": "Just start.", "size": 104, "colour": "#FFD24A"}]},
     }

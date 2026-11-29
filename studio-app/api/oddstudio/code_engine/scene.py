@@ -1,0 +1,258 @@
+"""The generic scene renderer (M1). Draws any scene the compiler (or a hand-written story) produces:
+
+scene = {
+  "id": str, "fps": 24, "seconds": 32.0, "size": [1080, 1920],
+  "layout": {"type": "stack" | "side" | "single", "divider": 10},     # stack = panels on top of each other
+  "panels": [{
+      "id": "top", "set": "<set id>",
+      "label": {"text": "PERFECTIONIST", "position": "top" | "bottom"} | None,
+      "camera": {"fit": "cover" | "width", "zoom": 1.0, "x": 540, "y": 480},  # see _placement
+      "actors":  [{"id", "spec" (characters.resolve), "rig" (timeline.Rig), "blinks": [s, ...]}],
+      "objects": [{"id", "prop" (props id), "rig" (Rig with bx, by, br, bf), "z": float,
+                   "holds": [(actor_id, t0, t1), ...]}],               # when an actor has it in their hands
+  }],
+  "end_card": {"start": 30.0, "fade": 0.4, "dim": 0.62, "y": None,
+               "lines": [{"text", "size", "colour"}]} | None,          # panels freeze at "start"
+}
+
+Every panel is a 1080x960 STAGE (the set's design size) fitted to its rectangle by the panel's camera (_placement). A 1080x960 panel with the default camera is drawn 1:1, which is how Video 1 stays
+pixel-identical to anim.py v6. Draw order per panel: set, resting objects (never-touched ones by z, then the others in
+the order they were first picked up), actors (each with the object in their hands), label."""
+from __future__ import annotations
+
+import math
+
+import cairo
+
+from .characters import draw_char
+from .draw import rgb
+from .rig import pose
+from .sets import SETS, STAGE_H, STAGE_W, set_id, set_view, zoom
+from .timeline import ss
+
+FONT = 'Poppins'
+
+
+def panel_rects(layout: dict, n: int, W: int, H: int) -> list[tuple]:
+    kind = (layout or {}).get("type") or ("single" if n == 1 else "stack")
+    if kind == "single" or n == 1:
+        return [(0, 0, W, H)][:n] if n == 1 else [(0, 0, W, H)] * n
+    if kind == "side":
+        edges = [round(W * i / n) for i in range(n + 1)]
+        return [(edges[i], 0, edges[i + 1] - edges[i], H) for i in range(n)]
+    edges = [round(H * i / n) for i in range(n + 1)]
+    return [(0, edges[i], W, edges[i + 1] - edges[i]) for i in range(n)]
+
+
+def draw_label(c, text, w, h, position="top"):
+    c.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    c.set_font_size(46)
+    ext = c.text_extents(text)
+    pw, ph_ = ext.width + 60, 74
+    x0, y0 = (w - pw) / 2, (36 if position != "bottom" else h - 36 - ph_)
+    c.new_sub_path()
+    r = 18
+    c.arc(x0 + pw - r, y0 + r, r, -math.pi / 2, 0)
+    c.arc(x0 + pw - r, y0 + ph_ - r, r, 0, math.pi / 2)
+    c.arc(x0 + r, y0 + ph_ - r, r, math.pi / 2, math.pi)
+    c.arc(x0 + r, y0 + r, r, math.pi, 1.5 * math.pi)
+    c.close_path()
+    c.set_source_rgb(1, 1, 1)
+    c.fill_preserve()
+    c.set_source_rgb(0, 0, 0)
+    c.set_line_width(4)
+    c.stroke()
+    c.move_to((w - ext.width) / 2 - ext.x_bearing, y0 + ph_ / 2 - ext.height / 2 - ext.y_bearing)
+    c.show_text(text)
+
+
+_BG_CACHE: dict = {}
+
+
+def _placement(cam: dict | None, w: float, h: float, floor_y: float):
+    """Where the 1080x960 stage goes in a w x h panel: (scale, tx, ty) with panel = stage * scale + (tx, ty), or None
+    for 1:1 (a 1080x960 panel with the default camera: Video 1).
+    camera: {"fit": "cover" | "width", "zoom": 1.0, "x": stage x at the panel centre, "y": stage y at the centre}
+      cover  the stage fills the panel (cropped to the camera point); default when the panel is not taller than the stage
+      width  the stage spans the panel's width x zoom; the floor sits at 82 % of the panel height unless "y" is given,
+             and the set's edge pixels extend to fill the rest; default for panels taller than the stage."""
+    cam = cam or {}
+    zoom = max(float(cam.get("zoom", 1.0)), 0.1)
+    if (w, h) == (STAGE_W, STAGE_H) and not cam.get("x") and not cam.get("y") and zoom == 1.0:
+        return None
+    fit = cam.get("fit") or ("width" if h / w > STAGE_H / STAGE_W + 1e-6 else "cover")
+    cx = float(cam.get("x", STAGE_W / 2))
+    if fit == "width":
+        s = w / STAGE_W * zoom
+        cy = float(cam["y"]) if cam.get("y") is not None else floor_y - (0.82 * h - h / 2) / s
+    else:
+        s = max(w / STAGE_W, h / STAGE_H) * zoom
+        cy = float(cam.get("y", STAGE_H / 2))
+        hw, hh = w / (2 * s), h / (2 * s)
+        cx = min(max(cx, hw), STAGE_W - hw) if hw <= STAGE_W / 2 else STAGE_W / 2
+        cy = min(max(cy, hh), STAGE_H - hh) if hh <= STAGE_H / 2 else STAGE_H / 2
+    if fit == "width":
+        hw = w / (2 * s)
+        cx = min(max(cx, hw), STAGE_W - hw) if hw <= STAGE_W / 2 else STAGE_W / 2
+    return s, w / 2 - cx * s, h / 2 - cy * s
+
+
+def _scaled_bg(sid: str, s: float):
+    """The set drawn at scale s into a cached surface (so scaled sets stay sharp and their edges can extend)."""
+    key = (sid, round(s, 4))
+    if key not in _BG_CACHE:
+        if len(_BG_CACHE) > 16:
+            _BG_CACHE.clear()
+        surf = cairo.ImageSurface(cairo.FORMAT_RGB24, int(math.ceil(STAGE_W * s)), int(math.ceil(STAGE_H * s)))
+        cc = cairo.Context(surf)
+        cc.scale(s, s)
+        SETS[set_id(sid)]["draw"](cc)
+        _BG_CACHE[key] = surf
+    return _BG_CACHE[key]
+
+
+def _holder(o: dict, t: float):
+    who = None
+    for aid, t0, t1 in o.get("holds", []):
+        if t0 <= t <= t1:
+            who = aid
+    return who
+
+
+def _first_hold(o: dict):
+    starts = [h[1] for h in o.get("holds", [])]
+    return min(starts) if starts else None
+
+
+def draw_panel(c, p: dict, t: float, rect: tuple):
+    x, y, w, h = rect
+    c.save()
+    c.translate(x, y)
+    c.rectangle(0, 0, w, h)
+    c.clip()
+    floor_y = SETS[set_id(p["set"])]["floor_y"]
+    place = _placement(p.get("camera"), w, h, floor_y)
+    if place is None:
+        set_view(c, p["set"])                       # 1:1, exactly as anim.py drew it
+    else:
+        sc_, tx, ty = place
+        pat = cairo.SurfacePattern(_scaled_bg(p["set"], sc_))
+        pat.set_extend(cairo.EXTEND_PAD)            # the set's edge pixels fill any uncovered part of the panel
+        pat.set_matrix(cairo.Matrix(x0=-tx, y0=-ty))
+        c.set_source(pat)
+        c.paint()
+        c.translate(tx, ty)
+        c.scale(sc_, sc_)
+        zoom(c, floor_y)
+    objs = p.get("objects", [])
+    held_by: dict = {}
+    resting = []
+    for i, o in enumerate(objs):
+        who = _holder(o, t)
+        v = o["rig"](t)
+        val = (v['bx'], v['by'], v['br'], v['bf'])
+        if who is not None:
+            held_by[who] = (o["prop"], val)
+            continue
+        fh = _first_hold(o)
+        key = (0, o.get("z", 0.0), i) if fh is None or t < fh else (1, fh, i)
+        resting.append((key, o, val))
+    from .props import get_prop
+    for _, o, val in sorted(resting, key=lambda r: r[0]):
+        get_prop(o["prop"]).draw(c, *val)
+    for a in p.get("actors", []):
+        draw_char(c, pose(a["rig"], t, a.get("blinks", [])), a["spec"], t, held_by.get(a["id"]))
+    lab = p.get("label")
+    if lab and lab.get("text"):
+        c.identity_matrix()
+        c.translate(x, y)
+        draw_label(c, lab["text"], w, h, lab.get("position", "top"))
+    c.restore()
+
+
+def frame(scene: dict, t: float) -> cairo.ImageSurface:
+    W, H = scene.get("size", (1080, 1920))
+    s = cairo.ImageSurface(cairo.FORMAT_RGB24, W, H)
+    c = cairo.Context(s)
+    c.set_antialias(cairo.ANTIALIAS_BEST)
+    ec = scene.get("end_card")
+    te = min(t, ec["start"]) if ec else t
+    panels = scene["panels"]
+    layout = scene.get("layout") or {}
+    rects = panel_rects(layout, len(panels), W, H)
+    for p, r in zip(panels, rects):
+        draw_panel(c, p, te, r)
+    dv = layout.get("divider", 10)
+    if dv and len(panels) > 1 and layout.get("type", "stack") != "single":
+        c.set_source_rgb(0, 0, 0)
+        for (x, y, w, h) in rects[1:]:
+            if layout.get("type") == "side":
+                c.rectangle(x - dv / 2, 0, dv, H)
+            else:
+                c.rectangle(0, y - dv / 2, W, dv)
+        c.fill()
+    if ec and t > ec["start"]:
+        a = ss((t - ec["start"]) / ec.get("fade", 0.4))
+        c.set_source_rgba(0, 0, 0, ec.get("dim", 0.62) * a)
+        c.rectangle(0, 0, W, H)
+        c.fill()
+        c.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+        lines = ec.get("lines", [])
+        total = sum(ln["size"] + 34 for ln in lines) - 34 if lines else 0
+        # first baseline: ec["y"] if given (Video 1 uses H/2 - 130), else the block of lines is centred
+        y = ec["y"] if ec.get("y") is not None else H / 2 - total / 2 + (lines[0]["size"] if lines else 0) * 0.8
+        for ln in lines:
+            c.set_font_size(ln["size"])
+            e = c.text_extents(ln["text"])
+            c.move_to((W - e.width) / 2 - e.x_bearing, y)
+            c.set_source_rgba(*rgb(ln.get("colour", "#FFFFFF")), a)
+            c.show_text(ln["text"])
+            y += ln["size"] + 34
+    return s
+
+
+def thumbnail(scene: dict, t: float, hook: str) -> cairo.ImageSurface:
+    """The thumbnail: the frame at t with the hook line in a big white box across the upper third (1080x1920)."""
+    s = frame(scene, t)
+    if not hook:
+        return s
+    W, H = s.get_width(), s.get_height()
+    c = cairo.Context(s)
+    c.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    words, lines, size = hook.upper().split(), [], 118
+    while True:
+        c.set_font_size(size)
+        lines, cur = [], ""
+        for w in words:
+            test = (cur + " " + w).strip()
+            if c.text_extents(test).width > W - 160 and cur:
+                lines.append(cur)
+                cur = w
+            else:
+                cur = test
+        lines.append(cur)
+        if len(lines) <= 3 or size <= 60:
+            break
+        size -= 10
+    lh = size * 1.18
+    box_h = lh * len(lines) + 70
+    y0 = H * 0.30 - box_h / 2
+    c.new_sub_path()
+    r, x0, bw = 28, 50, W - 100
+    c.arc(x0 + bw - r, y0 + r, r, -math.pi / 2, 0)
+    c.arc(x0 + bw - r, y0 + box_h - r, r, 0, math.pi / 2)
+    c.arc(x0 + r, y0 + box_h - r, r, math.pi / 2, math.pi)
+    c.arc(x0 + r, y0 + r, r, math.pi, 1.5 * math.pi)
+    c.close_path()
+    c.set_source_rgb(1, 1, 1)
+    c.fill_preserve()
+    c.set_source_rgb(0, 0, 0)
+    c.set_line_width(8)
+    c.stroke()
+    y = y0 + 35 + size * 0.9
+    for ln in lines:
+        e = c.text_extents(ln)
+        c.move_to((W - e.width) / 2 - e.x_bearing, y)
+        c.show_text(ln)
+        y += lh
+    return s

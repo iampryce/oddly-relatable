@@ -213,7 +213,8 @@ class FalStub(Adapter):
 class CodeEngine(Adapter):
     """The code engine (code_engine/): Explainer Shorts drawn and animated in code, rendered on the studio's own CPU.
     $0, our own code and drawings, no key; the spend guard passes it (approve is only needed above $0) and it is
-    recorded like every generation. The request's prompt is JSON: {"story": <stories id>, "set": <set id or A/B/C>}.
+    recorded like every generation. The request's prompt is JSON, a render source (code_engine/render.load_scene):
+    {"story": <hand-keyframed story id>, "set": <set id>} or {"story_json": {...}} (compiled by code_engine/compiler).
     ctx may carry "music" (a licensed track path) and "fade_s"."""
     id = "code-engine"
     provider = "code"
@@ -231,10 +232,10 @@ class CodeEngine(Adapter):
 
     def submit(self, req, ctx):
         import json
-        from .code_engine.render import render_video
-        spec = json.loads(req.prompt or "{}")
+        from .code_engine.render import load_scene, render_video
+        source = json.loads(req.prompt or "{}")
         out = _out(ctx, req)
-        r = render_video(spec.get("story") or "video1_perfectionist", spec.get("set"), out, seconds=req.duration_s)
+        r = render_video(load_scene(source), out, seconds=ctx.get("seconds") or req.duration_s, progress=ctx.get("progress"))
         if ctx.get("music"):
             from .code_engine.music import add_music
             mixed = out.with_name(out.stem + "-music.mp4")

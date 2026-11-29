@@ -1,0 +1,661 @@
+"""Characters as data (M1). Every short gets its own cast, designed by ChatGPT from the idea as character specs; there
+is no built-in cast. A character the owner likes can be saved for reuse (cast.py), but that is optional, never the
+default.
+
+Character spec, version 1 (what the ChatGPT story prompt asks for; every field optional, missing ones take DEFAULT):
+  {"spec_version": 1, "name": "Sam the saver",
+   "body":   {"width": 1.0, "height": 1.0},          # 0.6-1.6 and 0.85-1.15 (1 = average); or "slim|average|broad",
+                                                     #   "short|average|tall"
+   "skin_tone": "#F1C9A5",                           # head colour (the house look is "#FFFFFF")
+   "hair":     {"type": "none|short|neat|messy|long|curly|bun", "colour": "#3A2A20"},
+   "headgear": {"type": "none|hard_hat|cap|beanie", "colour": "#F5C518"},   # hair shows as tufts under headgear
+   "top":      {"colour": "#6FA8DC", "neckline": "none|v"},
+   "bottom":   {"type": "none|trousers|shorts|skirt", "colour": "#2B3A67"},
+   "shoes":    {"colour": "#4A3B30", "size": 1.0},   # size 0.7-1.4
+   "hands":    {"colour": "#111111"},                # gloves
+   "accessories": ["glasses", "tie", "tool_belt", "pencil"], "tie_colour": "#2B3A67",
+   "signature_prop": "tape_measure",                 # a props.py id (what the character is known for), or null
+   "face": {"mc": 0.4, "brow": 0.0, ...}}            # resting face (rig.FACE0 channels)
+Colours are #RRGGBB or a COLOURS name. check(spec) returns the full spec and FLAGS for anything the renderer does not
+support (unknown type, colour, accessory, prop or version): nothing is guessed, the story is held until it is fixed.
+
+Drawing (draw_face / draw_char) is anim.py v6's with its 'perf' / 'cons' branches turned into spec fields, so Video 1's
+two builders (written as specs in stories/video1_perfectionist.py) draw pixel-identically to v6."""
+from __future__ import annotations
+
+import copy
+import math
+import re
+
+import cairo
+
+from .draw import FLOOR, fs, line, quad, rgb
+from .props import PROPS, get_prop, hand_tool_by_code
+from .rig import ARM, LEG, R, ik
+
+SPEC_VERSION = 1
+HAIR = ("none", "short", "neat", "messy", "long", "curly", "bun")
+HEADGEAR = ("none", "hard_hat", "cap", "beanie")
+BOTTOMS = ("none", "trousers", "shorts", "skirt")
+NECKLINES = ("none", "v")
+ACCESSORIES = ("glasses", "tie", "tool_belt", "pencil")
+WIDTH_WORDS = {"slim": 0.8, "thin": 0.8, "average": 1.0, "medium": 1.0, "broad": 1.2, "wide": 1.2, "stocky": 1.25}
+HEIGHT_WORDS = {"short": 0.9, "average": 1.0, "medium": 1.0, "tall": 1.1}
+COLOURS = {
+    "white": "#F4F4F2", "yellow": "#F5C518", "orange": "#F08A3C", "blue": "#6FA8DC", "light blue": "#CFE0EE",
+    "navy": "#2B3A67", "red": "#D9534F", "green": "#7C9A6B", "dark green": "#3D6B4F", "black": "#222222",
+    "grey": "#9AA3AD", "gray": "#9AA3AD", "brown": "#6B4226", "dark brown": "#3A2A20", "tan": "#D9A066",
+    "pink": "#E8899A", "purple": "#8E6CB0", "teal": "#2A9D8F", "beige": "#E6D3B3", "blonde": "#E8C872",
+}
+HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
+TORSO_PX, SHOE_PX = 28, 19          # body width 1.0 / shoe size 1.0 in drawing units
+
+DEFAULT = {
+    "spec_version": SPEC_VERSION, "name": "Character",
+    "body": {"width": 1.0, "height": 1.0}, "skin_tone": "#FFFFFF",
+    "hair": {"type": "short", "colour": "#2E2A29"}, "headgear": {"type": "none", "colour": "#F5C518"},
+    "top": {"colour": "#8FB8DE", "neckline": "none"}, "bottom": {"type": "none", "colour": "#2B3A67"},
+    "shoes": {"colour": "#4A3B30", "size": 1.0}, "hands": {"colour": "#111111"},
+    "accessories": [], "tie_colour": "#2B3A67", "signature_prop": None, "face": {},
+}
+_RIDGE = {"#F5C518": "#E0AC00", "#F4F4F2": "#D6D6D2"}   # hard-hat ridge colours used by Video 1
+
+
+def merge(base: dict, over: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in (over or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = merge(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+def _flag(flags, field, value, message):
+    flags.append({"field": field, "value": value, "message": message})
+
+
+def _colour(flags, field, v):
+    if isinstance(v, str) and HEX.match(v):
+        return v.upper()
+    if isinstance(v, str) and v.strip().lower() in COLOURS:
+        return COLOURS[v.strip().lower()]
+    _flag(flags, field, v, f"{field}: colour {v!r} not supported (use #RRGGBB or one of: {', '.join(COLOURS)})")
+    return None
+
+
+def _number(flags, field, v, words, lo, hi):
+    if isinstance(v, str) and v.strip().lower() in words:
+        return words[v.strip().lower()]
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        _flag(flags, field, v, f"{field}: {v!r} not supported (a number {lo}-{hi} or one of: {', '.join(words)})")
+        return None
+    if not lo <= f <= hi:
+        _flag(flags, field, v, f"{field}: {f:g} outside {lo}-{hi}")
+        return None
+    return f
+
+
+def _choice(flags, field, v, allowed):
+    if v in allowed:
+        return v
+    _flag(flags, field, v, f"{field}: {v!r} not supported (supported: {', '.join(allowed)}); new drawing needed")
+    return None
+
+
+def check(spec: dict, where: str = "character") -> tuple[dict | None, list[dict]]:
+    """A character spec (v1) -> (full spec, flags). Flags name every unsupported feature; nothing is guessed. The
+    full spec is None when there are flags."""
+    flags: list[dict] = []
+    if not isinstance(spec, dict):
+        _flag(flags, where, spec, f"{where}: a character must be a spec object")
+        return None, flags
+    v = spec.get("spec_version", SPEC_VERSION)
+    if v != SPEC_VERSION:
+        _flag(flags, f"{where}.spec_version", v, f"{where}: spec_version {v!r} not supported (this renderer reads {SPEC_VERSION})")
+    known = set(DEFAULT) | {"id", "notes", "description"}
+    for k in spec:
+        if k not in known:
+            _flag(flags, f"{where}.{k}", spec[k], f"{where}: field {k!r} not supported (fields: {', '.join(sorted(DEFAULT))})")
+    full = merge(DEFAULT, {k: spec[k] for k in spec if k in DEFAULT})
+    p = f"{where}."
+    full["body"]["width"] = _number(flags, p + "body.width", full["body"].get("width"), WIDTH_WORDS, 0.6, 1.6)
+    full["body"]["height"] = _number(flags, p + "body.height", full["body"].get("height"), HEIGHT_WORDS, 0.85, 1.15)
+    full["skin_tone"] = _colour(flags, p + "skin_tone", full["skin_tone"])
+    full["hair"]["type"] = _choice(flags, p + "hair.type", full["hair"].get("type"), HAIR)
+    full["hair"]["colour"] = _colour(flags, p + "hair.colour", full["hair"].get("colour"))
+    full["headgear"]["type"] = _choice(flags, p + "headgear.type", full["headgear"].get("type"), HEADGEAR)
+    full["headgear"]["colour"] = _colour(flags, p + "headgear.colour", full["headgear"].get("colour"))
+    full["top"]["colour"] = _colour(flags, p + "top.colour", full["top"].get("colour"))
+    full["top"]["neckline"] = _choice(flags, p + "top.neckline", full["top"].get("neckline", "none"), NECKLINES)
+    full["bottom"]["type"] = _choice(flags, p + "bottom.type", full["bottom"].get("type"), BOTTOMS)
+    full["bottom"]["colour"] = _colour(flags, p + "bottom.colour", full["bottom"].get("colour"))
+    full["shoes"]["colour"] = _colour(flags, p + "shoes.colour", full["shoes"].get("colour"))
+    full["shoes"]["size"] = _number(flags, p + "shoes.size", full["shoes"].get("size"), {}, 0.7, 1.4)
+    full["hands"]["colour"] = _colour(flags, p + "hands.colour", full["hands"].get("colour"))
+    full["tie_colour"] = _colour(flags, p + "tie_colour", full["tie_colour"])
+    acc = full.get("accessories") or []
+    if not isinstance(acc, list):
+        _flag(flags, p + "accessories", acc, f"{where}: accessories must be a list")
+        acc = []
+    for a in acc:
+        _choice(flags, p + "accessories", a, ACCESSORIES)
+    full["accessories"] = [a for a in acc if a in ACCESSORIES]
+    sp = full.get("signature_prop")
+    if sp not in (None, "", "none") and sp not in PROPS:
+        _flag(flags, p + "signature_prop", sp, f"{where}: prop {sp!r} not in the prop registry ({', '.join(PROPS)}); new prop needed")
+    full["signature_prop"] = sp if sp in PROPS else None
+    if not isinstance(full.get("face"), dict):
+        full["face"] = {}
+    return (None if flags else full), flags
+
+
+def resolve(spec: dict) -> dict:
+    """check() that raises ValueError with every flag (for code that builds scenes directly)."""
+    full, flags = check(spec)
+    if flags:
+        raise ValueError("; ".join(f["message"] for f in flags))
+    return full
+
+
+def schema() -> dict:
+    """What a character spec may contain (shown to ChatGPT in the story prompt and in the cast editor)."""
+    return {"spec_version": SPEC_VERSION, "body.width": "0.6-1.6 or " + "|".join(WIDTH_WORDS),
+            "body.height": "0.85-1.15 or " + "|".join(HEIGHT_WORDS), "skin_tone": "#RRGGBB",
+            "hair.type": list(HAIR), "headgear.type": list(HEADGEAR), "top.neckline": list(NECKLINES),
+            "bottom.type": list(BOTTOMS), "shoes.size": "0.7-1.4", "accessories": list(ACCESSORIES),
+            "signature_prop": sorted(PROPS), "colours": "#RRGGBB or " + ", ".join(COLOURS)}
+
+
+# ---------- drawing (anim.py v6, spec-driven) ----------
+def _shade(col: str, k: float) -> str:
+    r, g, b = rgb(col)
+    return "#%02X%02X%02X" % (int(r * 255 * k), int(g * 255 * k), int(b * 255 * k))
+
+
+def _ridge(col: str) -> str:
+    return _RIDGE.get(col, _shade(col, 0.88))
+
+
+def _head_gradient(skin: str):
+    g = cairo.RadialGradient(-24, -30, 8, 0, 0, R * 1.08)
+    if skin.upper() == "#FFFFFF":   # the house look (anim.py's exact stops)
+        g.add_color_stop_rgb(0, 1, 1, 1)
+        g.add_color_stop_rgb(0.58, 1, 1, 1)
+        g.add_color_stop_rgb(1, 0.80, 0.80, 0.81)
+    else:
+        r, gg, b = rgb(skin)
+        g.add_color_stop_rgb(0, min(1, r * 1.04), min(1, gg * 1.04), min(1, b * 1.04))
+        g.add_color_stop_rgb(0.58, r, gg, b)
+        g.add_color_stop_rgb(1, r * 0.8, gg * 0.8, b * 0.8)
+    return g
+
+
+def draw_face(c, P, spec):
+    eye, brow, mc, mo = P['eye'], P['brow'], P['mc'], P['mo']
+    hair, hg = spec["hair"], spec["headgear"]["type"]
+    acc = spec["accessories"]
+    if hair["type"] == "long":
+        draw_long_hair_back(c, hair["colour"])
+    # head
+    c.arc(0, 0, R, 0, 2 * math.pi)
+    c.set_source(_head_gradient(spec["skin_tone"]))
+    c.fill_preserve()
+    c.set_source_rgb(0, 0, 0)
+    c.set_line_width(5)
+    c.stroke()
+    # blush
+    for sx in (-1, 1):
+        c.save()
+        c.translate(sx * 46, 24)
+        c.scale(15, 8)
+        c.arc(0, 0, 1, 0, 2 * math.pi)
+        c.restore()
+        c.set_source_rgba(0.96, 0.58, 0.60, 0.75)
+        c.fill()
+    if "pencil" in acc:
+        draw_pencil(c)
+    if hg == "none":
+        HAIR_TOP.get(hair["type"], lambda c, col: None)(c, hair["colour"])
+    # eyes
+    for sx in (-1, 1):
+        ex, ey = sx * 26, 6
+        if eye < 0.14:
+            c.set_source_rgb(0, 0, 0)
+            c.set_line_width(4.5)
+            c.set_line_cap(cairo.LINE_CAP_ROUND)
+            c.move_to(ex - 15, ey + 4)
+            if P['happy'] > 0.5:
+                quad(c, (ex - 15, ey + 4), (ex, ey - 14), (ex + 15, ey + 4))
+            else:
+                quad(c, (ex - 15, ey + 2), (ex, ey + 9), (ex + 15, ey + 2))
+            c.stroke()
+            continue
+        c.save()
+        c.translate(ex, ey)
+        c.scale(1, eye)
+        c.arc(0, 0, 20, 0, 2 * math.pi)
+        c.restore()
+        c.set_source_rgb(1, 1, 1)
+        c.fill_preserve()
+        c.save()
+        c.clip_preserve()
+        c.new_path()
+        px, py = ex + P['px'] * 7, ey + P['py'] * 7 + 2
+        c.arc(px, py, 11.5, 0, 2 * math.pi)
+        c.set_source_rgb(0.05, 0.05, 0.05)
+        c.fill()
+        c.arc(px + 3.5, py - 4, 3.6, 0, 2 * math.pi)
+        c.set_source_rgb(1, 1, 1)
+        c.fill()
+        c.restore()
+        c.save()
+        c.translate(ex, ey)
+        c.scale(1, eye)
+        c.arc(0, 0, 20, 0, 2 * math.pi)
+        c.restore()
+        c.set_source_rgb(0, 0, 0)
+        c.set_line_width(3.5)
+        c.stroke()
+        if eye < 0.85:  # upper lid line when squinting
+            c.set_line_width(4)
+            c.move_to(ex - 21, ey - 20 * eye + 1)
+            c.line_to(ex + 21, ey - 20 * eye + 1)
+            c.stroke()
+    # brows
+    base = -26 + P['brow_y']
+    for sx in (-1, 1):
+        outer = (sx * 42, base + brow * 4)
+        inner = (sx * 12, base - brow * 9)
+        line(c, [outer, inner], 6)
+    # mouth
+    w = 16 if mo < 0.05 else 13 + mo * 4
+    my = 42
+    if mo < 0.05:
+        c.move_to(-w, my)
+        quad(c, (-w, my), (0, my + mc * 14), (w, my))
+        c.set_source_rgb(0, 0, 0)
+        c.set_line_width(4.5)
+        c.set_line_cap(cairo.LINE_CAP_ROUND)
+        c.stroke()
+    else:
+        top = my + mc * 6
+        c.move_to(-w, my)
+        quad(c, (-w, my), (0, top), (w, my))
+        quad(c, (w, my), (0, top + mo * 34), (-w, my))
+        c.close_path()
+        c.set_source_rgb(*rgb('#4a2323'))
+        c.fill_preserve()
+        c.set_source_rgb(0, 0, 0)
+        c.set_line_width(3.5)
+        c.stroke()
+    if "glasses" in acc:
+        draw_glasses(c)
+    tufts = hair["colour"] if hair["type"] != "none" else None
+    col = spec["headgear"]["colour"]
+    if hg == "hard_hat":
+        draw_hardhat(c, col, _ridge(col), tufts)
+    elif hg == "cap":
+        draw_cap(c, col, tufts)
+    elif hg == "beanie":
+        draw_beanie(c, col, tufts)
+
+
+def draw_pencil(c):
+    """Pencil tucked behind the right ear (drawn before the hair line)."""
+    c.save()
+    c.translate(R - 4, -26)
+    c.rotate(-0.9)
+    c.rectangle(-6, -34, 12, 50)
+    fs(c, '#F4C542', 3)
+    c.move_to(-6, 16)
+    c.line_to(0, 30)
+    c.line_to(6, 16)
+    c.close_path()
+    fs(c, '#F2D3A8', 3)
+    c.rectangle(-6, -42, 12, 9)
+    fs(c, '#E8899A', 3)
+    c.restore()
+
+
+def draw_neat_hair(c, col='#4A3426'):
+    c.move_to(-R - 1, -4)
+    c.curve_to(-R - 10, -R - 8, R * 0.25, -R - 30, R + 3, -20)
+    c.line_to(R - 2, -6)
+    c.curve_to(R - 8, -24, R - 18, -32, R - 26, -34)
+    c.curve_to(R * 0.1, -44, -R * 0.5, -30, -R + 14, -30)
+    c.line_to(-R + 8, -4)
+    c.close_path()
+    fs(c, col, 4)
+    c.set_source_rgba(1, 1, 1, 0.35)
+    c.set_line_width(3)
+    c.move_to(-R * 0.42, -R - 2)
+    c.curve_to(-R * 0.30, -R + 20, -R * 0.20, -56, -R * 0.18, -44)
+    c.stroke()
+
+
+def draw_short_hair(c, col):
+    """A close crop over the top of the head."""
+    c.move_to(-R + 2, -18)
+    c.curve_to(-R - 4, -R - 6, R + 4, -R - 6, R - 2, -18)
+    c.curve_to(R - 10, -30, R - 26, -38, R - 34, -36)
+    c.curve_to(R * 0.2, -46, -R * 0.4, -46, -R + 30, -36)
+    c.curve_to(-R + 20, -36, -R + 10, -30, -R + 2, -18)
+    c.close_path()
+    fs(c, col, 4)
+
+
+def draw_messy_hair(c, col='#3A2A20'):
+    """Spiky tufts over the top of the head."""
+    c.move_to(-R - 2, -6)
+    pts = [(-R - 8, -40), (-R + 10, -52), (-R + 4, -78), (-R + 34, -72), (-28, -R - 22), (-6, -R - 6),
+           (12, -R - 26), (26, -R - 4), (R - 22, -R - 12), (R - 20, -60), (R + 12, -58), (R - 2, -30),
+           (R + 6, -6)]
+    for p in pts:
+        c.line_to(*p)
+    c.line_to(R - 6, -10)
+    c.curve_to(R - 20, -36, -R + 22, -40, -R + 8, -8)
+    c.close_path()
+    fs(c, col, 4)
+
+
+def draw_curly_hair(c, col):
+    """A crown of curls."""
+    for i in range(9):
+        a = math.pi * (1.02 + 0.96 * i / 8)
+        c.new_sub_path()
+        c.arc(math.cos(a) * (R - 4), math.sin(a) * (R - 4) - 6, 22, 0, 2 * math.pi)
+    fs(c, col, 3.5)
+
+
+def draw_bun_hair(c, col):
+    c.new_sub_path()
+    c.arc(0, -R - 14, 24, 0, 2 * math.pi)
+    fs(c, col, 4)
+    draw_short_hair(c, col)
+
+
+def draw_long_hair_back(c, col):
+    """Long hair falling behind the head to the shoulders (drawn before the head)."""
+    c.move_to(-R - 6, -10)
+    c.curve_to(-R - 16, 40, -R - 6, 90, -R + 14, 104)
+    c.line_to(R - 14, 104)
+    c.curve_to(R + 6, 90, R + 16, 40, R + 6, -10)
+    c.close_path()
+    fs(c, col, 4)
+
+
+def draw_long_hair_top(c, col):
+    draw_neat_hair(c, col)
+
+
+HAIR_TOP = {"short": draw_short_hair, "neat": draw_neat_hair, "messy": draw_messy_hair, "curly": draw_curly_hair,
+            "bun": draw_bun_hair, "long": draw_long_hair_top}
+
+
+def draw_glasses(c):
+    c.set_line_width(4)
+    for sx in (-1, 1):
+        c.arc(sx * 26, 6, 26, 0, 2 * math.pi)
+        c.set_source_rgba(0.75, 0.88, 1.0, 0.18)
+        c.fill_preserve()
+        c.set_source_rgb(*rgb('#1d1d1d'))
+        c.stroke()
+    c.move_to(-4, 2)
+    c.curve_to(-2, -4, 2, -4, 4, 2)
+    c.stroke()
+    for sx in (-1, 1):
+        c.move_to(sx * 52, 2)
+        c.line_to(sx * (R - 1), -6)
+        c.stroke()
+
+
+def _hair_tufts(c, hair):
+    if not hair:
+        return
+    for sx in (-1, 1):
+        for k in range(2):
+            bx, by = sx * (R - 8), -38 + k * 11
+            c.move_to(bx, by)
+            c.line_to(bx + sx * (17 - k * 4), by + 2)
+            c.line_to(bx + sx * 2, by + 9)
+            c.close_path()
+            fs(c, hair, 2.5)
+
+
+def draw_hardhat(c, col='#F5C518', ridge='#E0AC00', hair='#2E2A29'):
+    _hair_tufts(c, hair)
+    c.move_to(-R - 4, -40)
+    c.curve_to(-R + 2, -R - 46, R - 2, -R - 46, R + 4, -40)
+    c.close_path()
+    fs(c, col, 4.5)
+    c.rectangle(-9, -R - 30, 18, R - 14)
+    fs(c, ridge, 3)
+    c.set_source_rgba(1, 1, 1, 0.45)
+    c.set_line_width(5)
+    c.set_line_cap(cairo.LINE_CAP_ROUND)
+    c.arc(-14, -50, 40, math.pi * 1.15, math.pi * 1.45)
+    c.stroke()
+    c.new_sub_path()
+    x0, y0, w, h, r = -R - 18, -50, 2 * R + 36, 13, 6
+    c.arc(x0 + w - r, y0 + r, r, -math.pi / 2, 0)
+    c.arc(x0 + w - r, y0 + h - r, r, 0, math.pi / 2)
+    c.arc(x0 + r, y0 + h - r, r, math.pi / 2, math.pi)
+    c.arc(x0 + r, y0 + r, r, math.pi, 1.5 * math.pi)
+    c.close_path()
+    fs(c, col, 4)
+
+
+def draw_cap(c, col='#6B5B4B', hair='#2e2a29'):
+    """A flat cap: a low rounded crown pulled forward, with a short peak on the facing side."""
+    _hair_tufts(c, hair)
+    c.move_to(-R - 2, -34)
+    c.curve_to(-R + 4, -R - 30, R * 0.6, -R - 34, R + 8, -44)
+    c.curve_to(R + 2, -34, R - 6, -30, R - 10, -30)
+    c.line_to(-R + 4, -28)
+    c.close_path()
+    fs(c, col, 4.5)
+    c.move_to(-R * 0.35, -R - 18)
+    c.curve_to(-R * 0.1, -R - 6, R * 0.2, -R + 2, R * 0.45, -48)
+    c.set_source_rgba(0, 0, 0, 0.35)
+    c.set_line_width(3)
+    c.stroke()
+    c.move_to(R - 14, -34)
+    c.curve_to(R + 10, -38, R + 30, -30, R + 34, -22)
+    c.curve_to(R + 20, -20, R, -22, R - 16, -26)
+    c.close_path()
+    fs(c, _ridge(col), 4)
+
+
+def draw_beanie(c, col='#D9534F', hair='#2e2a29'):
+    """A knitted beanie: dome, ribbed band and a pompom."""
+    _hair_tufts(c, hair)
+    c.move_to(-R - 2, -34)
+    c.curve_to(-R + 2, -R - 40, R - 2, -R - 40, R + 2, -34)
+    c.close_path()
+    fs(c, col, 4.5)
+    c.rectangle(-R - 4, -46, 2 * R + 8, 18)
+    fs(c, _shade(col, 0.85), 4)
+    c.set_source_rgba(0, 0, 0, 0.3)
+    c.set_line_width(2)
+    for k in range(-5, 6):
+        c.move_to(k * 13, -44)
+        c.line_to(k * 13, -30)
+    c.stroke()
+    c.new_sub_path()
+    c.arc(0, -R - 26, 13, 0, 2 * math.pi)
+    fs(c, _shade(col, 1.1) if max(rgb(col)) < 0.9 else col, 3)
+
+
+def draw_hand_tool(c, P, lh, rh):
+    """The hand tool in P['tool'] (a registry code; 0 = none), drawn between the hands."""
+    code = int(round(P.get('tool', 0)))
+    if code:
+        hand_tool_by_code(code).draw_held(c, P, lh, rh)
+
+
+def _draw_bottom(c, spec, legs, hipy, x):
+    b = spec["bottom"]
+    if b["type"] == "none":
+        return
+    col = b["colour"]
+    if b["type"] == "skirt":
+        c.move_to(x - 22, hipy - 14)
+        c.line_to(x + 22, hipy - 14)
+        c.line_to(x + 36, hipy + 44)
+        c.line_to(x - 36, hipy + 44)
+        c.close_path()
+        fs(c, col, 3.5)
+        return
+    for hip, knee, foot in legs:
+        if b["type"] == "shorts":
+            end = (hip[0] + (knee[0] - hip[0]) * 0.85, hip[1] + (knee[1] - hip[1]) * 0.85)
+            pts = [hip, end]
+        else:
+            ank = (foot[0] + (knee[0] - foot[0]) * 0.12, foot[1] + (knee[1] - foot[1]) * 0.12)
+            pts = [hip, knee, ank]
+        for wdt, colr in ((19, (0, 0, 0)), (13, rgb(col))):
+            c.set_source_rgb(*colr)
+            c.set_line_width(wdt)
+            c.set_line_cap(cairo.LINE_CAP_ROUND)
+            c.set_line_join(cairo.LINE_JOIN_ROUND)
+            c.move_to(*pts[0])
+            for p in pts[1:]:
+                c.line_to(*p)
+            c.stroke()
+
+
+def draw_char(c, P, spec, t, held=None):
+    """One character at pose P. held: (prop_id, (x, y, r, f)) of the object in the hands, or None."""
+    acc = spec["accessories"]
+    hs = spec["body"]["height"]
+    torso_w = round(TORSO_PX * spec["body"]["width"], 6)
+    shoe_rx = round(SHOE_PX * spec["shoes"]["size"], 6)
+    x, cr, lean = P['x'], P['crouch'], P['lean']
+    sh = P['sh'] + math.sin(t * 1.9) * 1.2
+    hipy = FLOOR - 132 * hs + cr * 60 * hs
+    wk, ph = P['walk'], P['wph']
+    lf = (x - 20 - cr * 14 + math.sin(ph) * 18 * wk, FLOOR - 8 - max(0, math.cos(ph)) * 10 * wk)
+    rf = (x + 20 + cr * 14 - math.sin(ph) * 18 * wk, FLOOR - 8 - max(0, -math.cos(ph)) * 10 * wk)
+    # shadow
+    c.save()
+    c.translate(x, FLOOR + 6)
+    c.scale(78, 13)
+    c.arc(0, 0, 1, 0, 2 * math.pi)
+    c.restore()
+    c.set_source_rgba(0, 0, 0, 0.14)
+    c.fill()
+    # legs
+    legs = []
+    for side, hip, ft in ((-1, (x - 7, hipy), lf), (1, (x + 7, hipy), rf)):
+        knee, f2 = ik(hip, ft, LEG * hs, LEG * hs, side, down=0.0)
+        line(c, [hip, knee, f2], 7)
+        legs.append((hip, knee, f2))
+        c.save()
+        c.translate(f2[0] + side * 7, f2[1] + 2)
+        c.scale(shoe_rx, 9.5)
+        c.arc(0, 0, 1, 0, 2 * math.pi)
+        c.restore()
+        fs(c, spec["shoes"]["colour"], 3)
+    _draw_bottom(c, spec, legs, hipy, x)
+    neck = (x + math.sin(lean) * 105 * hs, hipy - math.cos(lean) * 105 * hs + sh)
+    ls, rs = (neck[0] - 14, neck[1] + 8), (neck[0] + 14, neck[1] + 8)
+    # hands
+    swing = math.sin(P['wph']) * 14 * wk
+    lrest = (ls[0] - 30 + swing, ls[1] + 148 * hs)
+    rrest = (rs[0] + 30 - swing, rs[1] + 148 * hs)
+    if held is not None:
+        lh, rh = get_prop(held[0]).grips(*held[1])
+    else:
+        hw = P['hw']
+        lh = (lrest[0] + (P['hlx'] - lrest[0]) * hw, lrest[1] + (P['hly'] - lrest[1]) * hw)
+        rh = (rrest[0] + (P['hrx'] - rrest[0]) * hw, rrest[1] + (P['hry'] - rrest[1]) * hw)
+    le, lh = ik(ls, lh, ARM * hs, ARM * hs, -1)
+    re, rh = ik(rs, rh, ARM * hs, ARM * hs, 1)
+    line(c, [ls, le, lh], 7)
+    line(c, [rs, re, rh], 7)
+    # torso (top)
+    mid = ((x + neck[0]) / 2, (hipy + neck[1]) / 2)
+    ln = math.hypot(neck[0] - x, neck[1] - hipy)
+    tw, hl = torso_w, ln / 2 + 8
+    c.save()
+    c.translate(*mid)
+    c.rotate(lean)
+    c.save()
+    c.scale(tw, hl)
+    c.arc(0, 0, 1, 0, 2 * math.pi)
+    c.restore()
+    c.set_source_rgb(*rgb(spec["top"]["colour"]))
+    c.fill_preserve()
+    c.save()
+    c.clip()
+    g = cairo.LinearGradient(-tw, 0, tw, 0)
+    g.add_color_stop_rgba(0, 0, 0, 0, 0)
+    g.add_color_stop_rgba(0.55, 0, 0, 0, 0)
+    g.add_color_stop_rgba(1, 0, 0, 0, 0.16)
+    c.set_source(g)
+    c.paint()
+    if "tie" in acc:
+        for sx in (-1, 1):  # collar
+            c.move_to(0, -hl + 10)
+            c.line_to(sx * 15, -hl + 2)
+            c.line_to(sx * 10, -hl + 20)
+            c.close_path()
+            fs(c, '#FFFFFF', 2.5)
+        c.move_to(-5, -hl + 12)
+        c.line_to(5, -hl + 12)
+        c.line_to(4, -hl + 22)
+        c.line_to(-4, -hl + 22)
+        c.close_path()
+        fs(c, spec["tie_colour"], 2.5)
+        c.move_to(-4, -hl + 22)
+        c.line_to(4, -hl + 22)
+        c.line_to(8, -hl + 66)
+        c.line_to(0, -hl + 76)
+        c.line_to(-8, -hl + 66)
+        c.close_path()
+        fs(c, spec["tie_colour"], 2.5)
+    if spec["top"]["neckline"] == "v":
+        c.move_to(-12, -hl + 4)
+        c.line_to(0, -hl + 18)
+        c.line_to(12, -hl + 4)
+        c.set_source_rgb(0, 0, 0)
+        c.set_line_width(3)
+        c.stroke()
+    if "tool_belt" in acc:
+        c.rectangle(-tw, hl - 34, 2 * tw, 13)
+        fs(c, '#7A4E2D', 2.5)
+        c.rectangle(-6, hl - 34, 12, 13)
+        fs(c, '#C9C9C9', 2.5)
+        c.rectangle(12, hl - 22, 15, 17)
+        fs(c, '#8B5A33', 2.5)
+    c.restore()
+    c.save()
+    c.scale(tw, hl)
+    c.arc(0, 0, 1, 0, 2 * math.pi)
+    c.restore()
+    c.set_source_rgb(0, 0, 0)
+    c.set_line_width(4)
+    c.stroke()
+    c.restore()
+    # head
+    ha = lean + P['htilt']
+    hx = neck[0] + math.sin(ha) * 80 + P['shake'] * 3.5 * math.sin(t * 48)
+    hy = neck[1] - math.cos(ha) * 80 + P['hdy']
+    c.save()
+    c.translate(hx, hy)
+    c.rotate(ha * 0.6)
+    draw_face(c, P, spec)
+    c.restore()
+    if held is not None:
+        get_prop(held[0]).draw(c, *held[1])
+    draw_hand_tool(c, P, lh, rh)
+    for hp in (lh, rh):
+        c.save()
+        c.translate(*hp)
+        c.scale(13.5, 12.5)
+        c.arc(0, 0, 1, 0, 2 * math.pi)
+        c.restore()
+        fs(c, spec["hands"]["colour"], 3)

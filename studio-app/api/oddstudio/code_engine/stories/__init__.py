@@ -1,9 +1,11 @@
-"""Stories for the code engine. Each module exposes build() -> a story dict (see video1_perfectionist.py)."""
-STORIES = {"video1_perfectionist": "Video 1: Perfectionist vs Consistency (two panels, 32 s)"}
+"""Hand-keyframed stories (Python modules with build(set_name) -> scene). Only Video 1's v6 port lives here, as the
+pixel regression test; every new story is story JSON (see compiler.py and stories/json/)."""
+STORIES = {"video1_perfectionist": "Video 1: Perfectionist vs Consistency (hand-keyframed v6 port, two panels, 32 s)"}
 
 
-def load(name: str) -> dict:
+def load(name: str, set_name: str | None = None) -> dict:
     if name not in STORIES:
         raise KeyError(f"unknown story {name!r}; known: {', '.join(STORIES)}")
     import importlib
-    return importlib.import_module(f"{__name__}.{name}").build()
+    mod = importlib.import_module(f"{__name__}.{name}")
+    return mod.build(set_name) if set_name else mod.build()

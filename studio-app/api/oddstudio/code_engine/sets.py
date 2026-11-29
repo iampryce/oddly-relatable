@@ -1,6 +1,10 @@
-"""The set library (from bgs.py and anim.py's plain set, unchanged drawing). Each set draws the background of one
-panel in screen units; zoom() then moves to scene units (floor line at FLOOR). IDs: 'workshop' (A), 'sunset-site' (B,
-Video 1 final), 'studio' (C), 'plain'. Phase 2 adds a preview image per set."""
+"""The set library (M1). A set draws the background of one panel's STAGE (1080x960 design units); set_view() then moves
+to scene units with the floor line at the set's floor_y. Two set types:
+  "code"   drawn in code (from bgs.py and anim.py's plain set, unchanged drawing)
+  "image"  an uploaded picture (e.g. a ChatGPT background, PNG), scaled to cover the stage; floor_y says where its
+           floor line is so characters stand on it.
+IDs: construction_sunset (Video 1 final; was 'sunset-site' / B), cosy_workshop ('workshop' / A), modern_studio
+('studio' / C), plain (P). Image sets are registered at run time from <work>/code-engine/sets/<id>.json."""
 import math
 import random
 
@@ -9,8 +13,11 @@ import cairo
 from .draw import FLOOR, FS, PH, SC, W, rgb
 
 
-def zoom(c):
-    c.translate(540, FS)
+STAGE_W, STAGE_H = W, PH   # the design size every set draws at (one Video 1 panel)
+
+
+def zoom(c, floor_y=FS):
+    c.translate(540, floor_y)
     c.scale(SC, SC)
     c.translate(-500, -FLOOR)
 
@@ -245,24 +252,94 @@ def bg_plain(c):
     c.stroke()
 
 
+def _image_drawer(path: str):
+    """Cover-fit a PNG onto the stage (cached per path)."""
+    cache = {}
+
+    def draw(c):
+        if "img" not in cache:
+            cache["img"] = cairo.ImageSurface.create_from_png(path)
+        img = cache["img"]
+        iw, ih = img.get_width(), img.get_height()
+        sc = max(STAGE_W / iw, STAGE_H / ih)
+        c.save()
+        c.rectangle(0, 0, STAGE_W, STAGE_H)
+        c.clip()
+        c.translate((STAGE_W - iw * sc) / 2, (STAGE_H - ih * sc) / 2)
+        c.scale(sc, sc)
+        c.set_source_surface(img, 0, 0)
+        c.paint()
+        c.restore()
+    return draw
+
+
 SETS = {
-    "workshop": {"draw": bg_workshop, "alias": "A", "label": "Cosy modern workshop at dusk"},
-    "sunset-site": {"draw": bg_sunset, "alias": "B", "label": "Outdoor building site at golden hour (Video 1 final)"},
-    "studio": {"draw": bg_studio, "alias": "C", "label": "Modern studio backdrop"},
-    "plain": {"draw": bg_plain, "alias": "P", "label": "Plain beige wall and floor"},
+    "construction_sunset": {"type": "code", "draw": bg_sunset, "aliases": ["sunset-site", "B"], "floor_y": FS,
+                            "label": "Outdoor building site at golden hour (Video 1 final)", "tags": ["outdoor", "building"]},
+    "cosy_workshop": {"type": "code", "draw": bg_workshop, "aliases": ["workshop", "A"], "floor_y": FS,
+                      "label": "Cosy modern workshop at dusk", "tags": ["indoor", "workshop"]},
+    "modern_studio": {"type": "code", "draw": bg_studio, "aliases": ["studio", "C"], "floor_y": FS,
+                      "label": "Modern studio backdrop", "tags": ["indoor", "studio"]},
+    "plain": {"type": "code", "draw": bg_plain, "aliases": ["P"], "floor_y": FS,
+              "label": "Plain beige wall and floor", "tags": ["indoor"]},
 }
-ALIASES = {v["alias"]: k for k, v in SETS.items()}
+
+
+def _aliases() -> dict:
+    return {a: k for k, v in SETS.items() for a in v.get("aliases", [])}
+
+
+def register_image_set(sid: str, path: str, label: str = "", floor_y: float = FS, tags=None) -> dict:
+    """Add (or replace) an uploaded-image set. floor_y: the floor line's y on the 1080x960 stage (default 840)."""
+    if sid in SETS and SETS[sid]["type"] == "code":
+        raise ValueError(f"{sid!r} is a built-in set")
+    if not 200 <= float(floor_y) <= STAGE_H:
+        raise ValueError("floor_y must be 200-960 (stage units)")
+    SETS[sid] = {"type": "image", "draw": _image_drawer(path), "aliases": [], "floor_y": float(floor_y),
+                 "label": label or sid, "tags": list(tags or []), "file": path}
+    return SETS[sid]
+
+
+def load_image_sets(folder) -> int:
+    """Register every <id>.json in folder ({"label", "file" (PNG, relative to folder), "floor_y", "tags"})."""
+    import json
+    from pathlib import Path
+    n = 0
+    for f in sorted(Path(folder).glob("*.json")):
+        d = json.loads(f.read_text())
+        png = Path(folder) / d["file"]
+        if png.is_file():
+            register_image_set(f.stem, str(png), d.get("label", ""), d.get("floor_y", FS), d.get("tags"))
+            n += 1
+    return n
 
 
 def set_id(name: str) -> str:
-    """'B' or 'sunset-site' -> 'sunset-site'."""
-    sid = ALIASES.get(name, name)
+    """'B', 'sunset-site' or 'construction_sunset' -> 'construction_sunset'."""
+    sid = _aliases().get(name, name)
     if sid not in SETS:
-        raise KeyError(f"unknown set {name!r}; known: {', '.join(SETS)} (or {', '.join(ALIASES)})")
+        raise KeyError(f"unknown set {name!r}; known: {', '.join(SETS)}")
     return sid
 
 
 def set_view(c, name: str) -> None:
-    """Draw the set's background, then switch to scene units (what render_set.py's ds() did)."""
+    """Draw the set's background on the stage, then switch to scene units (what render_set.py's ds() did)."""
+    st = SETS[set_id(name)]
+    st["draw"](c)
+    zoom(c, st["floor_y"])
+
+
+def list_sets() -> list[dict]:
+    return [{"id": k, "type": v["type"], "label": v["label"], "aliases": v.get("aliases", []), "tags": v.get("tags", []),
+             "floor_y": v["floor_y"]} for k, v in SETS.items()]
+
+
+def preview_png(name: str, out, width: int = 540) -> str:
+    """A preview image of the set (the empty stage, scaled to width)."""
+    sc = width / STAGE_W
+    s = cairo.ImageSurface(cairo.FORMAT_RGB24, width, int(round(STAGE_H * sc)))
+    c = cairo.Context(s)
+    c.scale(sc, sc)
     SETS[set_id(name)]["draw"](c)
-    zoom(c)
+    s.write_to_png(str(out))
+    return str(out)
