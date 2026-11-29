@@ -27,6 +27,13 @@ Named actions with parameters: walk_to, pick_up, carry, place, nudge, inspect, t
 proud_pose. A story = a JSON spec (cast, set, props, per-panel timed actions) rendered with no new code. Rebuild Video 1
 from a spec and check it matches.
 
+Music library (with Phase 3, DECISIONS E-9): a dashboard page to upload tracks with title, source, licence
+(`youtube_only` | `all_platforms`) and mood tags. The spec carries a `mood`; the render picks a matching track not used
+in the last 5 rendered videos (ties: least recently used), trims it to the video and adds the 1 s fade (existing
+`code_engine/music.py`). Which track went on which video is recorded, so the 5-video rule and licence checks have data.
+No matching track: render silent and say so, never fall back to an unlicensed track. Phase 6 publish step: a
+`youtube_only` track blocks the TikTok and Facebook switches with a visible flag until the owner swaps the track.
+
 ## Phase 4: dashboard
 Explainer Short flow: script table -> cast (presets + builder) -> set picker -> beat actions -> preview stills -> render
 -> approve -> export with music.

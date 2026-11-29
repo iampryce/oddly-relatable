@@ -230,6 +230,7 @@ Key facts behind these: the renderer **rejects URLs** and needs a real local `ou
 | E-6 | **ChatGPT (OpenAI API) writes stories** (beat table JSON); **Claude (Anthropic API) writes render specs** from the approved beat table, using only existing presets, set IDs and library actions, flagging "new action needed" instead of guessing. Each step needs the owner's approval; both calls go through the spend guard with a per-video cap. | APPROVED (to build: Phase 5) |
 | E-7 | **Remake Audio = the WaveSpeed stickman style with Pollo** (AI video models). | APPROVED |
 | E-8 | Brand for publishing: **Mister Archibald** (Phase 6: YouTube, Facebook Reels, TikTok after its audit). | APPROVED (to build) |
+| E-9 | **Music library** (built with Phase 3): owner uploads tracks in the dashboard with title, source, licence (YouTube-only or all platforms) and mood tags. The spec picks a mood; the render auto-selects a matching track not used in the last 5 videos, trims it and adds the 1 s fade. Platform-aware: a YouTube-only track is flagged before posting to TikTok or Facebook. | APPROVED (to build) |
 
 ### Owner decisions, 2026-11-29 (Explainer Shorts engine)
 
