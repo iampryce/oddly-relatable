@@ -92,6 +92,14 @@ class Action:
     min_s: float
     doc: str
     params: dict
+    needs: str = ""
+
+
+# What must be true before each action (told to ChatGPT; the compiler flags a step that breaks it).
+NEEDS = {"pick_up": "empty hands", "carry": "holding an object", "place": "holding an object",
+         "nudge": "empty hands and an object already placed", "inspect": "an object held or already placed",
+         "measure_tape": "empty hands and an object already placed", "spirit_level": "empty hands and an object already placed",
+         "shrug": "empty hands", "proud_pose": "empty hands"}
 
 
 ACTIONS: dict[str, Action] = {}
@@ -99,14 +107,14 @@ ACTIONS: dict[str, Action] = {}
 
 def action(name: str, default_s: float, min_s: float, doc: str, params: dict | None = None):
     def deco(fn):
-        ACTIONS[name] = Action(name, fn, default_s, min_s, doc, params or {})
+        ACTIONS[name] = Action(name, fn, default_s, min_s, doc, params or {}, NEEDS.get(name, ""))
         return fn
     return deco
 
 
 def list_actions() -> list[dict]:
-    return [{"name": a.name, "seconds": a.default_s, "min_seconds": a.min_s, "doc": a.doc, "params": a.params}
-            for a in ACTIONS.values()]
+    return [{"name": a.name, "seconds": a.default_s, "min_seconds": a.min_s, "doc": a.doc, "params": a.params,
+             "needs": a.needs} for a in ACTIONS.values()]
 
 
 # ---------- helpers ----------
@@ -296,8 +304,8 @@ def a_place(ctx, actor, t0, dur, emotion, params):
         {"target": "object id (default: last placed)"})
 def a_nudge(ctx, actor, t0, dur, emotion, params):
     o = _target_object(ctx, actor, params)
-    if actor.held == o.id:
-        raise ActionError("nudge: put the object down first")
+    if actor.held:
+        raise ActionError("nudge: hands are full (place the object first)")
     ox, oy, orr, of = o.at(t0)
     prop = get_prop(o.prop)
     stand, side = _stand_for(actor, ox)

@@ -48,22 +48,44 @@ with ONE JSON object only (no text before or after), exactly in this shape (sche
 
 <<EXAMPLE>>
 
-Rules:
-- "style": one of <<STYLES>>. Use "code_vector" unless told otherwise.
-- "layout": "stack" (panels on top of each other, e.g. a comparison), "side" (side by side) or "single" (one scene).
-- 1 to 3 panels; each panel has an id, an optional short UPPER-CASE label, a set, its cast (character ids) and,
-  when people carry things, a "scene" with piles (things to pick up) and slots (where things go).
-- Sets (pick one per panel or a default "set"): <<SETS>>
-- Props for piles and slots (objects) and for "signature_prop": <<PROPS>>
-- 3 to 8 beats, any lengths (seconds), total 10 to 60 seconds. Each beat lists, per panel, the steps each character
-  does in order: {"who", "action", "emotion", "target" (optional), "detail" (a short note for people)}.
-- Actions (use ONLY these names; if the story needs another one, still write it and it will be flagged as
-  "new action needed"): <<ACTIONS>>
-- Emotions (only these): <<EMOTIONS>>
-- Characters: one spec per character, designed for this story, using only these fields and values:
-  <<CHARACTER_SCHEMA>>
-- "end_card": 1 to 3 short lines (the last one is the punchline), or null.
-- "music_mood": one or two words (e.g. inspiring, funny, calm, tense).
+The renderer draws ONLY the vocabulary below. Anything else (another action, emotion, set, prop, hair type, colour
+word, field...) is flagged and the video cannot be made until it is replaced, so stay inside these lists.
+
+STYLE: <<STYLES>>
+
+LAYOUT: "stack" (panels on top of each other, e.g. a comparison), "side" (side by side) or "single" (one scene).
+1 to 3 panels. Each panel: "id" (short, lower-case), "label" (short UPPER-CASE text, or null), "set", "cast" (the
+character ids in that panel), and, when people carry things, a "scene".
+
+SETS (per panel, or one default "set"): <<SETS>>
+
+PROPS: <<PROPS>>
+- Piles and slots use OBJECT props only. A pile: {"id", "prop", "count" (1-30), "at": "left" | "center" | "right"}.
+  A slot group (where things are put): {"id", "prop", "cols", "rows" (cols x rows = 1-30), "at"}. Piles usually left,
+  slots right. Hand tools (tape measure, spirit level) are never in piles: the measure actions bring them out.
+- "signature_prop": one prop id from the list (or null).
+
+BEATS: 3 to 8 beats, any lengths ("seconds"), total 10 to 60 seconds. Each beat: {"beat", "seconds", "steps": {<panel
+id>: [steps]}}. A step: {"who" (a character id in that panel), "action", "emotion", "target" (optional), "seconds"
+(optional), "detail" (a short note for people; ignored by the renderer)}. One character's steps run one after the
+other inside the beat; different characters in the same beat act at the same time. Leave room: the steps' default
+lengths (below) should add up to about the beat's seconds.
+"target" is a pile id, a slot group id, "left" | "center" | "right", or left out (actions have sensible defaults).
+
+ACTIONS (only these names; "needs" = what must be true before the step, or the step is flagged):
+<<ACTIONS>>
+
+EMOTIONS (only these; they set the face): <<EMOTIONS>>
+
+CHARACTERS: one spec per character, designed for this story, using only these fields and values:
+<<CHARACTER_SCHEMA>>
+Every colour field (skin_tone, hair.colour, headgear.colour, top.colour, bottom.colour, shoes.colour, hands.colour,
+tie_colour) is "#RRGGBB" or one of the colour words listed. hands.colour is gloves or skin. Make the characters easy
+to tell apart (different hair, headgear, colours, body shapes).
+
+ALSO:
+- "end_card": {"lines": 1 to 3 short lines (the last one is the punchline), "seconds": 2}, or null.
+- "music_mood": one or two words (e.g. inspiring, funny, calm, tense, upbeat).
 - "thumbnail": {"hook": 2-5 words}. "caption": {"text": one sentence, "hashtags": 3-6 tags}.
 """
 
@@ -96,13 +118,25 @@ def build_prompt(db: Session, idea: str) -> str:
     from .routes import engine
     characters, props, sets, styles = engine()
     from . import actions
-    act = "; ".join(f"{a['name']} ({a['doc']})" for a in actions.list_actions())
+    def _act(a):
+        extra = [f"about {a['seconds']:g} s (at least {a['min_seconds']:g} s)"]
+        if a["needs"]:
+            extra.append("needs " + a["needs"])
+        if a["params"]:
+            extra.append("options: " + ", ".join(f'"{k}" ({v})' for k, v in a["params"].items()))
+        return f"- {a['name']}: {a['doc']} [{'; '.join(extra)}]"
+    act = "\n".join(_act(a) for a in actions.list_actions())
     return (template(db)
             .replace("<<IDEA>>", idea.strip())
             .replace("<<EXAMPLE>>", json.dumps(_example(), indent=1))
-            .replace("<<STYLES>>", ", ".join(f'"{s["id"]}" ({s["status"]})' for s in styles.list_styles()))
+            .replace("<<STYLES>>", "always " + ", ".join(f'"{s["id"]}"' for s in styles.list_styles() if s["status"] == "ready")
+                     + " (" + "; ".join(f'"{s["id"]}" is not available yet' for s in styles.list_styles()
+                                         if s["status"] != "ready") + ")")
             .replace("<<SETS>>", ", ".join(f'"{s["id"]}" ({s["label"]})' for s in sets.list_sets()))
-            .replace("<<PROPS>>", ", ".join(f'"{p.id}" ({p.kind})' for p in props.PROPS.values()))
+            .replace("<<PROPS>>", "objects: " + ", ".join(f'"{p.id}" ({p.label.lower()})' for p in props.PROPS.values()
+                                                          if p.kind == "object")
+                     + "; hand tools: " + ", ".join(f'"{p.id}" ({p.label.lower()})' for p in props.PROPS.values()
+                                                   if p.kind == "hand_tool"))
             .replace("<<ACTIONS>>", act)
             .replace("<<EMOTIONS>>", ", ".join(actions.EMOTIONS))
             .replace("<<CHARACTER_SCHEMA>>", json.dumps(characters.schema())))
