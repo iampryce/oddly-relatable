@@ -853,6 +853,7 @@ from . import set_views  # noqa: E402,F401
 from . import head_angles  # noqa: E402,F401
 from . import seat_suggest  # noqa: E402,F401
 from . import room_read  # noqa: E402,F401
+from .code_engine import job as _code_engine_job  # noqa: E402,F401  (registers code_render)
 
 
 @task

@@ -5,7 +5,7 @@ FROM node:22-trixie-slim
 # on a virtual display (no GPU, nothing shown). openssh-client: talking shots read the actor's pose points with MediaPipe
 # on the rented GPU over SSH (pose_remote.py; MediaPipe 0.10.14 has no wheel for this image's Python 3.13).
 RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv ffmpeg fonts-dejavu-core ca-certificates curl \
-    xvfb xauth libgl1 libglx-mesa0 libgl1-mesa-dri libxi6 openssh-client \
+    xvfb xauth libgl1 libglx-mesa0 libgl1-mesa-dri libxi6 openssh-client python3-cairo \
     && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --uid 10001 studio
 WORKDIR /app
@@ -19,6 +19,10 @@ COPY bible/concepts/lookdev-richenv/ bible/concepts/lookdev-richenv/
 # Python API and worker.
 COPY studio-app/api/requirements.txt studio-app/api/requirements.txt
 RUN python3 -m venv /venv && /venv/bin/pip install --no-cache-dir -r studio-app/api/requirements.txt
+# Code engine (Explainer Shorts, code_engine/): pycairo from Debian (python3-cairo above, about 0.5 MB; the cairo library
+# is already pulled in by ffmpeg), linked into the venv (same Python 3.13). Checked at build time.
+RUN ln -s /usr/lib/python3/dist-packages/cairo "$(/venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')/cairo" \
+    && /venv/bin/python -c "import cairo; print('pycairo', cairo.version, 'cairo', cairo.cairo_version_string())"
 # Piper (free local voices) and the house voice models, found by file name (PIPER_VOICES_DIR).
 RUN /venv/bin/pip install --no-cache-dir piper-tts==1.8.0 && mkdir -p /app/voices && cd /app/voices \
     && for v in en_US/ryan/medium/en_US-ryan-medium en_US/joe/medium/en_US-joe-medium en_US/amy/medium/en_US-amy-medium \

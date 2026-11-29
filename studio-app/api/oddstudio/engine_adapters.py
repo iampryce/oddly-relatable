@@ -208,3 +208,39 @@ class FalStub(Adapter):
     key_name, key_env = "fal_key", "FAL_KEY"
     implemented = False
     off_reason = "interface stub only: no implementation yet"
+
+@register
+class CodeEngine(Adapter):
+    """The code engine (code_engine/): Explainer Shorts drawn and animated in code, rendered on the studio's own CPU.
+    $0, our own code and drawings, no key; the spend guard passes it (approve is only needed above $0) and it is
+    recorded like every generation. The request's prompt is JSON: {"story": <stories id>, "set": <set id or A/B/C>}.
+    ctx may carry "music" (a licensed track path) and "fade_s"."""
+    id = "code-engine"
+    provider = "code"
+    model = "code-engine-v1"
+    label = "Code engine (vector drawing + keyframes, local CPU)"
+    caps = Capabilities(modes=("code",), max_refs=0, min_seconds=1, max_seconds=120, resolutions=("1080p",),
+                        aspect_ratios=("9:16",), audio_off=True, audio_on=False)
+    price = Price(per_second={"1080p": 0.0}, unit="local CPU (about 70 s of render per 32 s video on the server)",
+                  source="our own code", checked="2026-11-29")
+    terms = Terms("yes", note="our own code and drawings")
+    implemented = True
+
+    def key_present(self) -> bool:
+        return True
+
+    def submit(self, req, ctx):
+        import json
+        from .code_engine.render import render_video
+        spec = json.loads(req.prompt or "{}")
+        out = _out(ctx, req)
+        r = render_video(spec.get("story") or "video1_perfectionist", spec.get("set"), out, seconds=req.duration_s)
+        if ctx.get("music"):
+            from .code_engine.music import add_music
+            mixed = out.with_name(out.stem + "-music.mp4")
+            add_music(out, mixed, Path(ctx["music"]), float(ctx.get("fade_s") or 1.0))
+            out = mixed
+        log = ctx.get("log") or print
+        log(f"Code engine: {r['frames']} frames on set {r['set']} in {r['render_seconds']} s")
+        return {"job_id": None, "output": out, "actual_usd": 0.0, "seed": None,
+                "provider_data": {"set": r["set"], "frames": r["frames"], "render_seconds": r["render_seconds"]}}

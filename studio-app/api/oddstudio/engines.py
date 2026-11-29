@@ -35,7 +35,7 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-MODES = ("text", "image", "reference", "first_last")
+MODES = ("text", "image", "reference", "first_last", "code")   # code = a code-engine story, no model
 RESOLUTIONS = ("360p", "480p", "720p", "1080p", "4k")
 
 
