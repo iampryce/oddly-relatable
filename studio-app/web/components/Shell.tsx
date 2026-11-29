@@ -1,13 +1,14 @@
 'use client';
-// The studio frame (clean dashboard, 2026-11-25): one top bar with four places only: Episodes, Characters, Chat and
-// Settings. Everything else (Overview, Ideas, Scripts, Storyboards, Production, Lab, Video Library, Publishing, Bin) is
+// The studio frame (clean dashboard, 2026-11-25): one top bar: Episodes, Explainer Shorts (code engine, 2026-11-29),
+// Characters, Chat and Settings. Everything else (Overview, Ideas, Scripts, Storyboards, Production, Lab, Video Library, Publishing, Bin) is
 // still at its own address and listed under Settings › Advanced; nothing was removed.
 import Link from 'next/link';
 import {usePathname, useRouter} from 'next/navigation';
 import {api} from '@/lib/api';
 import StudioSwitcher from '@/components/StudioSwitcher';
 
-const NAV = [['/', 'Episodes'], ['/characters', 'Characters'], ['/chat', 'Chat'], ['/settings', 'Settings']] as const;
+const NAV = [['/', 'Episodes'], ['/explainer', 'Explainer Shorts'], ['/characters', 'Characters'], ['/chat', 'Chat'],
+  ['/settings', 'Settings']] as const;
 
 // the pages reached from Settings › Advanced keep Settings highlighted
 export const ADVANCED = [
