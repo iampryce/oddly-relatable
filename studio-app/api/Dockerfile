@@ -42,6 +42,12 @@ RUN /venv/bin/pip install --no-cache-dir torch==2.15.0+cpu --index-url https://d
     && /venv/bin/pip install --no-cache-dir transformers==5.23.0
 # Codex CLI (ChatGPT subscription): sign in once on the server, the login is kept in the data volume (CODEX_HOME).
 RUN npm install -g @openai/codex@0.167.0 && npm cache clean --force
+# Code engine label font: Poppins Bold (SIL OFL 1.1, from github.com/google/fonts; licence next to it). The build fails
+# if cairo does not pick it up (its text width must differ from the fallback font's).
+COPY studio-app/api/oddstudio/code_engine/fonts/ /usr/local/share/fonts/poppins/
+RUN /venv/bin/python -c "import cairo; s=cairo.ImageSurface(cairo.FORMAT_RGB24,10,10); c=cairo.Context(s); \
+w=lambda f:(c.select_font_face(f,0,1),c.set_font_size(46),c.text_extents('PERFECTIONIST').width)[2]; \
+a,b=w('Poppins'),w('NoSuchFontXyz'); print('Poppins', a, 'fallback', b); assert abs(a-b)>1"
 COPY studio-app/api/ studio-app/api/
 ENV PATH=/venv/bin:$PATH PYTHONUNBUFFERED=1 ODD_REPO_ROOT=/app ODD_WORK_DIR=/data/work FFMPEG=/usr/bin/ffmpeg FFPROBE=/usr/bin/ffprobe \
     PIPER_BIN=/venv/bin/piper PIPER_VOICES_DIR=/app/voices CODEX_HOME=/data/codex \
