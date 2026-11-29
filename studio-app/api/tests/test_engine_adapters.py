@@ -94,15 +94,69 @@ class AdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(E.EngineRefused, "480p not supported"):
             E.estimate_cost(self.req(**{**r, "resolution": "480p"}, duration_s=5))
 
-    def test_pollo_and_fal_stubs_stay_off_even_with_a_key_and_owner_enable(self):
+    def test_fal_stub_stays_off_even_when_enabled(self):
+        os.environ["ODD_ENGINES_ENABLED"] = "fal-generic"
+        self.assertFalse(E.enabled(E.get("fal-generic"))[0])
+
+    def test_pollo_off_by_default_without_key_or_owner_enable(self):
+        os.environ.pop("POLLO_API_KEY", None)
+        os.environ.pop("ODD_ENGINES_ENABLED", None)
+        self.assertIn("no key", E.enabled(E.get("pollo-wan-3.0-reference"))[1])
         os.environ["POLLO_API_KEY"] = "x"
-        os.environ["ODD_ENGINES_ENABLED"] = "pollo-wan-3.0-reference,fal-generic"
-        for eid in ("pollo-wan-3.0-reference", "fal-generic"):
-            on, why = E.enabled(E.get(eid))
-            self.assertFalse(on, eid)
+        self.assertIn("terms 'unknown'", E.enabled(E.get("pollo-wan-3.0-reference"))[1])
         self.assertAlmostEqual(E.estimate_cost(self.req(engine="pollo-wan-3.0-reference")).usd, round(0.0498 * 15, 4))
         with self.assertRaisesRegex(E.EngineRefused, "is off"):
             self.gen(self.req(engine="pollo-wan-3.0-reference", approve=True))
+        with self.assertRaisesRegex(E.EngineRefused, "720p not supported"):
+            E.estimate_cost(self.req(engine="pollo-wan-3.0-reference", resolution="720p"))
+
+    def test_pollo_call_two_refs_audio_off_480p_and_poll(self):
+        from oddstudio import engine_adapters as EA
+        os.environ["POLLO_API_KEY"] = "secret-key"
+        os.environ["ODD_ENGINES_ENABLED"] = "pollo-wan-3.0-reference"
+        seen = []
+
+        class R:
+            def __init__(self, code=200, js=None, content=b""):
+                self.status_code, self._js, self.content, self.text = code, js, content, ""
+
+            def json(self):
+                return self._js
+
+        class Http:
+            states = iter(["waiting", "processing", "succeed"])
+
+            def post(self, url, headers=None, json=None):
+                seen.append(("post", url, headers, json))
+                return R(js={"data": {"taskId": "pt1", "status": "waiting"}})
+
+            def get(self, url, headers=None):
+                seen.append(("get", url, headers))
+                if url.endswith("/status"):
+                    st = next(self.states)
+                    return R(js={"data": {"taskId": "pt1", "costUsd": 0.2, "generations": [
+                        {"status": st, "url": "https://cdn.pollo.test/v.mp4" if st == "succeed" else None}]}})
+                return R(content=b"mp4")
+        EA._pollo_http, EA._pollo_sleep = Http(), lambda s: None
+        try:
+            rec = E.generate(self.req(engine="pollo-wan-3.0-reference", duration_s=4, aspect_ratio="1:1", approve=True),
+                             ctx={"out": self.dir / "p.mp4", "log": lambda s: None,
+                                  "url_for": lambda p: f"https://studio.test/{p.name}"},
+                             ceilings=E.Ceilings(10, 50), folder=self.dir / "rec")
+        finally:
+            EA._pollo_http, EA._pollo_sleep = None, None
+        _, url, headers, body = seen[0]
+        self.assertEqual(url, "https://pollo.ai/api/platform/v1/generation/alibaba/wan-v3-0/video")
+        self.assertEqual(headers["x-api-key"], "secret-key")
+        self.assertEqual(body["input"]["refs"], [{"url": "https://studio.test/sheet.png", "type": "image"},
+                                                 {"url": "https://studio.test/grid.png", "type": "image"}])
+        self.assertEqual((body["input"]["duration"], body["input"]["resolution"], body["input"]["generateAudio"],
+                          body["input"]["aspectRatio"]), (4, "480p", False, "1:1"))
+        self.assertEqual(sum(1 for c in seen if c[0] == "get" and c[1].endswith("/status")), 3)
+        self.assertEqual((rec["status"], rec["job_id"], rec["actual_usd"], rec["estimated_usd"]), ("done", "pt1", 0.2, 0.1992))
+        self.assertEqual((self.dir / "p.mp4").read_bytes(), b"mp4")
+        raw = "".join(f.read_text() for f in (self.dir / "rec").glob("*.jsonl"))
+        self.assertNotIn("secret-key", raw)
 
     def test_seedance_off_until_owner_enables_it(self):
         os.environ["WAVESPEED_API_KEY"] = "k"

@@ -102,24 +102,98 @@ class FalKling26ProImage(Adapter):
         return {"job_id": tm.get("request_id"), "output": out, "actual_usd": est, "seed": None}
 
 
+POLLO_API = "https://pollo.ai/api/platform"
+_pollo_http = None      # tests only: an object with .post(url, headers=, json=) and .get(url, headers=) like httpx
+_pollo_sleep = None     # tests only
+
+
+def _http():
+    if _pollo_http is not None:
+        return _pollo_http
+    import httpx
+    return httpx
+
+
+def studio_public_url(path: Path) -> str:
+    """A short-lived HTTPS URL for a local reference image, served by the studio's own storage (signed, 2 h)."""
+    import hashlib
+    from .comparison import public_url
+    from .storage import storage
+    key = f"engine-refs/{hashlib.sha256(Path(path).read_bytes()).hexdigest()[:24]}{Path(path).suffix.lower()}"
+    st = storage()
+    st.put_file(key, Path(path), mimetypes.guess_type(str(path))[0] or "image/png")
+    url = public_url(st.url(key, 7200))
+    if not url.startswith("https://"):
+        raise EngineRefused("Pollo needs HTTPS reference URLs: set PUBLIC_URL to the studio's public address")
+    return url
+
+
 @register
 class PolloWan30Reference(Adapter):
-    """Pollo API, Wan 3.0 reference-to-video: DISABLED STUB. Docs (docs.pollo.ai/alibaba/wan-v3-0.md, read 2026-11-28):
-    POST /v1/generation/alibaba/wan-v3-0/video, input.refs (at most 10 images), 2-30 s, 480p/720p/1080p,
-    generateAudio defaults to TRUE (must be sent false). Price from api.pollo.ai/pricing as checked by the owner."""
+    """Pollo API, Wan 3.0 reference-to-video. Docs read 2026-11-29 (docs.pollo.ai/alibaba/wan-v3-0.md,
+    /task/get-task-status.md): POST {POLLO_API}/v1/generation/alibaba/wan-v3-0/video, header x-api-key, body
+    {"input": {"refs": [{"url", "type"}], "prompt", "duration" 2-30, "aspectRatio", "resolution", "generateAudio",
+    "seed"}} -> {"taskId", "status"}; poll GET /v1/generation/{taskId}/status -> generations[0].status
+    waiting|processing|succeed|failed, .url (kept 14 days), costUsd (credits are charged at submission).
+    References must be HTTP(S) URLs (no upload endpoint is documented): the studio's signed storage URL is used.
+    The API docs list no "Pollo 3.0" model: the app's "Pollo 3.0" is not shown to be this model (owner to confirm).
+    OFF by default: no key on the server and the terms are unchecked; the owner enables it by name after both."""
     id = "pollo-wan-3.0-reference"
     provider = "pollo"
     model = "alibaba/wan-v3-0"
     label = "Wan 3.0 reference-to-video (Pollo API)"
-    caps = Capabilities(modes=("reference",), max_refs=10, min_seconds=2, max_seconds=30,
-                        resolutions=("480p",), aspect_ratios=("16:9", "9:16", "1:1"), audio_off=True, audio_on=True)
-    price = Price(per_second={"480p": 0.0498}, unit="per output second", source="https://api.pollo.ai/pricing",
-                  checked="2026-11-28", note="price checked by the owner; 720p/1080p not recorded; top-ups start at $80")
-    terms = Terms("unknown", source="pollo.ai terms not reachable to automated reads",
+    caps = Capabilities(modes=("reference",), max_refs=10, min_seconds=2, max_seconds=30, resolutions=("480p",),
+                        aspect_ratios=("adaptive", "16:9", "9:16", "4:3", "3:4", "1:1"), audio_off=True, audio_on=True)
+    price = Price(per_second={"480p": 0.0498}, unit="per output second (credits charged at submission; $0.06/credit)",
+                  source="https://api.pollo.ai/pricing", checked="2026-11-28",
+                  note="price checked by the owner; 720p/1080p not recorded, so not offered; top-ups start at $80")
+    terms = Terms("unknown", source="no terms page linked from docs.pollo.ai; pollo.ai refuses automated reads",
                   note="commercial use, ownership and use of uploads unknown")
     key_name, key_env = "", "POLLO_API_KEY"
-    implemented = False
-    off_reason = "off until the owner supplies a Pollo key and the terms are checked"
+    implemented = True
+    POLL_S, TIMEOUT_S = 3.0, 1800
+
+    def body(self, req, urls: list[str]) -> dict:
+        inp = {"refs": [{"url": u, "type": "image"} for u in urls], "prompt": req.prompt, "duration": int(req.duration_s),
+               "aspectRatio": req.aspect_ratio, "resolution": req.resolution, "generateAudio": bool(req.audio)}
+        if req.seed is not None:
+            inp["seed"] = int(req.seed)
+        return {"input": inp}
+
+    def submit(self, req, ctx):
+        import os
+        import time
+        key = os.environ.get(self.key_env, "").strip()
+        if not key:
+            raise EngineRefused(f"{self.id}: no key ({self.key_env})")
+        url_for = ctx.get("url_for") or studio_public_url
+        urls = [url_for(Path(p)) for p in req.references]
+        http, h = _http(), {"x-api-key": key, "Content-Type": "application/json"}
+        r = http.post(f"{POLLO_API}/v1/generation/alibaba/wan-v3-0/video", headers=h, json=self.body(req, urls))
+        if r.status_code >= 400:     # refused: not charged; never retried
+            raise EngineRefused(f"{self.id}: submit HTTP {r.status_code}: {r.text[:300].replace(key, '***')}")
+        tid = ((r.json() or {}).get("data") or r.json() or {}).get("taskId")
+        if not tid:
+            raise EngineRefused(f"{self.id}: no taskId in the answer")
+        log, sleep, t0 = ctx.get("log") or print, _pollo_sleep or time.sleep, time.time()
+        log(f"Pollo: task {tid} accepted")
+        while True:
+            g = http.get(f"{POLLO_API}/v1/generation/{tid}/status", headers={"x-api-key": key})
+            d = (g.json() or {}).get("data") or g.json() or {}
+            gen = (d.get("generations") or [{}])[0]
+            st = gen.get("status") or d.get("status")
+            if st == "succeed" and gen.get("url"):
+                break
+            if st == "failed":
+                raise RuntimeError(f"Pollo task {tid} failed: {str(gen.get('failMsg') or '')[:300]}")
+            if time.time() - t0 > self.TIMEOUT_S:
+                raise RuntimeError(f"Pollo task {tid}: no result after {self.TIMEOUT_S} s")
+            sleep(self.POLL_S)
+        out = _out(ctx, req)
+        out.write_bytes(http.get(gen["url"], headers={}).content)
+        actual = d.get("costUsd")
+        return {"job_id": tid, "output": out, "actual_usd": float(actual) if actual is not None else None,
+                "seed": req.seed, "provider_data": {"output_url": gen["url"], "credit": d.get("credit")}}
 
 
 @register
