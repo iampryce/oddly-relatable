@@ -27,12 +27,23 @@ Named actions with parameters: walk_to, pick_up, carry, place, nudge, inspect, t
 proud_pose. A story = a JSON spec (cast, set, props, per-panel timed actions) rendered with no new code. Rebuild Video 1
 from a spec and check it matches.
 
-Music library (with Phase 3, DECISIONS E-9): a dashboard page to upload tracks with title, source, licence
-(`youtube_only` | `all_platforms`) and mood tags. The spec carries a `mood`; the render picks a matching track not used
-in the last 5 rendered videos (ties: least recently used), trims it to the video and adds the 1 s fade (existing
-`code_engine/music.py`). Which track went on which video is recorded, so the 5-video rule and licence checks have data.
-No matching track: render silent and say so, never fall back to an unlicensed track. Phase 6 publish step: a
-`youtube_only` track blocks the TikTok and Facebook switches with a visible flag until the owner swaps the track.
+Music library (with Phase 3, DECISIONS E-9). No paid calls.
+- Sources, all imported by hand (owner downloads, then uploads in the dashboard):
+  - YouTube Studio Audio Library: no API. Licence "YouTube Audio Library" + an "allowed off YouTube" switch.
+  - Pixabay Music: the official API (pixabay.com/api/docs) covers only images and videos, no audio endpoint
+    (checked 2026-11-29), and Pixabay's terms bar scraping, so no search-and-import; manual import. Licence allows all
+    platforms. Store the track's Pixabay page URL, the file name and the download date; tick "Content ID" if the track
+    shows Pixabay's shield icon (registered with Content ID: a YouTube claim is likely, disputable; prefer tracks
+    without it) and attach the licence certificate Pixabay offers for those.
+  - Later: Rivet Records tracks, licence "owned".
+- Track record: title, source, page URL, licence, platforms allowed (youtube | tiktok | facebook), content_id flag,
+  mood tags (happy, funny, tense, calm, inspiring), duration, waveform peaks (computed by ffmpeg on upload), file.
+- Library screen: list with play, waveform, duration, source, licence, platforms, moods; upload, tag, search, filter.
+- "Try music" on a rendered video: 3 picks matching the story's mood, not used in the last 5 videos (oldest-used first
+  if fewer remain, flagged); shuffle for 3 more; clicking plays a fast low-res preview with the track mixed in;
+  "Use this track" makes the final with the 1 s fade (`code_engine/music.py`) and records the track on the video.
+- No matching track: say so, stay silent; never fall back to a track not cleared for the platform.
+- Posting check (Phase 6): a track not allowed on TikTok or Facebook warns and keeps that switch off until swapped.
 
 ## Phase 4: dashboard
 Explainer Short flow: script table -> cast (presets + builder) -> set picker -> beat actions -> preview stills -> render
