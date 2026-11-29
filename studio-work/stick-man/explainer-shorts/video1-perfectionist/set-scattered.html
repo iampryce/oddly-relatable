@@ -1,0 +1,16 @@
+<!doctype html><meta charset=utf-8><body style="margin:0"><canvas id=c width=1024 height=1024></canvas><script>
+// Video 1 set plate, SCATTERED version (free, code kit): plain pale beige wall, one floor line, about 8 grey blocks lying on the
+// left, nothing else. Used as the set reference for every clip of both panels, so the set cannot drift.
+const c = document.getElementById('c'), g = c.getContext('2d'), K = '#1b1b1f', FLOOR = 760;
+g.lineJoin = g.lineCap = 'round';
+g.fillStyle = '#F2EBDD'; g.fillRect(0, 0, 1024, 1024);                          // wall
+g.fillStyle = '#E3D8C3'; g.fillRect(0, FLOOR, 1024, 264);                       // floor, a shade darker, flat
+g.beginPath(); g.moveTo(0, FLOOR); g.lineTo(1024, FLOOR); g.lineWidth = 7; g.strokeStyle = K; g.stroke();
+function block(x, y) {                                                          // one concrete block, front face
+  g.beginPath(); g.roundRect(x, y, 120, 58, 6); g.fillStyle = '#b8bcc2'; g.fill(); g.lineWidth = 6; g.strokeStyle = K; g.stroke();
+  for (const hx of [x + 22, x + 66]) { g.beginPath(); g.roundRect(hx, y + 16, 32, 26, 4); g.fillStyle = '#9ea3aa'; g.fill(); g.lineWidth = 4; g.stroke(); }
+}
+// about 8 blocks scattered on the floor, none stacked (Pollo test, 29 Nov: a pile gets reshaped by the model)
+for (const [x, y] of [[40, 790], [270, 830], [520, 800], [760, 845], [120, 905], [400, 930], [650, 915], [870, 950]]) block(x, y);   // lying on the floor at different depths, none touching
+window.ready = true;
+</script>

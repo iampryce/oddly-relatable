@@ -86,6 +86,19 @@ daily ceiling, and `approve=True` only after the owner's go. Before that:
 3. Raise the daily ceiling to cover the run (default $20 covers the base cost; the 1.5x case is $10.82).
 4. The total above is shown again and the owner says go.
 
+## Pollo test results, 29 Nov (owner's own test on the Pollo free tier)
+a. **Setup:** Pollo Wan 3.0 Reference to Video, 480p, 4 s, audio off, two references (character master + set image).
+   The character, the set colours and the floor line held across the whole clip.
+b. **Blocks:** the model changes the pile instead of adding blocks one at a time. So the set image must show blocks
+   scattered on the floor (new set image: `set-plate-scattered.png`), and each clip is ONE beat.
+c. **Acting passed:** one mood arc (puzzled, frown, set down, sigh) was readable, shoulders included. Exact gestures
+   ("measure with both hands", "shake head") were ignored. Prompts name one beat and one emotion per clip; expect to
+   regenerate some clips.
+d. **Free tier adds a watermark:** these test clips are not usable in the final video.
+
+Open risks: the second character (the consistency builder is still not picked) and the shrug beat (to test: he lays a
+block, one lands crooked, he shrugs, he carries on laying blocks).
+
 ## Risks
 - Wall continuity between clips (block counts, the crooked block) is not guaranteed by Seedance; the last-frame
   reference helps but may not hold.
