@@ -252,6 +252,266 @@ def bg_plain(c):
     c.stroke()
 
 
+
+def _window(c, x, y, w, h, sky, frame='#FFFFFF', lw=6):
+    rrect(c, x, y, w, h, 10)
+    fillstroke(c, sky, lw)
+    c.set_source_rgb(0, 0, 0)
+    c.set_line_width(lw - 1)
+    c.move_to(x + w / 2, y)
+    c.line_to(x + w / 2, y + h)
+    c.move_to(x, y + h / 2)
+    c.line_to(x + w, y + h / 2)
+    c.stroke()
+
+
+def _floor_boards(c, col_a, col_b, line_col=(0, 0, 0, 0.12)):
+    c.rectangle(0, FS, W, PH - FS)
+    c.set_source(lin(c, 0, FS, 0, PH, [(0, col_a), (1, col_b)]))
+    c.fill()
+    c.set_source_rgba(*line_col)
+    c.set_line_width(2)
+    for k in range(1, 9):
+        x = k * W / 8
+        c.move_to(x, FS)
+        c.line_to(x + (x - W / 2) * 0.35, PH)
+    c.stroke()
+    c.set_source_rgb(0, 0, 0)
+    c.set_line_width(5)
+    c.move_to(0, FS)
+    c.line_to(W, FS)
+    c.stroke()
+
+
+def bg_bedroom(c):
+    """A bedroom in the morning: pale blue wall, window with curtains and a sunrise, picture frames, wood floor."""
+    c.rectangle(0, 0, W, FS)
+    c.set_source(lin(c, 0, 0, 0, FS, [(0, '#CFE0F5'), (1, '#E4ECF8')]))
+    c.fill()
+    c.rectangle(0, FS - 70, W, 70)                                 # skirting board
+    c.set_source_rgb(*rgb('#FFFFFF'))
+    c.fill()
+    wx, wy, ww, wh = 640, 150, 330, 380
+    _window(c, wx, wy, ww, wh, lin(c, 0, wy, 0, wy + wh, [(0, '#8EC5F2'), (0.6, '#FBD9A6'), (1, '#F9B27C')]))
+    c.arc(wx + 80, wy + wh - 72, 42, 0, 2 * math.pi)                # the rising sun
+    c.save()
+    c.rectangle(wx + 6, wy + 6, ww - 12, wh - 12)
+    c.clip()
+    c.arc(wx + 80, wy + wh - 72, 42, 0, 2 * math.pi)
+    c.set_source_rgb(*rgb('#FFE08A'))
+    c.fill()
+    c.restore()
+    for sx, sgn in ((wx - 26, 1), (wx + ww + 26, -1)):             # curtains
+        c.move_to(sx - sgn * 10, wy - 24)
+        c.line_to(sx + sgn * 62, wy - 24)
+        c.curve_to(sx + sgn * 40, wy + 120, sx + sgn * 78, wy + 260, sx + sgn * 56, wy + wh + 30)
+        c.line_to(sx - sgn * 10, wy + wh + 30)
+        c.close_path()
+        fillstroke(c, '#E58F9B', 4)
+    c.rectangle(wx - 50, wy - 34, ww + 100, 14)
+    fillstroke(c, '#8C5A36', 4)
+    for fx, fy, fw, fh, col in ((140, 190, 120, 150, '#F3B6A8'), (290, 240, 90, 110, '#A9D6B8')):   # pictures
+        rrect(c, fx, fy, fw, fh, 6)
+        fillstroke(c, '#FFFDF5', 5)
+        c.rectangle(fx + 14, fy + 14, fw - 28, fh - 28)
+        c.set_source_rgb(*rgb(col))
+        c.fill()
+    _floor_boards(c, '#D9B58A', '#C99E6E')
+    c.save()                                                       # rug
+    c.translate(540, FS + 50)
+    c.scale(380, 36)
+    c.arc(0, 0, 1, 0, 2 * math.pi)
+    c.restore()
+    fillstroke(c, '#C9A6D9', 4)
+
+
+def bg_office(c):
+    """A bright office: grey-blue wall, big window over a city, wall clock, whiteboard, plant, carpet floor."""
+    c.rectangle(0, 0, W, FS)
+    c.set_source(lin(c, 0, 0, 0, FS, [(0, '#DDE5EC'), (1, '#C9D4DE')]))
+    c.fill()
+    wx, wy, ww, wh = 70, 130, 520, 440
+    _window(c, wx, wy, ww, wh, lin(c, 0, wy, 0, wy + wh, [(0, '#9CCBF2'), (1, '#E4F2FC')]))
+    c.save()
+    c.rectangle(wx + 4, wy + 4, ww - 8, wh - 8)
+    c.clip()
+    random.seed(11)
+    x = wx
+    while x < wx + ww:                                              # skyline
+        bw, bh = random.randint(50, 90), random.randint(100, 260)
+        c.rectangle(x, wy + wh - bh, bw, bh)
+        c.set_source_rgb(*rgb(random.choice(['#8FA5BA', '#7C93AA', '#A3B5C6'])))
+        c.fill_preserve()
+        c.set_source_rgb(0, 0, 0)
+        c.set_line_width(3)
+        c.stroke()
+        x += bw + 6
+    c.restore()
+    c.set_source_rgb(0, 0, 0)
+    c.set_line_width(5)
+    c.move_to(wx + ww / 2, wy)
+    c.line_to(wx + ww / 2, wy + wh)
+    c.move_to(wx, wy + wh / 2)
+    c.line_to(wx + ww, wy + wh / 2)
+    c.stroke()
+    c.arc(760, 190, 62, 0, 2 * math.pi)                             # wall clock
+    fillstroke(c, '#FFFFFF', 6)
+    for k in range(12):
+        a = k * math.pi / 6
+        c.move_to(760 + math.sin(a) * 50, 190 - math.cos(a) * 50)
+        c.line_to(760 + math.sin(a) * 56, 190 - math.cos(a) * 56)
+    c.set_source_rgb(0, 0, 0)
+    c.set_line_width(3)
+    c.stroke()
+    c.move_to(760, 190)
+    c.line_to(760 + 26, 190 - 22)
+    c.move_to(760, 190)
+    c.line_to(760 - 4, 190 - 42)
+    c.set_line_width(5)
+    c.stroke()
+    rrect(c, 840, 280, 190, 130, 6)                                 # whiteboard
+    fillstroke(c, '#FFFFFF', 6)
+    for k, ww2 in enumerate((130, 100, 150)):
+        c.move_to(858, 312 + k * 28)
+        c.line_to(858 + ww2, 312 + k * 28)
+    c.set_source_rgb(*rgb('#3D7DD8'))
+    c.set_line_width(5)
+    c.stroke()
+    c.rectangle(0, FS - 40, W, 40)                                  # skirting
+    c.set_source_rgb(*rgb('#EEF2F6'))
+    c.fill()
+    _floor_boards(c, '#8C97A5', '#7A8594', (0, 0, 0, 0.10))
+    rrect(c, 980, FS - 70, 56, 70, 8)                               # plant pot and leaves
+    fillstroke(c, '#C0654A', 4)
+    for ang in (-0.7, -0.25, 0.25, 0.7):
+        c.save()
+        c.translate(1008, FS - 70)
+        c.rotate(ang)
+        c.scale(14, 64)
+        c.arc(0, -0.85, 1, 0, 2 * math.pi)
+        c.restore()
+        fillstroke(c, '#4FA36A', 3.5)
+
+
+def bg_kitchen(c):
+    """A kitchen: tiled wall, upper cabinets, window, counter with a stove, fridge on the left, checkered floor."""
+    c.rectangle(0, 0, W, FS)
+    c.set_source_rgb(*rgb('#FFF3D6'))
+    c.fill()
+    c.set_source_rgba(0, 0, 0, 0.10)                                # wall tiles
+    c.set_line_width(2)
+    for k in range(0, 14):
+        c.move_to(k * 80, 300)
+        c.line_to(k * 80, FS)
+    for k in range(0, 8):
+        c.move_to(0, 300 + k * 70)
+        c.line_to(W, 300 + k * 70)
+    c.stroke()
+    for cx in (330, 560, 790):                                      # upper cabinets
+        rrect(c, cx, 60, 210, 190, 8)
+        fillstroke(c, '#E8A25C', 5)
+        c.move_to(cx + 105, 60)
+        c.line_to(cx + 105, 250)
+        c.set_source_rgb(0, 0, 0)
+        c.set_line_width(3)
+        c.stroke()
+        for kx in (cx + 90, cx + 120):
+            c.arc(kx, 160, 6, 0, 2 * math.pi)
+            fillstroke(c, '#6E6E6E', 2)
+    rrect(c, 20, 40, 270, FS - 40, 14)                              # fridge
+    fillstroke(c, lin(c, 20, 0, 290, 0, [(0, '#EDEFF2'), (1, '#CDD2D8')]), 6)
+    c.move_to(20, 330)
+    c.line_to(290, 330)
+    c.set_source_rgb(0, 0, 0)
+    c.set_line_width(5)
+    c.stroke()
+    for fy in (180, 420):
+        rrect(c, 252, fy, 14, 100, 6)
+        fillstroke(c, '#8A9099', 3)
+    rrect(c, 330, 560, 700, FS - 560, 6)                            # counter
+    fillstroke(c, '#C9854E', 5)
+    rrect(c, 322, 540, 716, 34, 8)
+    fillstroke(c, '#EDE6D8', 5)
+    for k in range(3):                                              # drawers
+        rrect(c, 360 + k * 220, 600, 190, 200, 6)
+        fillstroke(c, '#D79B63', 4)
+        c.rectangle(430 + k * 220, 660, 50, 8)
+        fillstroke(c, '#6E6E6E', 2)
+    rrect(c, 720, 470, 160, 70, 8)                                  # hob and pot
+    fillstroke(c, '#3E4349', 4)
+    rrect(c, 745, 440, 110, 42, 8)
+    fillstroke(c, '#B7BEC6', 4)
+    c.set_source_rgb(*rgb('#F4F0E8'))
+    c.rectangle(0, FS, W, PH - FS)
+    c.fill()
+    c.set_source_rgb(*rgb('#B9C4CE'))
+    for j in range(2):
+        for k in range(0, 11):
+            if (k + j) % 2 == 0:
+                c.rectangle(k * 108 - 54, FS + j * 60, 54, 60)
+    c.fill()
+    c.set_source_rgb(0, 0, 0)
+    c.set_line_width(5)
+    c.move_to(0, FS)
+    c.line_to(W, FS)
+    c.stroke()
+
+
+def bg_street(c):
+    """A sunny street: sky, buildings with shop windows, a lamp post and a tree, pavement."""
+    c.rectangle(0, 0, W, FS)
+    c.set_source(lin(c, 0, 0, 0, FS, [(0, '#8FD0F7'), (1, '#E6F5FF')]))
+    c.fill()
+    for cx, cy, sc in ((200, 120, 1.0), (620, 70, 0.8), (920, 160, 1.2)):      # clouds
+        for dx, dy, r in ((0, 0, 34), (36, -10, 40), (76, 0, 32), (36, 12, 36)):
+            c.arc(cx + dx * sc, cy + dy * sc, r * sc, 0, 2 * math.pi)
+        c.set_source_rgba(1, 1, 1, 0.92)
+        c.fill()
+    random.seed(21)
+    x = -20
+    cols = ['#E8A598', '#F2D492', '#9CC4A8', '#A9B8E0', '#E0B6D3']
+    while x < W:                                                    # buildings
+        bw, bh = random.randint(170, 240), random.randint(360, 560)
+        c.rectangle(x, FS - bh, bw, bh)
+        fillstroke(c, random.choice(cols), 5)
+        for wyy in range(FS - bh + 40, FS - 200, 100):
+            for wxx in range(int(x) + 26, int(x + bw) - 60, 70):
+                c.rectangle(wxx, wyy, 42, 58)
+                fillstroke(c, '#CFE7F8', 3)
+        c.rectangle(x + 24, FS - 150, bw - 48, 110)                 # shop front
+        fillstroke(c, '#FFFDF5', 4)
+        c.rectangle(x + 14, FS - 168, bw - 28, 22)                  # awning
+        fillstroke(c, random.choice(['#D9534F', '#3FA7A0', '#E3B341']), 4)
+        x += bw + 8
+    c.rectangle(0, FS - 24, W, 24)                                  # kerb
+    c.set_source_rgb(*rgb('#C3C7CC'))
+    c.fill()
+    c.rectangle(0, FS, W, PH - FS)
+    c.set_source(lin(c, 0, FS, 0, PH, [(0, '#D8DADD'), (1, '#BFC3C8')]))
+    c.fill()
+    c.set_source_rgba(0, 0, 0, 0.14)
+    c.set_line_width(3)
+    for k in range(0, 12):
+        c.move_to(k * 100, FS)
+        c.line_to(k * 100 + (k * 100 - W / 2) * 0.2, PH)
+    c.stroke()
+    c.rectangle(930, 250, 12, FS - 250)                             # lamp post
+    fillstroke(c, '#3A4048', 3)
+    c.arc(936, 240, 26, math.pi, 2 * math.pi)
+    c.close_path()
+    fillstroke(c, '#FFE8A3', 4)
+    c.rectangle(130, FS - 260, 20, 260)                             # tree
+    fillstroke(c, '#8C5A36', 4)
+    for dx, dy, r in ((140, FS - 320, 70), (90, FS - 290, 52), (190, FS - 290, 54)):
+        c.arc(dx, dy, r, 0, 2 * math.pi)
+        fillstroke(c, '#5DB36F', 4)
+    c.set_source_rgb(0, 0, 0)
+    c.set_line_width(5)
+    c.move_to(0, FS)
+    c.line_to(W, FS)
+    c.stroke()
+
+
 def _image_drawer(path: str):
     """Cover-fit a PNG onto the stage (cached per path)."""
     cache = {}
@@ -282,6 +542,14 @@ SETS = {
                       "label": "Modern studio backdrop", "tags": ["indoor", "studio"]},
     "plain": {"type": "code", "draw": bg_plain, "aliases": ["P"], "floor_y": FS,
               "label": "Plain beige wall and floor", "tags": ["indoor"]},
+    "bedroom": {"type": "code", "draw": bg_bedroom, "aliases": [], "floor_y": FS,
+                "label": "Bedroom in the morning (window, curtains, wood floor)", "tags": ["indoor", "home", "bedroom"]},
+    "office": {"type": "code", "draw": bg_office, "aliases": [], "floor_y": FS,
+               "label": "Bright office (city window, wall clock, whiteboard)", "tags": ["indoor", "office"]},
+    "kitchen": {"type": "code", "draw": bg_kitchen, "aliases": [], "floor_y": FS,
+                "label": "Kitchen (tiled wall, cabinets, fridge, counter)", "tags": ["indoor", "home", "kitchen"]},
+    "street": {"type": "code", "draw": bg_street, "aliases": [], "floor_y": FS,
+               "label": "Sunny street (shops, lamp post, tree, pavement)", "tags": ["outdoor", "street"]},
 }
 
 

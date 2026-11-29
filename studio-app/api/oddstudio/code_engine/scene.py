@@ -8,16 +8,18 @@ scene = {
       "label": {"text": "PERFECTIONIST", "position": "top" | "bottom"} | None,
       "camera": {"fit": "cover" | "width", "zoom": 1.0, "x": 540, "y": 480},  # see _placement
       "actors":  [{"id", "spec" (characters.resolve), "rig" (timeline.Rig), "blinks": [s, ...]}],
-      "objects": [{"id", "prop" (props id), "rig" (Rig with bx, by, br, bf), "z": float,
+      "objects": [{"id", "prop" (props id), "rig" (Rig with bx, by, br, bf and the state channel bs), "z": float,
                    "holds": [(actor_id, t0, t1), ...]}],               # when an actor has it in their hands
+      "furniture": [{"id", "prop" (a furniture prop), "x"}]}           # chairs, desks, beds: back layer before the actors,
+                                                                       # front layer (desk front, blanket) after them
   }],
   "end_card": {"start": 30.0, "fade": 0.4, "dim": 0.62, "y": None,
                "lines": [{"text", "size", "colour"}]} | None,          # panels freeze at "start"
 }
 
 Every panel is a 1080x960 STAGE (the set's design size) fitted to its rectangle by the panel's camera (_placement). A 1080x960 panel with the default camera is drawn 1:1, which is how Video 1 stays
-pixel-identical to anim.py v6. Draw order per panel: set, resting objects (never-touched ones by z, then the others in
-the order they were first picked up), actors (each with the object in their hands), label."""
+pixel-identical to anim.py v6. Draw order per panel: set, furniture (back layer), resting objects (never-touched ones by z, then the others in
+the order they were first picked up), actors (each with the object in their hands), furniture (front layer), label."""
 from __future__ import annotations
 
 import math
@@ -144,24 +146,33 @@ def draw_panel(c, p: dict, t: float, rect: tuple):
         c.translate(tx, ty)
         c.scale(sc_, sc_)
         zoom(c, floor_y)
+    from .props import get_prop
+    furniture = p.get("furniture", [])
+    for fu in furniture:
+        back = get_prop(fu["prop"]).draw_back
+        if back:
+            back(c, fu["x"])
     objs = p.get("objects", [])
     held_by: dict = {}
     resting = []
     for i, o in enumerate(objs):
         who = _holder(o, t)
         v = o["rig"](t)
-        val = (v['bx'], v['by'], v['br'], v['bf'])
+        val = (v['bx'], v['by'], v['br'], v['bf'], v.get('bs', 0.0))
         if who is not None:
             held_by[who] = (o["prop"], val)
             continue
         fh = _first_hold(o)
         key = (0, o.get("z", 0.0), i) if fh is None or t < fh else (1, fh, i)
         resting.append((key, o, val))
-    from .props import get_prop
     for _, o, val in sorted(resting, key=lambda r: r[0]):
         get_prop(o["prop"]).draw(c, *val)
     for a in p.get("actors", []):
         draw_char(c, pose(a["rig"], t, a.get("blinks", [])), a["spec"], t, held_by.get(a["id"]))
+    for fu in furniture:
+        front = get_prop(fu["prop"]).draw_front
+        if front:
+            front(c, fu["x"])
     lab = p.get("label")
     if lab and lab.get("text"):
         c.identity_matrix()

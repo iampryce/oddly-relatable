@@ -12,6 +12,13 @@ LEG = 64
 FACE0 = dict(eye=1.0, brow=0.0, brow_y=0.0, mc=0.4, mo=0.0, px=-0.7, py=0.6, happy=0.0)
 BODY0 = dict(crouch=0.0, lean=0.0, sh=0.0, htilt=0.0, hdy=0.0, shake=0.0,
              hw=0.0, hlx=0.0, hly=0.0, hrx=0.0, hry=0.0)
+# Extra channels (all default 0 = no effect, so older scenes draw exactly as before; draw_char reads them with .get):
+#   lift  whole figure moved up (negative) / down by this many scene units (jump, lying on a bed)
+#   run   0..1 bigger stride, higher feet, bent swinging arms
+#   lie   0..1 the whole figure rotates onto its back (about the hips)
+#   zzz   0..1 sleeping Zs by the head;  tear  0..1 tears running down the cheeks
+BODY_EXTRA = dict(lift=0.0, run=0.0, lie=0.0, zzz=0.0, tear=0.0)
+BODY0 = {**BODY0, **BODY_EXTRA}
 
 
 def ik(s, tgt, l1, l2, side, down=0.3):

@@ -7,6 +7,18 @@ kind "object": a thing in the scene that can rest in a pile or a slot and be car
 kind "hand_tool": held between the hands (e.g. a tape measure); a character's `tool` channel holds its code.
   draw_held(c, P, lh, rh) draws it from the two hand points and the pose (e.g. the spirit level's bubble P['bub']).
 
+kind "furniture": fixed in the scene (never carried): a chair, desk or bed. draw_back(c, x) is drawn before the actors
+  and draw_front(c, x) after them (a desk's front hides a seated actor's legs; a bed's blanket covers a sleeper).
+  `anchors` say where things go: "seat" (dx, y of the seat top), "surface" (y of the top, slot dx per left/center/right,
+  half width), "lie" (dx, y of the mattress top), "chair_dx" (where a chair stands beside a desk).
+
+An object's drawing also takes `s`, a 0..1 state the actions animate (a phone's screen on, a mug's fill, a book open, an
+alarm ringing, a sandwich's bites); `s0` is its start value.
+
+Capability tags in `tags` say what an object can be used for, so actions never name a prop: "phone" (use_phone),
+"typeable" (type_laptop), "readable" (read), "edible" (eat; s = how much is eaten), "drinkable" (drink; s = how full).
+Any new prop with the tag works with the action, in any story, with no other change.
+
 The block, tape measure and spirit level drawings are anim.py v6's, unchanged."""
 from __future__ import annotations
 
@@ -25,7 +37,7 @@ BW, BH = 80, 46
 class Prop:
     id: str
     label: str
-    kind: str                       # "object" | "hand_tool"
+    kind: str                       # "object" | "hand_tool" | "furniture"
     w: float = 0.0
     h: float = 0.0
     draw: Callable | None = None    # objects
@@ -33,6 +45,10 @@ class Prop:
     draw_held: Callable | None = None  # hand tools
     code: int = 0                   # hand tools: the value of the `tool` channel
     tags: list = field(default_factory=list)
+    s0: float = 0.0                 # objects: the start value of the state channel `bs`
+    draw_back: Callable | None = None    # furniture
+    draw_front: Callable | None = None   # furniture
+    anchors: dict = field(default_factory=dict)  # furniture
 
     @property
     def rest_y(self) -> float:
@@ -42,6 +58,11 @@ class Prop:
     def as_json(self) -> dict:
         return {"id": self.id, "label": self.label, "kind": self.kind, "w": self.w, "h": self.h,
                 "tags": self.tags, **({"code": self.code} if self.kind == "hand_tool" else {})}
+
+    def surface_x(self, where: str, cx: float) -> float:
+        """Furniture with a surface: the x of "left" | "center" | "right" on it, for a piece centred at cx."""
+        slots = self.anchors["surface"]["slots"]
+        return cx + slots.get(where, slots["center"])
 
 
 PROPS: dict[str, Prop] = {}
@@ -71,7 +92,7 @@ def hand_tool_by_code(code: int) -> Prop:
 
 def side_grips(w: float):
     """Grips on both ends of a w-wide object, slightly below the centre (the block's hold)."""
-    def g(bx, by, br, bf=1.0):
+    def g(bx, by, br, bf=1.0, bs=0.0):
         hw = w / 2 * abs(bf) + 7
         a = rot(-hw, 6, br)
         b = rot(hw, 6, br)
@@ -83,7 +104,7 @@ def side_grips(w: float):
 grips = side_grips(BW)   # the block's grips (kept under the old name)
 
 
-def draw_block(c, x, y, r, f=1.0):
+def draw_block(c, x, y, r, f=1.0, s=0.0):
     c.save()
     c.translate(x, y)
     c.rotate(r)
@@ -120,7 +141,7 @@ def draw_block(c, x, y, r, f=1.0):
 BOX_W, BOX_H = 72, 58
 
 
-def draw_box(c, x, y, r, f=1.0):
+def draw_box(c, x, y, r, f=1.0, s=0.0):
     """A cardboard box with a tape strip (front) or flaps (turned over)."""
     c.save()
     c.translate(x, y)
@@ -198,8 +219,412 @@ def draw_spirit_level(c, P, lh, rh):
     c.restore()
 
 
+# ---------- everyday props (objects) ----------
+def _xf(c, x, y, r, f):
+    c.save()
+    c.translate(x, y)
+    c.rotate(r)
+    c.scale(max(abs(f), 0.06), 1)
+
+
+def _rr(c, x, y, w, h, r):
+    c.new_sub_path()
+    c.arc(x + w - r, y + r, r, -math.pi / 2, 0)
+    c.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+    c.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
+    c.arc(x + r, y + r, r, math.pi, 1.5 * math.pi)
+    c.close_path()
+
+
+def _mix(a: str, b: str, t: float):
+    ca, cb = rgb(a), rgb(b)
+    t = max(0.0, min(1.0, t))
+    return tuple(ca[i] + (cb[i] - ca[i]) * t for i in range(3))
+
+
+def _fillrgb(c, col, lw=3.0):
+    c.set_source_rgb(*col)
+    c.fill_preserve()
+    c.set_source_rgb(0, 0, 0)
+    c.set_line_width(lw)
+    c.set_line_join(cairo.LINE_JOIN_ROUND)
+    c.stroke()
+
+
+PHONE_W, PHONE_H = 28, 48
+
+
+def draw_phone(c, x, y, r, f=1.0, s=0.0):
+    """A phone; s = screen on (0 dark .. 1 lit, with app tiles). Turned over (f < 0): the back with a camera."""
+    _xf(c, x, y, r, f)
+    _rr(c, -PHONE_W / 2, -PHONE_H / 2, PHONE_W, PHONE_H, 6)
+    fs(c, '#2B2F36', 3)
+    if f >= 0:
+        _rr(c, -11, -19, 22, 36, 3)
+        _fillrgb(c, _mix('#15181D', '#9AD0FF', s), 1.5)
+        if s > 0.5:
+            for i in range(2):
+                for j in range(3):
+                    _rr(c, -8 + i * 9.5, -15 + j * 11, 7, 7, 2)
+                    c.set_source_rgba(1, 1, 1, 0.85)
+                    c.fill()
+    else:
+        c.arc(6, -15, 4, 0, 2 * math.pi)
+        fs(c, '#555B66', 2)
+    c.restore()
+
+
+LAP_W, LAP_H = 100, 68
+
+
+def draw_laptop(c, x, y, r, f=1.0, s=0.0):
+    """An open laptop facing the viewer; s = screen on (lit, with lines of text)."""
+    _xf(c, x, y, r, f)
+    if f >= 0:
+        _rr(c, -LAP_W / 2 + 4, -LAP_H / 2, LAP_W - 8, LAP_H - 12, 5)
+        fs(c, '#2E3138', 3.5)
+        _rr(c, -LAP_W / 2 + 10, -LAP_H / 2 + 5, LAP_W - 20, LAP_H - 24, 2)
+        _fillrgb(c, _mix('#1E232A', '#D5EBFF', s), 1.5)
+        if s > 0.5:
+            for k, ww in enumerate((46, 60, 38, 52)):
+                c.rectangle(-LAP_W / 2 + 16, -LAP_H / 2 + 11 + k * 8, ww, 4)
+                c.set_source_rgba(0.25, 0.4, 0.6, 0.8)
+                c.fill()
+    else:
+        _rr(c, -LAP_W / 2 + 4, -LAP_H / 2, LAP_W - 8, LAP_H - 12, 5)
+        fs(c, '#B9BEC6', 3.5)
+        c.arc(0, -LAP_H / 2 + 28, 6, 0, 2 * math.pi)
+        fs(c, '#E9ECEF', 2)
+    _rr(c, -LAP_W / 2, LAP_H / 2 - 12, LAP_W, 12, 4)
+    fs(c, '#A3A9B1', 3.5)
+    c.restore()
+
+
+BOOK_W, BOOK_H = 46, 60
+
+
+def draw_book(c, x, y, r, f=1.0, s=0.0):
+    """A book; s = open (0 closed cover .. 1 open pages with lines of text). Turned over: the plain back cover."""
+    _xf(c, x, y, r, f)
+    W = BOOK_W * (1 + 0.9 * s)
+    if s < 0.3:
+        c.rectangle(-BOOK_W / 2, -BOOK_H / 2, BOOK_W, BOOK_H)
+        fs(c, '#C0392B' if f >= 0 else '#962D22', 3.5)
+        if f >= 0:
+            c.rectangle(-BOOK_W / 2, -BOOK_H / 2, 8, BOOK_H)
+            c.set_source_rgba(0, 0, 0, 0.22)
+            c.fill()
+            for k in range(2):
+                c.rectangle(-8, -14 + k * 11, 24 - k * 8, 5)
+                c.set_source_rgba(1, 1, 1, 0.85)
+                c.fill()
+    else:
+        c.rectangle(-W / 2 - 3, -BOOK_H / 2 - 3, W + 6, BOOK_H + 6)
+        fs(c, '#962D22', 3.5)
+        for sx in (-1, 1):
+            c.rectangle(0 if sx > 0 else -W / 2, -BOOK_H / 2, W / 2, BOOK_H)
+            fs(c, '#FFFDF5', 2.5)
+            for k in range(6):
+                c.rectangle((3 if sx > 0 else -W / 2 + 5), -BOOK_H / 2 + 8 + k * 8.5, W / 2 - 9 - (k % 3) * 5, 3)
+                c.set_source_rgba(0.3, 0.3, 0.35, 0.7)
+                c.fill()
+        c.move_to(0, -BOOK_H / 2)
+        c.line_to(0, BOOK_H / 2)
+        c.set_source_rgb(0, 0, 0)
+        c.set_line_width(2.5)
+        c.stroke()
+    c.restore()
+
+
+def _book_grips(bx, by, br, bf=1.0, bs=0.0):
+    hw = BOOK_W * (1 + 0.9 * bs) / 2 * abs(bf) + 7
+    a, b = rot(-hw, 6, br), rot(hw, 6, br)
+    p1, p2 = (bx + a[0], by + a[1]), (bx + b[0], by + b[1])
+    return (p1, p2) if p1[0] <= p2[0] else (p2, p1)
+
+
+MUG_W, MUG_H = 36, 40
+
+
+def draw_mug(c, x, y, r, f=1.0, s=1.0):
+    """A mug; s = how full (steam while it is more than half full)."""
+    _xf(c, x, y, r, f)
+    c.new_sub_path()
+    c.arc(MUG_W / 2 - 6, 2, 11, -math.pi / 2, math.pi / 2)     # handle
+    c.set_source_rgb(0, 0, 0)
+    c.set_line_width(8)
+    c.stroke()
+    c.new_sub_path()
+    c.arc(MUG_W / 2 - 6, 2, 11, -math.pi / 2, math.pi / 2)
+    c.set_source_rgb(*rgb('#F4F1EA'))
+    c.set_line_width(3)
+    c.stroke()
+    _rr(c, -MUG_W / 2 + 3, -MUG_H / 2, MUG_W - 6 - 3, MUG_H, 6)
+    fs(c, '#F4F1EA', 3.5)
+    c.rectangle(-MUG_W / 2 + 5, -4, MUG_W - 14, 9)
+    c.set_source_rgb(*rgb('#3FA7A0'))
+    c.fill()
+    c.save()
+    c.translate(-3, -MUG_H / 2)
+    c.scale(MUG_W / 2 - 6, 5.5)
+    c.arc(0, 0, 1, 0, 2 * math.pi)
+    c.restore()
+    fs(c, '#5B3A29' if s > 0.1 else '#D9D4C8', 2.5)
+    if s > 0.55:
+        c.set_source_rgba(1, 1, 1, 0.85)
+        c.set_line_width(3)
+        c.set_line_cap(cairo.LINE_CAP_ROUND)
+        for k, sx in enumerate((-9, 3)):
+            c.move_to(sx, -MUG_H / 2 - 6)
+            c.curve_to(sx - 6, -MUG_H / 2 - 14, sx + 6, -MUG_H / 2 - 20, sx, -MUG_H / 2 - 28)
+            c.stroke()
+    c.restore()
+
+
+COIN_W, COIN_H = 44, 44
+
+
+def draw_coin_stack(c, x, y, r, f=1.0, s=0.0):
+    """A stack of five gold coins."""
+    _xf(c, x, y, r, f)
+    cy0 = COIN_H / 2 - 13
+    for i in range(5):
+        cy = cy0 - i * 6
+        c.rectangle(-20, cy, 40, 6)
+        c.set_source_rgb(*rgb('#D99A04'))
+        c.fill()
+        c.save()
+        c.translate(0, cy + 6)
+        c.scale(20, 7)
+        c.arc(0, 0, 1, 0, math.pi)
+        c.restore()
+        fs(c, '#D99A04', 2.5)
+        c.save()
+        c.translate(0, cy)
+        c.scale(20, 7)
+        c.arc(0, 0, 1, 0, 2 * math.pi)
+        c.restore()
+        fs(c, '#F6C32A', 2.5)
+    c.save()
+    c.translate(0, cy0 - 24)
+    c.scale(10, 3.5)
+    c.arc(0, 0, 1, 0, 2 * math.pi)
+    c.restore()
+    c.set_source_rgba(0.85, 0.6, 0.02, 0.7)
+    c.set_line_width(1.5)
+    c.stroke()
+    c.restore()
+
+
+CLOCK_W, CLOCK_H = 54, 58
+
+
+def draw_alarm_clock(c, x, y, r, f=1.0, s=0.0):
+    """An alarm clock; s > 0.5 = ringing (bells up, ring marks either side)."""
+    _xf(c, x, y, r, f)
+    up = 3 * max(0.0, min(1.0, s))
+    for sx in (-1, 1):                                           # legs
+        c.move_to(sx * 12, 22)
+        c.line_to(sx * 18, 29)
+        c.set_source_rgb(0, 0, 0)
+        c.set_line_width(5)
+        c.set_line_cap(cairo.LINE_CAP_ROUND)
+        c.stroke()
+    for sx in (-1, 1):                                           # bells
+        c.save()
+        c.translate(sx * 15, -21 - up)
+        c.rotate(sx * 0.5)
+        c.arc(0, 0, 9, math.pi, 2 * math.pi)
+        c.close_path()
+        c.restore()
+        fs(c, '#E3B341', 3)
+    c.move_to(0, -26 - up)
+    c.line_to(0, -31 - up)
+    c.set_source_rgb(0, 0, 0)
+    c.set_line_width(4)
+    c.stroke()
+    c.arc(0, 4, 22, 0, 2 * math.pi)
+    fs(c, '#D9534F', 3.5)
+    c.arc(0, 4, 16.5, 0, 2 * math.pi)
+    fs(c, '#FFFDF5', 2.5)
+    for k in range(12):
+        a = k * math.pi / 6
+        c.move_to(math.sin(a) * 13, 4 - math.cos(a) * 13)
+        c.line_to(math.sin(a) * 15, 4 - math.cos(a) * 15)
+        c.set_source_rgb(0, 0, 0)
+        c.set_line_width(1.5)
+        c.stroke()
+    for ang, ln, wd in ((-0.9, 8, 3), (0.5, 12, 2.2)):             # hands
+        c.move_to(0, 4)
+        c.line_to(math.sin(ang) * ln, 4 - math.cos(ang) * ln)
+        c.set_source_rgb(0, 0, 0)
+        c.set_line_width(wd)
+        c.stroke()
+    if s > 0.5:
+        c.set_line_width(3)
+        for sx in (-1, 1):
+            for k, rad in enumerate((30, 38)):
+                c.new_sub_path()
+                c.arc(0, 4, rad, (-0.55 if sx > 0 else math.pi - 0.55), (0.55 if sx > 0 else math.pi + 0.55))
+                c.set_source_rgba(0, 0, 0, 0.8 - 0.3 * k)
+                c.stroke()
+    c.restore()
+
+
+SAND_W, SAND_H = 60, 44
+
+
+def draw_sandwich(c, x, y, r, f=1.0, s=0.0):
+    """A sandwich (bread, lettuce, cheese, tomato); s = how much is eaten (0 whole .. 1 gone), the bite edge advancing from
+    the right."""
+    _xf(c, x, y, r, f)
+    if s >= 0.995:
+        c.restore()
+        return
+    if s > 0.01:
+        c.push_group()
+    _rr(c, -30, 6, 60, 14, 6)                                   # bottom slice
+    fs(c, '#E3B76A', 3.5)
+    c.move_to(-31, 2)                                           # wavy lettuce
+    seg = 62 / 6
+    for k in range(6):
+        c.curve_to(-31 + k * seg + seg * 0.25, -4, -31 + k * seg + seg * 0.75, 8, -31 + (k + 1) * seg, 2)
+    c.line_to(31, 9)
+    c.line_to(-31, 9)
+    c.close_path()
+    fs(c, '#6BBF59', 3)
+    c.rectangle(-27, -7, 54, 9)                                 # cheese
+    fs(c, '#F4C542', 3)
+    for sx in (-15, 2, 19):                                     # tomato
+        c.arc(sx, -7, 5.5, 0, 2 * math.pi)
+        fs(c, '#D9453A', 2.5)
+    _rr(c, -30, -22, 60, 17, 8)                                 # top slice
+    fs(c, '#E8BF72', 3.5)
+    for sx, sy in ((-14, -15), (-2, -17), (12, -14), (21, -17)):
+        c.arc(sx, sy, 1.8, 0, 2 * math.pi)
+        c.set_source_rgba(0.55, 0.38, 0.15, 0.9)
+        c.fill()
+    if s > 0.01:
+        X = SAND_W / 2 + 10 - s * (SAND_W + 22)
+        c.set_operator(cairo.OPERATOR_CLEAR)
+        c.rectangle(X, -SAND_H / 2 - 6, 200, SAND_H + 14)
+        c.fill()
+        for yy in range(-26, 30, 14):
+            c.arc(X, yy, 11, 0, 2 * math.pi)
+            c.fill()
+        c.set_operator(cairo.OPERATOR_OVER)
+        c.pop_group_to_source()
+        c.paint()
+    c.restore()
+
+
+# ---------- furniture (fixed in the scene) ----------
+WOOD, WOOD_D = '#C99A68', '#A67C52'
+
+
+def draw_chair(c, x):
+    """A wooden chair seen from the front; the seat top is 72 units above the floor (a seated actor rests on it)."""
+    top = FLOOR - 72
+    for sx in (-48, 41):                                       # backrest posts
+        c.rectangle(x + sx, top - 130, 9, 130)
+        fs(c, WOOD_D, 3.5)
+    _rr(c, x - 52, top - 138, 104, 24, 7)
+    fs(c, WOOD, 3.5)
+    _rr(c, x - 44, top - 84, 88, 12, 4)
+    fs(c, WOOD, 3)
+    for sx in (-44, 34):                                       # legs
+        c.rectangle(x + sx, top, 10, 72)
+        fs(c, WOOD_D, 3.5)
+    _rr(c, x - 54, top - 2, 108, 18, 6)
+    fs(c, '#D9AE7D', 3.5)
+
+
+DESK_W, DESK_TOP = 330, 112
+
+
+def draw_desk_front(c, x):
+    """A desk seen from the front, drawn AFTER the actors: it hides a seated actor's lower body (they sit behind it)."""
+    top = FLOOR - DESK_TOP
+    c.rectangle(x - 139, top + 16, 194, 78)                    # back panel (the legs vanish behind it)
+    fs(c, '#8F6A47', 3)
+    c.rectangle(x - 155, top + 14, 16, DESK_TOP - 14)           # left panel
+    fs(c, WOOD_D, 3.5)
+    _rr(c, x + 55, top + 14, 100, DESK_TOP - 14, 3)             # drawers
+    fs(c, WOOD_D, 3.5)
+    for k in range(2):
+        _rr(c, x + 63, top + 22 + k * 40, 84, 34, 3)
+        fs(c, '#B98B5C', 2.5)
+        c.rectangle(x + 97, top + 35 + k * 40, 16, 6)
+        fs(c, '#6E6E6E', 2)
+    _rr(c, x - DESK_W / 2, top, DESK_W, 18, 5)                  # top
+    fs(c, WOOD, 4)
+
+
+BED_HALF = 240
+
+
+def draw_bed_back(c, x):
+    """A bed seen from the side: headboard on the left, mattress top 72 units above the floor, pillow."""
+    top = FLOOR - 72
+    _rr(c, x - BED_HALF - 12, FLOOR - 160, 18, 160, 6)          # headboard
+    fs(c, '#8C5A36', 3.5)
+    _rr(c, x + BED_HALF - 6, FLOOR - 104, 18, 104, 6)           # footboard
+    fs(c, '#8C5A36', 3.5)
+    c.rectangle(x - BED_HALF, FLOOR - 44, 2 * BED_HALF, 26)      # frame
+    fs(c, '#A06B42', 3.5)
+    _rr(c, x - BED_HALF + 4, top, 2 * BED_HALF - 8, 30, 10)      # mattress
+    fs(c, '#F2F4F7', 3.5)
+    c.save()
+    c.translate(x - BED_HALF + 78, top - 12)
+    c.scale(54, 17)
+    c.arc(0, 0, 1, 0, 2 * math.pi)
+    c.restore()
+    fs(c, '#DCE8F6', 3.5)
+
+
+def draw_bed_front(c, x):
+    """The blanket, drawn after the actors: it covers a sleeper from the chest down."""
+    top = FLOOR - 72
+    _rr(c, x - 30, top - 32, BED_HALF + 18 + 30, 62, 14)
+    fs(c, '#6C8EBF', 4)
+    for k in range(3):
+        c.move_to(x - 10 + k * 70, top - 28)
+        c.line_to(x - 4 + k * 70, top + 22)
+    c.set_source_rgba(0, 0, 0, 0.18)
+    c.set_line_width(3)
+    c.stroke()
+    c.move_to(x - 26, top - 14)
+    c.line_to(x + BED_HALF + 14, top - 14)
+    c.set_source_rgba(1, 1, 1, 0.5)
+    c.set_line_width(5)
+    c.stroke()
+
+
 register(Prop("block", "Concrete block", "object", BW, BH, draw=draw_block, grips=grips, tags=["building"]))
 register(Prop("box", "Cardboard box", "object", BOX_W, BOX_H, draw=draw_box, grips=side_grips(BOX_W),
               tags=["moving", "office"]))
 register(Prop("tape_measure", "Tape measure", "hand_tool", draw_held=draw_tape_measure, code=1, tags=["measure"]))
 register(Prop("spirit_level", "Spirit level", "hand_tool", draw_held=draw_spirit_level, code=2, tags=["measure"]))
+register(Prop("phone", "Phone", "object", PHONE_W, PHONE_H, draw=draw_phone, grips=side_grips(PHONE_W),
+              tags=["everyday", "screen", "phone"]))
+register(Prop("laptop", "Laptop", "object", LAP_W, LAP_H, draw=draw_laptop, grips=side_grips(LAP_W),
+              tags=["everyday", "screen", "office", "typeable"]))
+register(Prop("book", "Book", "object", BOOK_W, BOOK_H, draw=draw_book, grips=_book_grips,
+              tags=["everyday", "study", "readable"]))
+register(Prop("mug", "Mug", "object", MUG_W, MUG_H, draw=draw_mug, grips=side_grips(MUG_W), s0=1.0,
+              tags=["everyday", "kitchen", "drinkable"]))
+register(Prop("coin_stack", "Stack of coins", "object", COIN_W, COIN_H, draw=draw_coin_stack, grips=side_grips(COIN_W),
+              tags=["money"]))
+register(Prop("alarm_clock", "Alarm clock", "object", CLOCK_W, CLOCK_H, draw=draw_alarm_clock,
+              grips=side_grips(CLOCK_W), tags=["everyday", "bedroom"]))
+register(Prop("sandwich", "Sandwich", "object", SAND_W, SAND_H, draw=draw_sandwich, grips=side_grips(SAND_W),
+              tags=["everyday", "kitchen", "food", "edible"]))
+register(Prop("chair", "Chair", "furniture", 108, 210, draw_back=draw_chair,
+              anchors={"seat": {"dx": 0.0, "y": FLOOR - 72}}, tags=["furniture"]))
+register(Prop("desk", "Desk", "furniture", DESK_W, DESK_TOP, draw_front=draw_desk_front,
+              anchors={"surface": {"y": FLOOR - DESK_TOP, "half": DESK_W / 2,
+                                   "slots": {"left": -125.0, "center": 10.0, "right": 100.0}}, "chair_dx": -70.0},
+              tags=["furniture", "office"]))
+register(Prop("bed", "Bed", "furniture", 2 * BED_HALF, 160, draw_back=draw_bed_back, draw_front=draw_bed_front,
+              anchors={"seat": {"dx": -90.0, "y": FLOOR - 72}, "lie": {"dx": 45.0, "y": FLOOR - 72}},
+              tags=["furniture", "bedroom"]))

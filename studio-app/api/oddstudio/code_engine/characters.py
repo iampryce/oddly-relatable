@@ -105,6 +105,11 @@ def _choice(flags, field, v, allowed):
     return None
 
 
+def _SIGNATURE_PROPS() -> list:
+    """What a character can be known for: objects and hand tools (furniture is part of a scene, not carried)."""
+    return [k for k, p in PROPS.items() if p.kind != "furniture"]
+
+
 def check(spec: dict, where: str = "character") -> tuple[dict | None, list[dict]]:
     """A character spec (v1) -> (full spec, flags). Flags name every unsupported feature; nothing is guessed. The
     full spec is None when there are flags."""
@@ -144,9 +149,10 @@ def check(spec: dict, where: str = "character") -> tuple[dict | None, list[dict]
         _choice(flags, p + "accessories", a, ACCESSORIES)
     full["accessories"] = [a for a in acc if a in ACCESSORIES]
     sp = full.get("signature_prop")
-    if sp not in (None, "", "none") and sp not in PROPS:
-        _flag(flags, p + "signature_prop", sp, f"{where}: prop {sp!r} not in the prop registry ({', '.join(PROPS)}); new prop needed")
-    full["signature_prop"] = sp if sp in PROPS else None
+    if sp not in (None, "", "none") and sp not in _SIGNATURE_PROPS():
+        _flag(flags, p + "signature_prop", sp, f"{where}: prop {sp!r} cannot be a signature prop ({', '.join(_SIGNATURE_PROPS())}); "
+              f"new prop needed")
+    full["signature_prop"] = sp if sp in _SIGNATURE_PROPS() else None
     if not isinstance(full.get("face"), dict):
         full["face"] = {}
     return (None if flags else full), flags
@@ -166,7 +172,7 @@ def schema() -> dict:
             "body.height": "0.85-1.15 or " + "|".join(HEIGHT_WORDS), "skin_tone": "#RRGGBB",
             "hair.type": list(HAIR), "headgear.type": list(HEADGEAR), "top.neckline": list(NECKLINES),
             "bottom.type": list(BOTTOMS), "shoes.size": "0.7-1.4", "accessories": list(ACCESSORIES),
-            "signature_prop": sorted(PROPS), "colours": "#RRGGBB or " + ", ".join(COLOURS)}
+            "signature_prop": sorted(_SIGNATURE_PROPS()), "colours": "#RRGGBB or " + ", ".join(COLOURS)}
 
 
 # ---------- drawing (anim.py v6, spec-driven) ----------
@@ -270,6 +276,20 @@ def draw_face(c, P, spec):
         outer = (sx * 42, base + brow * 4)
         inner = (sx * 12, base - brow * 9)
         line(c, [outer, inner], 6)
+    # tears (channel `tear`, 0..1): two streams running down from the eyes
+    tear = P.get('tear', 0.0)
+    if tear > 0.02:
+        for sx in (-1, 1):
+            x0, y0 = sx * 28, 30 + 6 * (1 - eye)
+            y1 = y0 + 62 * tear
+            c.set_source_rgba(*rgb('#7CCBFF'), 0.95)
+            c.set_line_width(9)
+            c.set_line_cap(cairo.LINE_CAP_ROUND)
+            c.move_to(x0, y0)
+            c.line_to(x0 + sx * 3, y1)
+            c.stroke()
+            c.arc(x0 + sx * 3, y1 + 3, 7.5, 0, 2 * math.pi)
+            c.fill()
     # mouth
     w = 16 if mo < 0.05 else 13 + mo * 4
     my = 42
@@ -534,19 +554,31 @@ def draw_char(c, P, spec, t, held=None):
     torso_w = round(TORSO_PX * spec["body"]["width"], 6)
     shoe_rx = round(SHOE_PX * spec["shoes"]["size"], 6)
     x, cr, lean = P['x'], P['crouch'], P['lean']
+    lift, run, lie = P.get('lift', 0.0), P.get('run', 0.0), P.get('lie', 0.0)   # extra channels (rig.BODY_EXTRA)
     sh = P['sh'] + math.sin(t * 1.9) * 1.2
     hipy = FLOOR - 132 * hs + cr * 60 * hs
     wk, ph = P['walk'], P['wph']
-    lf = (x - 20 - cr * 14 + math.sin(ph) * 18 * wk, FLOOR - 8 - max(0, math.cos(ph)) * 10 * wk)
-    rf = (x + 20 + cr * 14 - math.sin(ph) * 18 * wk, FLOOR - 8 - max(0, -math.cos(ph)) * 10 * wk)
-    # shadow
+    lf = (x - 20 - cr * 14 + math.sin(ph) * 18 * (1 + 0.9 * run) * wk,
+          FLOOR - 8 - max(0, math.cos(ph)) * 10 * (1 + 1.3 * run) * wk)
+    rf = (x + 20 + cr * 14 - math.sin(ph) * 18 * (1 + 0.9 * run) * wk,
+          FLOOR - 8 - max(0, -math.cos(ph)) * 10 * (1 + 1.3 * run) * wk)
+    # shadow (stays on the floor; fainter when the figure jumps, none while lying in a bed)
+    if lie < 0.3:
+        c.save()
+        c.translate(x, FLOOR + 6)
+        c.scale(78, 13)
+        c.arc(0, 0, 1, 0, 2 * math.pi)
+        c.restore()
+        c.set_source_rgba(0, 0, 0, 0.14 * (1 - min(1.0, max(0.0, -lift) / 160) * 0.5))
+        c.fill()
+    # the figure itself: lifted (jump) and, when lying, turned about the hips onto its back
     c.save()
-    c.translate(x, FLOOR + 6)
-    c.scale(78, 13)
-    c.arc(0, 0, 1, 0, 2 * math.pi)
-    c.restore()
-    c.set_source_rgba(0, 0, 0, 0.14)
-    c.fill()
+    if lift:
+        c.translate(0, lift)
+    if lie > 1e-3:
+        c.translate(x, hipy)
+        c.rotate(-lie * math.pi / 2)
+        c.translate(-x, -hipy)
     # legs
     legs = []
     for side, hip, ft in ((-1, (x - 7, hipy), lf), (1, (x + 7, hipy), rf)):
@@ -563,9 +595,9 @@ def draw_char(c, P, spec, t, held=None):
     neck = (x + math.sin(lean) * 105 * hs, hipy - math.cos(lean) * 105 * hs + sh)
     ls, rs = (neck[0] - 14, neck[1] + 8), (neck[0] + 14, neck[1] + 8)
     # hands
-    swing = math.sin(P['wph']) * 14 * wk
-    lrest = (ls[0] - 30 + swing, ls[1] + 148 * hs)
-    rrest = (rs[0] + 30 - swing, rs[1] + 148 * hs)
+    swing = math.sin(P['wph']) * 14 * (1 + 1.8 * run) * wk
+    lrest = (ls[0] - 30 + swing, ls[1] + 148 * hs - 45 * run * hs)
+    rrest = (rs[0] + 30 - swing, rs[1] + 148 * hs - 45 * run * hs)
     if held is not None:
         lh, rh = get_prop(held[0]).grips(*held[1])
     else:
@@ -646,7 +678,7 @@ def draw_char(c, P, spec, t, held=None):
     hy = neck[1] - math.cos(ha) * 80 + P['hdy']
     c.save()
     c.translate(hx, hy)
-    c.rotate(ha * 0.6)
+    c.rotate(ha * 0.6 + lie * 1.05)       # lying: the head turns back toward the viewer
     draw_face(c, P, spec)
     c.restore()
     if held is not None:
@@ -659,3 +691,25 @@ def draw_char(c, P, spec, t, held=None):
         c.arc(0, 0, 1, 0, 2 * math.pi)
         c.restore()
         fs(c, spec["hands"]["colour"], 3)
+    c.restore()                            # end of the lifted / rotated figure
+    if P.get('zzz', 0.0) > 0.01:
+        _draw_zzz(c, x, hipy, hx, hy, lie, lift, P['zzz'])
+
+
+def _draw_zzz(c, x, hipy, hx, hy, lie, lift, a):
+    """Three rising Zs beside the head (the head's screen position follows the lying rotation)."""
+    ang = -lie * math.pi / 2
+    dx, dy = hx - x, hy - hipy
+    sx = x + dx * math.cos(ang) - dy * math.sin(ang)
+    sy = hipy + dx * math.sin(ang) + dy * math.cos(ang) + lift
+    c.select_font_face('Poppins', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    for i, size in enumerate((30, 40, 52)):
+        c.set_font_size(size)
+        zx, zy = sx + 64 + i * 30, sy - 56 - i * 40
+        c.move_to(zx, zy)
+        c.text_path("Z")
+        c.set_source_rgba(1, 1, 1, min(1.0, a * 1.2))
+        c.fill_preserve()
+        c.set_source_rgba(0, 0, 0, min(1.0, a * 1.2))
+        c.set_line_width(3)
+        c.stroke()
