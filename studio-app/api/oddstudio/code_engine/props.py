@@ -600,6 +600,36 @@ def draw_bed_front(c, x):
     c.stroke()
 
 
+BOTTLE_W, BOTTLE_H = 26, 70
+
+
+def draw_water_bottle(c, x, y, r, f=1.0, s=1.0):
+    """A water bottle; s = how full (the water level)."""
+    _xf(c, x, y, r, f)
+    _rr(c, -13, -17, 26, 52, 8)                                 # body
+    fs(c, '#DDF1FB', 3.5)
+    if s > 0.03:
+        lvl = 46 * min(1.0, s)
+        _rr(c, -11, 31 - lvl, 22, lvl, 5)
+        c.set_source_rgb(*rgb('#6EC1F0'))
+        c.fill()
+    c.move_to(-9, -17)                                          # shoulder and neck
+    c.line_to(-5, -26)
+    c.line_to(5, -26)
+    c.line_to(9, -17)
+    c.close_path()
+    fs(c, '#DDF1FB', 3)
+    _rr(c, -6, -35, 12, 9, 3)                                   # cap
+    fs(c, '#2D7DD2', 3)
+    c.rectangle(-13, 2, 26, 14)                                 # label
+    c.set_source_rgba(1, 1, 1, 0.85)
+    c.fill_preserve()
+    c.set_source_rgb(0, 0, 0)
+    c.set_line_width(2)
+    c.stroke()
+    c.restore()
+
+
 register(Prop("block", "Concrete block", "object", BW, BH, draw=draw_block, grips=grips, tags=["building"]))
 register(Prop("box", "Cardboard box", "object", BOX_W, BOX_H, draw=draw_box, grips=side_grips(BOX_W),
               tags=["moving", "office"]))
@@ -628,3 +658,5 @@ register(Prop("desk", "Desk", "furniture", DESK_W, DESK_TOP, draw_front=draw_des
 register(Prop("bed", "Bed", "furniture", 2 * BED_HALF, 160, draw_back=draw_bed_back, draw_front=draw_bed_front,
               anchors={"seat": {"dx": -90.0, "y": FLOOR - 72}, "lie": {"dx": 45.0, "y": FLOOR - 72}},
               tags=["furniture", "bedroom"]))
+register(Prop("water_bottle", "Water bottle", "object", BOTTLE_W, BOTTLE_H, draw=draw_water_bottle,
+              grips=side_grips(BOTTLE_W), s0=1.0, tags=["everyday", "kitchen", "drinkable"]))
