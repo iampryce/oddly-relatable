@@ -33,6 +33,28 @@ def _input_args(item, still_s: float) -> list[str]:
     return ["-i", str(p)]
 
 
+def _music_chain(idx: int, total: float, fade_s: float) -> str:
+    """The music track: trimmed to the video length, a fade-out over the last fade_s seconds."""
+    return (f"[{idx}:a]atrim=0:{total:.3f},asetpts=PTS-STARTPTS,"
+            f"afade=t=out:st={max(0.0, total - fade_s):.3f}:d={fade_s:.3f}[a]")
+
+
+def add_music(video: Path, out: Path, music: Path, fade_s: float = 1.0, ffmpeg: str = "ffmpeg",
+              ffprobe: str = "ffprobe") -> dict:
+    """Put a background-music track under an already rendered video (e.g. the code engine's render): the track is
+    trimmed to the video's length and fades out over the last `fade_s` seconds; the picture is copied, not re-encoded."""
+    if not shutil.which(ffmpeg):
+        raise RuntimeError("ffmpeg not found (run on the studio worker)")
+    total = float(subprocess.run([ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+                                  str(video)], capture_output=True, text=True, check=True).stdout.strip())
+    cmd = [ffmpeg, "-y", "-i", str(video), "-i", str(music), "-filter_complex", _music_chain(1, total, fade_s),
+           "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-t", f"{total:.3f}", str(out)]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError("ffmpeg failed: " + r.stderr[-1500:])
+    return {"out": str(out), "seconds": total, "command": cmd}
+
+
 def build_command(top: list, bottom: list, out: Path, panel_seconds: float, music: Path | None = None,
                   labels=("PERFECTIONIST", "CONSISTENCY"), end_card="Consistency beats perfection. Just start.",
                   hold_s: float = 2.0, fade_s: float = 1.0, still_s: float = 6.0, font: str = FONT,
@@ -62,8 +84,7 @@ def build_command(top: list, bottom: list, out: Path, panel_seconds: float, musi
     a_map = ["-an"]
     if music:
         args += ["-i", str(music)]
-        chains.append(f"[{idx}:a]atrim=0:{total:.3f},asetpts=PTS-STARTPTS,"
-                      f"afade=t=out:st={max(0.0, total - fade_s):.3f}:d={fade_s:.3f}[a]")
+        chains.append(_music_chain(idx, total, fade_s))
         a_map = ["-map", "[a]", "-c:a", "aac", "-b:a", "160k"]
     return args + ["-filter_complex", ";".join(chains), "-map", "[v]", *a_map, "-c:v", "libx264", "-crf", "18",
                    "-preset", "medium", "-pix_fmt", "yuv420p", "-r", str(FPS), "-t", f"{total:.3f}", str(out)]
