@@ -1,0 +1,38 @@
+{
+ "lines": [
+  {
+   "line": 1,
+   "seconds": 7.891,
+   "text": "Two builders. Same pile of blocks. Same wall to build. Different habits."
+  },
+  {
+   "line": 2,
+   "seconds": 6.211,
+   "text": "This one wants every block perfect, so he measures it. Then measures it again."
+  },
+  {
+   "line": 3,
+   "seconds": 7.411,
+   "text": "This one just lays a block down. Then another. Then another, every single day."
+  },
+  {
+   "line": 4,
+   "seconds": 5.971,
+   "text": "Sure, one of his blocks goes in crooked. He shrugs and keeps on building."
+  },
+  {
+   "line": 5,
+   "seconds": 6.931,
+   "text": "By the end, perfect is still stuck on block one. Consistent has a whole wall."
+  },
+  {
+   "line": 6,
+   "seconds": 3.731,
+   "text": "Consistency beats perfection. Just start."
+  }
+ ],
+ "tokens_in": 172,
+ "tokens_out": 952,
+ "usd_if_paid_tier": 0.009606,
+ "tier": "free"
+}
