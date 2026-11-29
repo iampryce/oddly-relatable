@@ -32,7 +32,7 @@ Updated 2026-11-28. Longer detail lives in the docs linked in section 5; this fi
 - `docs/RIVET-STYLE-GUIDE.md` and `studio-app/api/oddstudio/house_style.py` still describe the old look; update
   them to this style (not done yet).
 
-## 4. Current status (updated 2026-11-29, later)
+## 4. Current status (updated 2026-11-29, evening)
 **Live on main / production:** engine layer (`studio-app/api/oddstudio/engines.py`, `engine_adapters.py`): one interface,
 capability data, spend guard (estimate first, per-run ceiling ODD_ENGINE_RUN_CEILING_USD $10, daily ODD_ENGINE_DAILY_CEILING_USD
 $20, approve flag), JSONL generation records. Adapters: WaveSpeed Seedance 2.0 reference-to-video (terms unknown: off until
@@ -40,22 +40,24 @@ named in ODD_ENGINES_ENABLED), Kling 2.6 (existing fal route, wrapped), Pollo Wa
 no key, terms unknown), fal stub. Migration **0018** (asset provenance + parent link, no pose dimension) is applied in
 production. Studio switcher live. `categories.py` reconciled with `capabilities.py` (test).
 
-**Explainer Shorts = CODE ENGINE (DECISIONS E-1..E-8):** new cast and set per story; ChatGPT writes stories, Claude
-writes render specs (Phase 5, to build); Remake Audio = WaveSpeed stickman style with Pollo; brand Mister Archibald.
-**Phase 1 built (2026-11-29):** package `studio-app/api/oddstudio/code_engine/` (draw, timeline, props, rig, sets, layout,
-render, music, job; story in `stories/video1_perfectionist.py`), pixel-identical to the owner's `render_set.py B` (192 of
-192 sampled frames). Engine provider `code-engine` (provider `code`, $0, enabled, recorded); worker job `code_render`
-(payload story/set/seconds/music_key); `python3-cairo` in the worker image (+0.5 MB) linked into the venv; CI installs
-pycairo and runs 3 fixed frames + a 2 s smoke render + music. Plan for Phases 2-6: `video1-perfectionist/code-engine/BUILD_PLAN.md`.
+**Explainer Shorts = CODE ENGINE (DECISIONS E-1..E-13), idea-driven:** idea -> ChatGPT prompt (dashboard, Copy) ->
+story JSON with NEW character specs and a style per short -> compile (plain code, no paid call; unknown things are
+FLAGGED, never guessed) -> stills -> render ($0, worker job `code_render`) -> Try music -> approve -> export (job
+`explainer_export`: -15 LUFS mix, thumbnail, caption). Package `studio-app/api/oddstudio/code_engine/`: characters.py
+(spec v1, no presets; saved characters optional), props.py (registry), sets.py (library + uploaded image sets),
+actions.py (action registry + emotions), compiler.py (story schema v1), scene.py (any layout), styles.py (code_vector
+ready; cutout_ai planned; ai_video = engine layer), music.py (licence rules), routes.py + explainer.py (API),
+stories/video1_perfectionist.py (hand-keyed v6 port = pixel regression: 768/768 frames identical to render_set.py B),
+stories/json/video1_perfectionist.json (Video 1 as story JSON). Migration **0019** (explainer_shorts, saved_characters,
+music_tracks, music_usage). Dashboard: Explainer Shorts (top bar), /explainer/[id] flow, /explainer/library (sets,
+characters, music, prompt template). Poppins Bold in the image; weekly maintenance cron runs with --apply.
+**Owner tests everything in the dashboard** (no CLI-only features; each milestone report lists the clicks and a
+non-Video-1 test idea). Plan: `studio-work/stick-man/explainer-shorts/video1-perfectionist/code-engine/BUILD_PLAN.md`.
 
-**Video 1 assets** (`studio-work/stick-man/explainer-shorts/video1-perfectionist/`): plan + script table (no voiceover),
-kit set images (incl. `set-plate-heap.png`), wall stages, `assemble.py` (two-panel assembly + music), animatic, and the
-earlier engine-layer CLI (`video1_core.py`, `run_video1.py`) from the AI-video route.
+**Waiting on the owner:** the Pixabay licence link for the AtlasAudio "Inspirational" track (upload it in Music);
+running the flow with a new ChatGPT story.
 
-**Waiting on the owner:** a music track with a commercial-YouTube licence; the go to build the code-engine module.
-
-**Next:** slice 2 continues (port `asset_import.py` from backup/asset-import-pr1 without the pose fields, then the Import
-screen); Video 1 Stage A after the go; shorten the narration or accept 40 s.
+**Next:** Phase 6 publishing (YouTube Private first), the OpenAI API story button (cost shown first), cutout_ai style.
 
 **Known risks:** main deploys only when the NEWEST pushed commit touches `studio-app/` (Deploy diffs HEAD~1): push app commits
 last or alone; the Mac cannot run the API suite (CI only); Homebrew does not work on this Mac.

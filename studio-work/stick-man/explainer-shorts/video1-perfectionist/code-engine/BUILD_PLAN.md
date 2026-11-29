@@ -30,6 +30,13 @@ story-specific code.
 compiler (story JSON -> render spec; ChatGPT JSON uses our action names, so no paid call); M3 music library; M4 the
 Explainer Short screen (story -> review -> cast and set -> preview stills -> render -> Try music -> approve -> export).
 
+## Status 2026-11-29 (evening)
+M0 done (v6 port, Poppins, maintenance --apply). M1-M4 built as one dashboard flow, idea-driven (E-12, E-13): character
+spec v1 + saved characters, set library + uploaded image sets with previews, prop registry, action registry (15 actions,
+7 emotions), compiler for story schema v1 (+ the compact two-panel form), any layout, music library with the licence
+rules, Try music, approve, export (mix, thumbnail, caption). Phase 5's Claude spec step is replaced by the compiler
+(ChatGPT already writes our vocabulary); a Claude/OpenAI API step stays optional for later.
+
 ## Phase 2: cast builder and sets
 Character spec: body width, shirt/shoe/glove colours, headgear (none / neat hair / hard hat / cap / messy hair),
 accessories (glasses, tie, pencil, tool belt). Both Video 1 characters as presets. Sets = a library with ID + preview. Characters are per story: there is no fixed
