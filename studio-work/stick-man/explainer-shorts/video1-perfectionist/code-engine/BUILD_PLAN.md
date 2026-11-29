@@ -1,4 +1,4 @@
-# Code engine build plan (owner, 2026-11-29). NOT STARTED: waiting for the source zip.
+# Code engine build plan (owner, 2026-11-29). Phase 1 built 2026-11-29 (see CLAUDE.md); Phase 2 waits for the owner's go.
 
 Source needed on this Mac: `code-engine-v1.zip` (the v4 version: `anim.py` = characters, timeline and Video 1 story;
 `bgs.py` = three sets; `render_set.py` = render with a chosen set), saved into this folder. Reference render:
@@ -19,7 +19,8 @@ Rules: main branch, small commits, no AI attribution, push when CI is green and 
 
 ## Phase 2: cast builder and sets
 Character spec: body width, shirt/shoe/glove colours, headgear (none / neat hair / hard hat / cap / messy hair),
-accessories (glasses, tie, pencil, tool belt). Both Video 1 characters as presets. Sets = a library with ID + preview.
+accessories (glasses, tie, pencil, tool belt). Both Video 1 characters as presets. Sets = a library with ID + preview. Characters are per story: there is no fixed
+cast. Presets are starting points, and every story can define new characters.
 
 ## Phase 3: action library and story spec
 Named actions with parameters: walk_to, pick_up, carry, place, nudge, inspect, turn_over, frown, sigh, slump, shrug, nod,
@@ -38,6 +39,13 @@ b. Spec: Anthropic API converts the approved beat table into the Phase 3 spec us
    never guessed; approved before rendering.
 c. Render with the code engine.
 Both API keys as server secrets; each call's cost logged; both steps under the spend guard with a per-video cap.
+
+## Phase 6: publishing (build after Phase 4)
+A Publish step after Approve: per-platform switches (YouTube, TikTok, Facebook), title, caption, hashtags, scheduled
+time. Facebook: Reels via the Graph API to our own Page. YouTube: videos.insert; one test upload, report whether it
+lands private or public. TikTok: Content Posting API flow + the audit application; until it passes, the dashboard marks
+TikTok "manual upload". Tokens are server secrets. Brand name: Mister Archibald (the account is the owner's studio
+Google account; not written here while the repository is public).
 
 ## To record (CLAUDE.md + DECISIONS.md)
 Explainer Shorts = code engine, a new cast and set per story, ChatGPT writes stories, Claude writes specs.

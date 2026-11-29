@@ -222,6 +222,15 @@ Nothing below is approved. The owner asked for an architecture assessment; **no 
 
 Key facts behind these: the renderer **rejects URLs** and needs a real local `output/`; nothing in the repository uses S3 or Garage; Garage (official docs, v2.5.0 examples) has **no object versioning, no object lock, no bucket policies**, partial lifecycle, SSE-C only; bucket quotas, a no-create-bucket key flag and a separate delete permission are **unconfirmed**.
 
+### Owner decisions, 2026-11-29 (later: pipeline split)
+
+| # | Decision | Status |
+|---|---|---|
+| E-5 | **Explainer Shorts = code engine with a NEW cast and set per story**: there is no fixed cast; presets are starting points and every story can define new characters. Video 1 final: set B (sunset building site); PERFECTIONIST = glasses, neat hair, blue shirt and tie (places one block and keeps fixing it); CONSISTENCY = yellow hard hat, orange shirt, tool belt, tan gloves (builds the full wall). | APPROVED |
+| E-6 | **ChatGPT (OpenAI API) writes stories** (beat table JSON); **Claude (Anthropic API) writes render specs** from the approved beat table, using only existing presets, set IDs and library actions, flagging "new action needed" instead of guessing. Each step needs the owner's approval; both calls go through the spend guard with a per-video cap. | APPROVED (to build: Phase 5) |
+| E-7 | **Remake Audio = the WaveSpeed stickman style with Pollo** (AI video models). | APPROVED |
+| E-8 | Brand for publishing: **Mister Archibald** (Phase 6: YouTube, Facebook Reels, TikTok after its audit). | APPROVED (to build) |
+
 ### Owner decisions, 2026-11-29 (Explainer Shorts engine)
 
 | # | Decision | Status |

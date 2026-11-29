@@ -40,12 +40,13 @@ named in ODD_ENGINES_ENABLED), Kling 2.6 (existing fal route, wrapped), Pollo Wa
 no key, terms unknown), fal stub. Migration **0018** (asset provenance + parent link, no pose dimension) is applied in
 production. Studio switcher live. `categories.py` reconciled with `capabilities.py` (test).
 
-**Explainer Shorts = CODE ENGINE (owner, 2026-11-29; DECISIONS E-1..E-4):** vector-drawn characters, sets and blocks
-(pycairo), keyframed timing, no AI video model, $0 per video. Proof: `video1-perfectionist/code-engine/anim.py` renders
-Video 1 (32 s, 1080x1920, 768 frames) in 68 s of CPU on the server (pycairo + cairo + ffmpeg; no Chromium). Approved
-characters: flat-cap man = PERFECTIONIST, dark-messy-hair builder = CONSISTENCY (no candidate pick needed). Music goes on
-with `assemble.add_music()` (trim + 1 s fade-out); no voiceover. Module plan: `code-engine/PROPOSAL.md` (not built).
-AI video models (Pollo, WaveSpeed) stay for Remake Audio and close-up acting; Pollo parked.
+**Explainer Shorts = CODE ENGINE (DECISIONS E-1..E-8):** new cast and set per story; ChatGPT writes stories, Claude
+writes render specs (Phase 5, to build); Remake Audio = WaveSpeed stickman style with Pollo; brand Mister Archibald.
+**Phase 1 built (2026-11-29):** package `studio-app/api/oddstudio/code_engine/` (draw, timeline, props, rig, sets, layout,
+render, music, job; story in `stories/video1_perfectionist.py`), pixel-identical to the owner's `render_set.py B` (192 of
+192 sampled frames). Engine provider `code-engine` (provider `code`, $0, enabled, recorded); worker job `code_render`
+(payload story/set/seconds/music_key); `python3-cairo` in the worker image (+0.5 MB) linked into the venv; CI installs
+pycairo and runs 3 fixed frames + a 2 s smoke render + music. Plan for Phases 2-6: `video1-perfectionist/code-engine/BUILD_PLAN.md`.
 
 **Video 1 assets** (`studio-work/stick-man/explainer-shorts/video1-perfectionist/`): plan + script table (no voiceover),
 kit set images (incl. `set-plate-heap.png`), wall stages, `assemble.py` (two-panel assembly + music), animatic, and the
