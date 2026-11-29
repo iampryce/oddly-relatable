@@ -37,7 +37,7 @@ function EpisodeRow({ep}: {ep: any}) {
   const short = ep.kind === 'narrated_short';
   const live = ep.stage !== 'published' && !short;
   const {data: ws} = useApi<any>(live ? `/episodes/${ep.id}/workspace` : null, 60000);
-  const st = short ? {tone: STAGE_TONE(ep.stage), icon: '›', text: `Narrated short · ${STAGE_LABEL[ep.stage] || ep.stage}`}
+  const st = short ? {tone: STAGE_TONE(ep.stage), icon: '›', text: `Legacy narrated short · ${STAGE_LABEL[ep.stage] || ep.stage}`}
     : listStatus(ep, ws || undefined);
   return (
     <Link href={short ? `/shorts/${ep.id}` : `/episodes/${ep.id}`} className="ep-row">
@@ -56,12 +56,12 @@ function NewShort() {
     router.push(`/shorts/${v.id}`);
   });
   return (
-    <section className="card spread" aria-label="New short" style={{padding: 14, marginBottom: 12}}>
-      <div><h2 style={{margin: 0}}>+ New short</h2>
-        <p className="small muted" style={{margin: '4px 0 0'}}>A narrated stick-man short from an idea: your house characters act out
-          each sentence. Pick the niche, characters, frame and length on the next page. Creating it is free.</p>
+    <section className="card spread" aria-label="Legacy narrated short" style={{padding: 14, marginBottom: 12}}>
+      <div><h2 style={{margin: 0}}>Legacy (narrated, paid)</h2>
+        <p className="small muted" style={{margin: '4px 0 0'}}>The older narrated short: your house characters act out each sentence, with paid
+          steps. For new shorts use <Link href="/explainer">Explainer Shorts</Link> (free to render). Creating this one is free; each step shows its price.</p>
         <ErrorBox error={error} /></div>
-      <button className="btn primary" disabled={!!busy} onClick={create}>{busy ? 'Creating…' : 'New short'}</button>
+      <button className="btn primary" disabled={!!busy} onClick={create}>{busy ? 'Creating…' : 'New legacy short'}</button>
     </section>);
 }
 
