@@ -35,6 +35,7 @@ export default function ExplainerList() {
       </div>
       <ErrorBox error={error} />
       <h2>Shorts</h2>
+      {rows === null && !error ? <p className="muted">Loading…</p> : null}
       {rows && !rows.length ? <Empty>No shorts yet. Type an idea above.</Empty> : null}
       {rows && rows.length ? (
         <div className="card table-wrap"><table>

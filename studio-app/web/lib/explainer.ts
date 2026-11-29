@@ -27,7 +27,7 @@ export const STATUS_LABEL: Record<string, string> = {
 export const FLAG_LABEL: Record<string, string> = {
   new_action_needed: 'New action needed', unknown_emotion: 'Unknown emotion', unknown_set: 'Unknown set',
   unsupported_style: 'Style not available', character: 'Character', unknown_prop: 'Unknown prop', schema: 'Story shape',
-  timing: 'Timing', action_error: 'Step not possible',
+  timing: 'Timing', action_error: 'Step not possible', unknown_item: 'Scene item', layout: 'Layout',
 };
 
 // The flow's steps and whether each is done, for the step list at the top of the page.

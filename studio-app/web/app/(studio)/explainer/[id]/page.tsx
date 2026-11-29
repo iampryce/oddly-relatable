@@ -55,7 +55,9 @@ export default function ExplainerShortPage() {
   const copy = async (text: string, what: string) => { try { await navigator.clipboard.writeText(text); setCopied(what); setTimeout(() => setCopied(''), 2000); } catch { setCopied('Copy failed: select the text and copy it'); } };
   const loadMusic = async (p = page) => { const r = await act('music', () => api(`/explainer/shorts/${id}/music/suggest?page=${p}`)); if (r) setMusic(r); };
 
-  if (!s) return <><ErrorBox error={error} /><p className="muted">Loading…</p></>;
+  if (!s) return <>
+    <div className="spread"><h1>Explainer short</h1><Link href="/explainer" className="btn sm">All shorts</Link></div>
+    <ErrorBox error={error} />{error ? <p className="muted">This short could not be opened. Go back to the list and open it again, or start a new one.</p> : <p className="muted">Loading…</p>}</>;
   const story = draft || s.story;
   const steps = flowSteps(s);
   const clean = !!s.story && !s.flags.length && !draft;
@@ -149,7 +151,7 @@ export default function ExplainerShortPage() {
         {s.story ? <Section n={5} title="Preview stills" done={!!stills.length}>
           <div className="row"><button className="btn" disabled={!clean || !!busy}
             onClick={() => act('stills', () => api(`/explainer/shorts/${id}/stills`, {method: 'POST'})).then(r => r && setStills(r.stills))}>
-            {busy === 'stills' ? 'Drawing…' : 'Make one still per beat'}</button>{!clean ? <span className="small muted">Fix the flags first.</span> : null}</div>
+            {busy === 'stills' ? 'Drawing…' : 'Make one still per beat'}</button>{!clean ? <span className="small muted">{draft ? 'Save your changes first (step 3).' : 'Fix the flags in step 3 first.'}</span> : null}</div>
           {stills.length ? <div className="grid cols-4">{stills.map(st => <figure key={st.index} style={{margin: 0}}>
             <img src={st.url} alt={st.label} style={{width: '100%', borderRadius: 6}} /><figcaption className="small muted">{st.label} · {st.t}s</figcaption></figure>)}</div> : null}
         </Section> : null}
@@ -159,6 +161,7 @@ export default function ExplainerShortPage() {
             <button className="btn primary" disabled={!clean || !!running || !!busy}
               onClick={() => act('render', () => api(`/explainer/shorts/${id}/render`, {method: 'POST'}))}>
               {s.render.url ? 'Render again' : 'Render the short ($0, the studio\'s CPU)'}</button>
+            {!clean ? <span className="small muted">{draft ? 'Save your changes first (step 3).' : 'Fix the flags in step 3 first.'}</span> : null}
             {s.render.job ? <span className="small">Job {s.render.job.id}: {s.render.job.status}{pct != null && s.render.job.status === 'running' ? ` · ${pct}%` : ''}</span> : null}
           </div>
           {s.render.job?.status === 'running' && pct != null ? <div className="progress"><div style={{width: `${pct}%`}} /></div> : null}
@@ -196,7 +199,7 @@ export default function ExplainerShortPage() {
           <div className="row"><button className="btn good" disabled={!!s.approved_at || s.render.stale || !!busy}
             onClick={() => act('approve', () => api(`/explainer/shorts/${id}/approve`, {method: 'POST'}))}>
             {s.approved_at ? `Approved ${new Date(s.approved_at).toLocaleString()}` : 'Approve this short'}</button>
-            <span className="small muted">Changing the story or the music after approval needs a new approval.</span></div>
+            <span className="small muted">{s.render.stale ? 'The story changed after the render: render again (step 6) first.' : 'Changing the story or the music after approval needs a new approval.'}</span></div>
         </Section> : null}
 
         {s.approved_at ? <Section n={9} title="Export" done={!!s.final.url}>
