@@ -1,0 +1,29 @@
+<!doctype html><meta charset=utf-8><body style="margin:0"><canvas id=c width=1024 height=1024></canvas><script>
+// Video 1 set plate, HEAP version (free, code kit): same beige wall and floor line; the blocks form ONE irregular,
+// lopsided heap on the left third of the floor: tilted, leaning on each other, some on top, a few fallen at the edge.
+// No symmetry. The right two thirds of the floor stay empty (space to build the wall).
+const c = document.getElementById('c'), g = c.getContext('2d'), K = '#1b1b1f', FLOOR = 760, BW = 120, BH = 58;
+g.lineJoin = g.lineCap = 'round';
+g.fillStyle = '#F2EBDD'; g.fillRect(0, 0, 1024, 1024);
+g.fillStyle = '#E3D8C3'; g.fillRect(0, FLOOR, 1024, 264);
+g.beginPath(); g.moveTo(0, FLOOR); g.lineTo(1024, FLOOR); g.lineWidth = 7; g.strokeStyle = K; g.stroke();
+function block(cx, cy, rot, shade = 0) {             // centre x/y, rotation in degrees
+  g.save(); g.translate(cx, cy); g.rotate(rot * Math.PI / 180); g.translate(-BW / 2, -BH / 2);
+  g.beginPath(); g.roundRect(0, 0, BW, BH, 6); g.fillStyle = ['#b8bcc2', '#adb1b8', '#c2c5ca'][shade]; g.fill();
+  g.lineWidth = 6; g.strokeStyle = K; g.stroke();
+  for (const hx of [22, 66]) { g.beginPath(); g.roundRect(hx, 16, 32, 26, 4); g.fillStyle = '#9ea3aa'; g.fill(); g.lineWidth = 4; g.stroke(); }
+  g.restore();
+}
+// back to front, so nearer blocks overlap farther ones. Heap mass sits around x 60-300, leaning left; peak off-centre.
+const B = [
+  [70, 742, -4, 1], [180, 748, 3, 0], [292, 744, -9, 2],          // bottom layer, uneven
+  [118, 690, 11, 0], [228, 694, -6, 1],                           // second layer, shifted and tilted
+  [150, 640, -18, 2], [262, 650, 24, 0],                          // leaning against each other
+  [196, 592, 7, 1],                                               // one perched on top, off-centre (right of middle)
+  [96, 600, -38, 0],                                              // slid down the left flank
+  [330, 786, 82, 2],                                              // fallen on its end at the right edge
+  [42, 800, 14, 1], [236, 812, -22, 0],                           // tumbled onto the floor in front
+];
+for (const b of B) block(...b);
+window.ready = true;
+</script>
