@@ -1,6 +1,7 @@
-"""Characters (from anim.py, unchanged): IK limbs, faces, neat hair + pencil, glasses, hard hat, clothing styles
-(STYLE), blinks and the walk pose. kind: 'perf' (glasses, neat hair, blue shirt and tie) or 'cons' (yellow hard hat,
-orange shirt, tool belt, tan gloves). Phase 2 turns these into a character spec with presets."""
+"""Characters (from anim.py v6, unchanged): IK limbs, faces, glasses, hard hats, clothing styles (STYLE), hand tools
+(P['tool']: 1 tape measure between the hands, 2 spirit level with its bubble at P['bub']), blinks and the walk pose.
+kind: 'perf' (glasses, white hard hat, blue shirt) or 'cons' (yellow hard hat, orange shirt, tool belt, tan gloves).
+Phase 2 (M1) turns these into a character spec with presets."""
 import math
 
 import cairo
@@ -55,8 +56,6 @@ def draw_face(c, P, kind):
         c.restore()
         c.set_source_rgba(0.96, 0.58, 0.60, 0.75)
         c.fill()
-    if kind == 'perf':
-        draw_neat_hair(c)
     # eyes
     for sx in (-1, 1):
         ex, ey = sx * 26, 6
@@ -131,6 +130,7 @@ def draw_face(c, P, kind):
         c.stroke()
     if kind == 'perf':
         draw_glasses(c)
+        draw_hardhat(c, '#F4F4F2', '#D6D6D2')
     else:
         draw_hardhat(c)
 
@@ -183,7 +183,7 @@ def draw_glasses(c):
         c.stroke()
 
 
-def draw_hardhat(c):
+def draw_hardhat(c, col='#F5C518', ridge='#E0AC00'):
     for sx in (-1, 1):  # hair tufts under the hat
         for k in range(2):
             bx, by = sx * (R - 8), -38 + k * 11
@@ -195,9 +195,9 @@ def draw_hardhat(c):
     c.move_to(-R - 4, -40)
     c.curve_to(-R + 2, -R - 46, R - 2, -R - 46, R + 4, -40)
     c.close_path()
-    fs(c, '#F5C518', 4.5)
+    fs(c, col, 4.5)
     c.rectangle(-9, -R - 30, 18, R - 14)
-    fs(c, '#E0AC00', 3)
+    fs(c, ridge, 3)
     c.set_source_rgba(1, 1, 1, 0.45)
     c.set_line_width(5)
     c.set_line_cap(cairo.LINE_CAP_ROUND)
@@ -210,11 +210,11 @@ def draw_hardhat(c):
     c.arc(x0 + r, y0 + h - r, r, math.pi / 2, math.pi)
     c.arc(x0 + r, y0 + r, r, math.pi, 1.5 * math.pi)
     c.close_path()
-    fs(c, '#F5C518', 4)
+    fs(c, col, 4)
 
 
 STYLE = {
-    'perf': dict(torso=23, shirt='#CFE0EE', hand='#111111', shoe='#111111', shoe_rx=17),
+    'perf': dict(torso=25, shirt='#6FA8DC', hand='#9AA3AD', shoe='#4A3B30', shoe_rx=19),
     'cons': dict(torso=33, shirt='#F08A3C', hand='#D9A066', shoe='#6B4226', shoe_rx=21),
 }
 
@@ -282,7 +282,7 @@ def draw_char(c, P, kind, t, block=None):
     g.add_color_stop_rgba(1, 0, 0, 0, 0.16)
     c.set_source(g)
     c.paint()
-    if kind == 'perf':
+    if False:  # v6: collar and tie switched off (the white-hat builder wears a plain shirt)
         for sx in (-1, 1):  # collar
             c.move_to(0, -hl + 10)
             c.line_to(sx * 15, -hl + 2)
@@ -335,6 +335,53 @@ def draw_char(c, P, kind, t, block=None):
     c.restore()
     if block is not None:
         draw_block(c, *block)
+    tool = int(round(P.get('tool', 0)))
+    if tool == 1:  # tape measure stretched between the hands
+        c.set_line_cap(cairo.LINE_CAP_BUTT)
+        c.move_to(*lh)
+        c.line_to(*rh)
+        c.set_source_rgb(0, 0, 0)
+        c.set_line_width(11)
+        c.stroke()
+        c.move_to(*lh)
+        c.line_to(*rh)
+        c.set_source_rgb(*rgb('#F6D33C'))
+        c.set_line_width(7)
+        c.stroke()
+        dx, dy = rh[0] - lh[0], rh[1] - lh[1]
+        n = max(1, int(math.hypot(dx, dy) / 9))
+        c.set_source_rgb(0, 0, 0)
+        c.set_line_width(1.6)
+        for k in range(1, n):
+            px_, py_ = lh[0] + dx * k / n, lh[1] + dy * k / n
+            c.move_to(px_, py_ - 3.5)
+            c.line_to(px_, py_ + (1 if k % 5 else 3.5))
+            c.stroke()
+        c.new_sub_path()
+        c.arc(rh[0] + 14, rh[1] - 2, 17, 0, 2 * math.pi)
+        fs(c, '#F2B705', 3.5)
+        c.arc(rh[0] + 14, rh[1] - 2, 6, 0, 2 * math.pi)
+        fs(c, '#555555', 2)
+    elif tool == 2:  # spirit level resting across the hands
+        mx, my = (lh[0] + rh[0]) / 2, (lh[1] + rh[1]) / 2
+        ang = math.atan2(rh[1] - lh[1], rh[0] - lh[0])
+        L = math.hypot(rh[0] - lh[0], rh[1] - lh[1]) + 34
+        c.save()
+        c.translate(mx, my + 6)
+        c.rotate(ang)
+        c.rectangle(-L / 2, -9, L, 18)
+        fs(c, '#3FA34D', 3.5)
+        c.rectangle(-17, -6, 34, 12)
+        fs(c, '#E8F7C8', 2.5)
+        c.arc(P.get('bub', 0) * 10, 0, 4.5, 0, 2 * math.pi)
+        c.set_source_rgb(1, 1, 1)
+        c.fill_preserve()
+        c.set_source_rgb(0, 0, 0)
+        c.set_line_width(1.5)
+        c.stroke()
+        c.move_to(-5, -6); c.line_to(-5, 6); c.move_to(5, -6); c.line_to(5, 6)
+        c.stroke()
+        c.restore()
     for hp in (lh, rh):
         c.save()
         c.translate(*hp)

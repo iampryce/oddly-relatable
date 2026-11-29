@@ -1,8 +1,8 @@
-"""Video 1, "Perfectionist vs Consistency" (from anim.py v4, unchanged keyframes): the heap, the wall slots, both
+"""Video 1, "Perfectionist vs Consistency" (from anim.py v6, unchanged keyframes): the heap, the wall slots, both
 characters' timelines and the end card. Kept out of the engine code; the engine only reads the dict build() returns.
 
-PERFECTIONIST (kind 'perf'): places ONE block on the wall and keeps fixing it (nudge, re-set, inspect, sigh), then
-fetches a second block and slumps. CONSISTENCY (kind 'cons'): builds the full nine-block wall, shrugs at the crooked
+PERFECTIONIST (kind 'perf'): places ONE block, measures it with a tape, checks it with a spirit level (the bubble
+won't settle), nudges it, sighs, measures again and again, then reaches for a second block (23-25 s) and slumps. CONSISTENCY (kind 'cons'): builds the full nine-block wall, shrugs at the crooked
 one, ends proud. Final set: 'sunset-site' (render_set.py B).
 """
 from ..props import grips
@@ -27,12 +27,14 @@ BODY0 = dict(crouch=0.0, lean=0.0, sh=0.0, htilt=0.0, hdy=0.0, shake=0.0,
 
 
 def build_perf():
-    P = Rig(x=420.0, **BODY0, **FACE0)
+    P = Rig(x=420.0, tool=0.0, bub=0.0, **BODY0, **FACE0)
     hx, hy, hr = HEAP[0]
     wx, wy, wr = WALL[0]
     B = Rig(bx=hx, by=hy, br=hr, bf=1.0)
     sw = wx - 125
-    # beat 1: picks a block, carries it, places it, frowns at it
+    TL, TR = (wx - 42, wy - 27), (wx + 42, wy - 27)      # tape measure hands
+    LL, LR = (wx - 60, wy - 38), (wx + 60, wy - 38)      # spirit level hands
+    # beat 1: carries a block, places it, measures it with a tape, frowns
     gl, gr = grips(hx, hy, hr)
     P.set(0.4, hlx=gl[0], hly=gl[1], hrx=gr[0], hry=gr[1])
     P.move(0.4, 1.0, crouch=0.5, lean=-0.38, hw=1, px=-1, py=1, mc=0.3)
@@ -44,48 +46,60 @@ def build_perf():
     B.move(2.3, 2.8, bx=wx, by=wy, br=wr)
     gl, gr = grips(wx, wy, wr)
     P.set(2.8, hlx=gl[0], hly=gl[1], hrx=gr[0], hry=gr[1])
-    P.move(2.8, 3.3, crouch=0, lean=0, hw=0, px=0.9, py=1)
-    P.move(3.6, 4.6, eye=0.7, brow=-0.7, mc=-0.5, htilt=0.1)
-    # beat 2: nudges it, re-sets it, lifts it to inspect and turns it over
-    P.set(6.0, hlx=gl[0], hly=gl[1], hrx=gr[0], hry=gr[1])
-    P.move(6.0, 6.5, crouch=0.6, lean=0.3, hw=1, htilt=0)
-    B.move(6.6, 6.9, bx=wx + 5, br=0.05)
-    B.move(6.9, 7.2, bx=wx - 3, br=-0.04)
-    B.move(7.2, 7.5, bx=wx, br=0.0)
-    P.move(7.6, 8.1, crouch=0, lean=0, hw=0)
-    P.move(8.1, 8.8, brow=0.85, eye=0.55, mc=-0.15, htilt=-0.12)
-    P.move(9.0, 9.5, crouch=0.6, lean=0.3, hw=1, htilt=0)
-    B.move(9.6, 10.5, bx=sw + 115, by=505, br=0.0)
-    P.move(9.6, 10.5, crouch=0, lean=0.04, px=1, py=0.2)
-    B.move(10.6, 11.4, bf=-1.0, br=0.12)
-    P.move(10.6, 11.4, htilt=0.1, eye=0.6, brow=0.7)
-    # beat 3: sets it back exactly where it was, then sighs
-    B.move(12.0, 12.8, bx=wx, by=wy, br=0.0, bf=1.0)
-    P.move(12.0, 12.8, crouch=0.6, lean=0.3, htilt=0, py=1)
-    P.set(12.8, hlx=gl[0], hly=gl[1], hrx=gr[0], hry=gr[1])
-    P.move(12.8, 13.3, crouch=0, lean=0, hw=0, px=0.9, py=1)
-    P.move(13.3, 14.0, sh=-9, hdy=-6, eye=0.95, brow=0.4, mc=-0.1)
-    P.move(14.0, 15.3, sh=16, hdy=12, eye=0.28, mo=0.55, mc=-0.5, brow=0.9)
-    P.move(15.3, 16.2, mo=0.0, eye=0.5)
-    # beat 4: stares at his one block, frowns harder
-    P.move(18.0, 18.8, sh=2, hdy=0, eye=0.8, brow=-1.0, mc=-0.9, px=1, py=1)
-    P.move(19.2, 19.8, shake=1, eye=0.62)
-    P.move(22.0, 22.5, shake=0)
-    # beat 5: goes back for a second block, inspects it, slumps
+    P.move(2.8, 3.2, crouch=0, lean=0, hw=0, px=0.9, py=1)
+    P.move(3.2, 3.7, x=615)
+    P.set(3.7, tool=1, hlx=TL[0], hly=TL[1], hrx=TR[0], hry=TR[1])
+    P.move(3.7, 4.2, crouch=0.6, lean=0.25, hw=1, py=1, px=0.6)
+    P.move(4.4, 5.4, eye=0.7, brow=-0.7, mc=-0.5)
+    P.move(4.6, 5.0, hrx=TR[0] + 7)
+    P.move(5.0, 5.4, hrx=TR[0])
+    # beat 2: spirit level, bubble won't settle, nudges block, checks again
+    P.set(6.0, tool=2)
+    P.move(6.0, 6.5, hlx=LL[0], hly=LL[1], hrx=LR[0], hry=LR[1])
+    P.move(6.5, 7.2, bub=1.0)
+    P.move(6.8, 7.6, brow=0.85, eye=0.55, mc=-0.15, htilt=-0.12)
+    P.set(7.8, tool=0)
+    P.move(7.8, 8.2, hlx=gl[0], hly=gl[1], hrx=gr[0], hry=gr[1])
+    B.move(8.3, 8.6, bx=wx + 5, br=0.04)
+    B.move(8.6, 8.9, bx=wx - 2, br=-0.03)
+    B.move(8.9, 9.2, bx=wx, br=0.0)
+    P.set(9.4, tool=2, bub=-0.8)
+    P.move(9.4, 9.9, hlx=LL[0], hly=LL[1], hrx=LR[0], hry=LR[1])
+    P.move(9.9, 10.6, bub=0.6)
+    P.move(10.6, 11.2, bub=-0.35)
+    P.move(10.2, 11.0, htilt=0.1, eye=0.6, brow=0.7)
+    # beat 3: stands up and sighs, then gets the tape out again
+    P.set(12.0, tool=0)
+    P.move(12.0, 12.6, crouch=0, lean=0, hw=0, py=1, px=0.9, htilt=0)
+    P.move(12.9, 13.6, sh=-9, hdy=-6, eye=0.95, brow=0.4, mc=-0.1)
+    P.move(13.6, 14.9, sh=16, hdy=12, eye=0.28, mo=0.55, mc=-0.5, brow=0.9)
+    P.move(14.9, 15.7, mo=0.0, eye=0.5)
+    P.set(16.0, tool=1, hlx=TL[0], hly=TL[1], hrx=TR[0], hry=TR[1])
+    P.move(16.0, 16.7, crouch=0.6, lean=0.25, hw=1, sh=0, hdy=0, py=1, px=0.6)
+    # beat 4: measures again and again, frowning harder
+    P.move(18.0, 18.8, eye=0.8, brow=-1.0, mc=-0.9)
+    P.move(18.6, 19.2, hrx=TR[0] + 8)
+    P.move(19.2, 19.8, hrx=TR[0] - 4)
+    P.move(19.8, 20.4, hrx=TR[0] + 6)
+    P.move(20.4, 21.0, shake=1, eye=0.62, hrx=TR[0])
+    P.move(22.0, 22.4, shake=0)
+    # beat 5: finally reaches for a second block, stares at it, slumps
+    P.set(22.5, tool=0)
+    P.move(22.5, 23.0, crouch=0, lean=0, hw=0)
     h1x, h1y, h1r = HEAP[1]
     B1 = Rig(bx=h1x, by=h1y, br=h1r, bf=1.0)
-    P.move(22.6, 23.6, x=h1x + 125, px=-1, py=0.6)
+    P.move(23.0, 23.8, x=h1x + 125, px=-1, py=0.6)
     g1l, g1r = grips(h1x, h1y, h1r)
-    P.set(23.6, hlx=g1l[0], hly=g1l[1], hrx=g1r[0], hry=g1r[1])
-    P.move(23.6, 24.2, crouch=0.3, lean=-0.35, hw=1, py=1, px=-0.8)
-    B1.move(24.2, 25.0, bx=h1x + 230, by=515, br=0.0)
-    P.move(24.2, 25.0, crouch=0, lean=0.04, px=1, py=0.3, brow=-0.6, eye=0.75)
-    B1.move(25.6, 26.8, bx=h1x + 195, by=650, br=0.08)
-    P.move(25.6, 27.2, sh=22, lean=0.12, crouch=0.24, hdy=20, htilt=0.12, eye=0.45, brow=0.85,
+    P.set(23.8, hlx=g1l[0], hly=g1l[1], hrx=g1r[0], hry=g1r[1])
+    P.move(23.8, 24.4, crouch=0.3, lean=-0.35, hw=1, py=1, px=-0.8)
+    B1.move(24.4, 25.2, bx=h1x + 230, by=515, br=0.0)
+    P.move(24.4, 25.2, crouch=0, lean=0.04, px=1, py=0.3, brow=-0.6, eye=0.75)
+    B1.move(25.7, 26.9, bx=h1x + 195, by=650, br=0.08)
+    P.move(25.7, 27.3, sh=22, lean=0.12, crouch=0.24, hdy=20, htilt=0.12, eye=0.45, brow=0.85,
            mc=-0.8, px=0.6, py=1)
     P.move(27.6, 28.2, mo=0.3, eye=0.3)
     P.move(28.2, 29.2, mo=0.0, eye=0.42)
-    return P, [(B, 1.0, 2.8), (B, 6.5, 7.6), (B, 9.6, 12.8), (B1, 24.2, 1e9)]
+    return P, [(B, 1.0, 2.8), (B, 8.2, 9.3), (B1, 24.4, 1e9)]
 
 
 def build_cons():
