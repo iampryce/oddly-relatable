@@ -170,6 +170,11 @@ class CharacterAsset(Base):
     figure_height: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="review")  # review | approved | rejected
     style_version: Mapped[str] = mapped_column(String(4), default="v1")   # house style the pose was drawn in (v1 | v2)
+    # where an imported image came from (migration 0018; manifest: generator, prompt, references with sha256, original
+    # file, import date); NULL = made by the studio itself
+    provenance: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
+    # the asset this one belongs to (a mask to its pose, a crop to its sheet); a plain id, no foreign key
+    parent_asset_id: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 

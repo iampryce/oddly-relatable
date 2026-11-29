@@ -77,6 +77,9 @@ def character(c: Character, assets: list[CharacterAsset], rig_checks: dict | Non
             "rig_check_job": {"id": rig_job.id, "status": rig_job.status} if rig_job is not None else None,
             "assets": [{"id": a.id, "kind": a.kind, "expression": a.expression, "status": a.status, "width": a.width, "height": a.height,
                         "style_version": a.style_version or "v1",
+                        # imported images keep where they came from (migration 0018); the full manifest stays server-side
+                        "imported": a.provenance is not None, "parent_asset_id": a.parent_asset_id,
+                        "source": (a.provenance or {}).get("generator") if a.provenance else None,
                         "rig_check": (rig_checks or {}).get(str(a.id)) if a.kind == "pose" and a.status in ("approved", "review") else None,
                         "url": storage().url(a.storage_key), "created_at": ts(a.created_at),
                         # how a pose was made: face (code, on the approved neutral), reference (the owner's drawing,
