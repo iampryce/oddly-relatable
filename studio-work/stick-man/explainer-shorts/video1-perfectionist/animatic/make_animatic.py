@@ -1,4 +1,5 @@
-"""Animatic (free): kit stills timed to the REAL voiceover (vo/timing.json), assembled with assemble().
+"""Animatic (free): kit stills, 6 s per beat, assembled with assemble(). Video 1 has NO voiceover (2026-11-29); the
+voice() helper and vo/ are kept only from the earlier voiceover test.
 Lines play back to back with GAP s between them; each panel's still i lasts as long as line i (+ gap); line 6 is the
 end card. Builds animatic/voice.wav locally (stdlib), then needs ffmpeg (the worker) for the video:
     python make_animatic.py voice          # voice.wav + timing.json (anywhere)
@@ -38,17 +39,13 @@ def voice():
     return lines
 
 
-def video(work: Path):
+def video(work: Path, music: Path | None = None):
+    """No voiceover (owner, 2026-11-29): 5 beats of 6 s per panel + the 2 s end card; optional music."""
     import assemble as A
-    lines = json.loads((HERE / "timeline.json").read_text())
-    durs = [lines[i + 1][0] - lines[i][0] for i in range(5)]           # clip i lasts until line i+1 starts
-    panel_s = lines[5][0]                                              # the end card starts with line 6
-    hold = round(lines[5][1] - lines[5][0] + 0.6, 3)
-    top = [(HERE / f"top{i}.png", d) for i, d in enumerate(durs, 1)]
-    bot = [(HERE / f"bot{i}.png", d) for i, d in enumerate(durs, 1)]
-    r = A.assemble(top, bot, work / "animatic.mp4", panel_seconds=panel_s, hold_s=hold, voice=HERE / "voice.wav",
-                   words=A.words_from_lines([tuple(x) for x in lines]), workdir=work)
-    print("built", r["out"], r["seconds"], "s; clip lengths", [round(d, 2) for d in durs])
+    top = [(HERE / f"top{i}.png", 6.0) for i in range(1, 6)]
+    bot = [(HERE / f"bot{i}.png", 6.0) for i in range(1, 6)]
+    r = A.assemble(top, bot, work / "animatic.mp4", panel_seconds=30.0, music=music)
+    print("built", r["out"], r["seconds"], "s")
 
 
 if __name__ == "__main__":
@@ -56,4 +53,4 @@ if __name__ == "__main__":
         for ln in voice():
             print(ln)
     else:
-        video(Path(sys.argv[2]))
+        video(Path(sys.argv[2]), Path(sys.argv[3]) if len(sys.argv) > 3 else None)

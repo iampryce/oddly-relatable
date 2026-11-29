@@ -1,6 +1,6 @@
 # Video 1: Perfectionist vs Just Started. PLAN ONLY, nothing generated. Replaces Test 1 (`../test1-builders/PLAN.md`).
 
-**Format:** 30-32 s, 9:16 (1080x1920), two stacked panels on the SAME set, one character per panel, never both in one
+**Format:** 32 s (5 beats x 6 s + 2 s end card), 9:16 (1080x1920), NO voiceover (owner, 2026-11-29), two stacked panels on the SAME set, one character per panel, never both in one
 frame. Panel labels (owner, 2026-11-29): top = **PERFECTIONIST** (flat-cap man), bottom = **CONSISTENCY** (the consistency builder). Message: "Consistency beats perfection. Just start."
 
 ## Cast
@@ -34,33 +34,29 @@ grey head shading exactly as in @Image 1. Avoid: redesigning the character, chan
 3D or photorealistic rendering, extra shading or lighting, any second character."
 Tags: FLATCAP as in `../test1-builders/PLAN.md`; the consistency builder's tag is written once the owner picks the file.
 
-## Narration (74 words; at about 2.5 words per second about 30 s, timed to the clips; line 6 is the end card)
-1. (0-6 s) "Two builders. Same pile of blocks. Same wall to build. Different habits."
-2. (6-12 s) "This one wants every block perfect, so he measures it. Then measures it again."
-3. (12-18 s) "This one just lays a block down. Then another. Then another, every single day."
-4. (18-24 s) "Sure, one of his blocks goes in crooked. He shrugs and keeps on building."
-5. (24-30 s) "By the end, perfect is still stuck on block one. Consistent has a whole wall."
-6. (30-32 s) "Consistency beats perfection. Just start."
+## Script (no voiceover; one physical beat + one emotion per clip, heap set `set-plate-heap.png`)
+| Beat | Seconds | PERFECTIONIST | CONSISTENCY |
+|---|---|---|---|
+| 1 | 0-6 | Picks a block from the heap, inspects it, frowns | Picks a block from the heap, sets it on the floor, nods |
+| 2 | 6-12 | Turns the same block over, squints, unsure | Sets a second block beside the first, calm |
+| 3 | 12-18 | Sets the block down, picks it back up, sighs | Stacks a third block on top, pleased |
+| 4 | 18-24 | Stares at his single block, frowns harder | A block lands crooked, he shrugs, relaxed |
+| 5 | 24-30 | Looks at his one block, slumps, deflated | Places the last block, steps back, proud |
+| End card | 30-32 | (frozen) | (frozen) + "Consistency beats perfection. Just start." |
 
-**Voice:** studio TTS = Gemini `gemini-2.5-flash-preview-tts`, voice **Charon** (tts.py default; owner-tested 2026-11-27),
-style "warm, calm narrator, slight smile". About 32 s of audio = about 1,000 audio tokens, about $0.01; it needs the
-Gemini paid tier. Free fallback: Kokoro (local) or the owner's own voice.
+The shot list above is the first draft; clip prompts follow this script (the Pollo test showed exact gestures are ignored).
 
-## Assembly (ffmpeg on the server worker; the Mac has no ffmpeg)
+## Assembly (`assemble.py`; ffmpeg on the server worker, the Mac has no ffmpeg)
 1. Concatenate each panel's 5 clips, then hold the last frame 2 s.
 2. Scale each panel to 1080x1080 and crop to 1080x960 (the top 60 px and bottom 60 px are wall/floor only).
 3. `vstack` top over bottom = 1080x1920.
-4. Labels: `drawtext` "PERFECTIONIST" (top-left of the top panel) and "CONSISTENCY" (top-left of the bottom panel),
-   bold white with a black outline.
-5. Captions: word-by-word from the TTS word timings, burned in as ASS subtitles across the seam between the panels.
-6. End card 30-32 s: a white box with "Consistency beats perfection. Just start." over both panels.
-7. Voiceover mixed at full level; no music yet.
+4. Labels: "PERFECTIONIST" (top-left of the top panel) and "CONSISTENCY" (bottom-left of the bottom panel), bold white
+   with a black outline.
+5. End card 30-32 s: a white box with "Consistency beats perfection. Just start." over both panels.
+6. Audio: optional background music (a track path), trimmed to the video length with a 1 s fade-out at the end;
+   without a track the video is silent. No voiceover, no captions.
 ```
-ffmpeg -i top.mp4 -i bottom.mp4 -i voice.wav -filter_complex \
- "[0]scale=1080:1080,crop=1080:960[t];[1]scale=1080:1080,crop=1080:960[b];[t][b]vstack=inputs=2,\
-  drawtext=text='PERFECTIONIST':x=40:y=40:fontsize=54:fontcolor=white:borderw=5,\
-  drawtext=text='CONSISTENCY':x=40:y=1000:fontsize=54:fontcolor=white:borderw=5,\
-  subtitles=captions.ass[v]" -map "[v]" -map 2:a -c:v libx264 -crf 18 -pix_fmt yuv420p -c:a aac -shortest video1.mp4
+python -c "import assemble as A; A.assemble(top_clips, bottom_clips, 'video1.mp4', panel_seconds=30, music='track.mp3')"
 ```
 Known limit: 480p clips upscaled to 1080 px wide will look soft; 720p doubles the video price.
 
@@ -68,9 +64,8 @@ Known limit: 480p clips upscaled to 1080 px wide will look soft; 720p doubles th
 | Provider | Item | Price | Seconds / calls | Base | x1.5 |
 |---|---|---|---|---|---|
 | WaveSpeed Seedance 2.0 reference-to-video, 480p | 10 clips x 6 s | $0.12/s list ($0.108 after 10% off) | 60 s | $7.20 ($6.48) | **$10.80** ($9.72) |
-| Gemini TTS (Charon) | narration, about 32 s | about $0.01 | 1-2 takes | $0.01 | $0.02 |
 | Code kit (set plate), ffmpeg assembly | | free | | $0 | $0 |
-| **Total (planned route)** | | | | **$7.21** | **$10.82** |
+| **Total (planned route)** | | | | **$7.20** | **$10.80** |
 | *Note: Pollo Wan 3.0 reference-to-video, 480p (DISABLED)* | 10 clips x 6 s | $0.0498/s (api.pollo.ai/pricing, owner-checked 2026-11-28) | 60 s | $2.99 | $4.48 |
 
 Pollo stays off: no key, terms unknown, and top-ups start at $80. Prices are from the engine layer's adapter data
@@ -83,7 +78,7 @@ daily ceiling, and `approve=True` only after the owner's go. Before that:
 1. The owner picks and approves the consistency builder.
 2. The owner enables Seedance by name (`ODD_ENGINES_ENABLED=wavespeed-seedance-2.0-reference`; its terms are still
    "unknown"), and tops up WaveSpeed (balance $0.05 on 2026-11-28).
-3. Raise the daily ceiling to cover the run (default $20 covers the base cost; the 1.5x case is $10.82).
+3. Raise the daily ceiling to cover the run (default $20 covers the base cost; the 1.5x case is $10.80).
 4. The total above is shown again and the owner says go.
 
 ## Pollo test results, 29 Nov (owner's own test on the Pollo free tier)
