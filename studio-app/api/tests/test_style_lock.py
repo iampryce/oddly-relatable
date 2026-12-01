@@ -15,7 +15,8 @@ except Exception:
     HAVE_CAIRO = False
 
 GOOD = {"spec_version": 1, "name": "Ada", "skin_tone": "#FFFFFF", "hair": {"type": "bun", "colour": "#222222"},
-        "top": {"colour": "#FFFFFF"}, "bottom": {"type": "none"}, "hands": {"colour": "#111111"}, "shoes": {"colour": "#111111"}}
+        "top": {"colour": "#FFFFFF"}, "bottom": {"type": "none"}, "hands": {"colour": "#FFFFFF"}, "shoes": {"colour": "#111111"},
+        "body_style": "line", "blush": False}
 
 
 def sl():
@@ -27,7 +28,7 @@ class LockTests(unittest.TestCase):
     def test_the_stickman_lock_loads_and_names_the_master(self):
         lock = sl().load("stickman")
         self.assertEqual(lock["id"], "stickman")
-        self.assertTrue(lock["master"].endswith("MASTER-cap-stickman.png"))
+        self.assertTrue(sl().master_path(lock).is_file())            # the style master image sits next to the lock
         self.assertIn("stickman", sl().ids())
         with self.assertRaises(KeyError):
             sl().load("nope")
@@ -38,6 +39,7 @@ class LockTests(unittest.TestCase):
         bare = sl().apply_defaults({"name": "Bo", "hair": {"type": "short"}}, lock)
         self.assertEqual(bare["skin_tone"], "#FFFFFF")
         self.assertEqual(bare["bottom"]["type"], "none")
+        self.assertEqual((bare["body_style"], bare["blush"]), ("line", False))
         self.assertEqual(sl().check(bare, lock), [])
 
     def test_clothes_trousers_skin_and_feature_count_are_flagged(self):
@@ -50,7 +52,7 @@ class LockTests(unittest.TestCase):
         self.assertIn("top.colour", flags(top={"colour": "#FFD24A"})[0]["field"])
         self.assertIn("bottom.type", flags(bottom={"type": "trousers"})[0]["field"])
         self.assertIn("skin_tone", flags(skin_tone="#F1C9A5")[0]["field"])
-        self.assertIn("hands.colour", flags(hands={"colour": "#FFFFFF"})[0]["field"])
+        self.assertIn("hands.colour", flags(hands={"colour": "#111111"})[0]["field"])
         three = flags(headgear={"type": "cap"}, accessories=["glasses"])           # hair + headgear + glasses
         self.assertIn("1 to 2 distinguishing features", three[0]["message"])
         none = flags(hair={"type": "none"})
@@ -90,7 +92,7 @@ class PromptTests(unittest.TestCase):
                      "Do NOT draw: a body, torso, arms, legs, trousers, pants, jeans, sleeves, clothing, blush"):
             self.assertIn(word, h)
         self.assertNotIn("{", h)
-        self.assertEqual(lock["fixed"]["hands"][:22], "small open hook hands ")
+        self.assertTrue(lock["fixed"]["hands"].startswith("small normal hands"))
 
     def test_the_art_test_prompts_come_from_the_lock(self):
         import importlib.util
@@ -124,10 +126,10 @@ class CompilerTests(unittest.TestCase):
         from oddstudio.code_engine.compiler import compile_story
         return {f["kind"] for f in compile_story(s)["flags"]}
 
-    def test_the_cutout_style_carries_the_stickman_lock_and_code_vector_none(self):
+    def test_both_styles_carry_the_stickman_lock(self):
         from oddstudio.code_engine import styles
         self.assertEqual(styles.lock_for("cutout_ai"), "stickman")
-        self.assertIsNone(styles.lock_for("code_vector"))
+        self.assertEqual(styles.lock_for("code_vector"), "stickman")
 
     def test_cutout_characters_are_checked_against_the_lock(self):
         self.assertNotIn("style_lock", self.kinds(self.story()))                         # a bare character is filled in: on-style
@@ -135,10 +137,21 @@ class CompilerTests(unittest.TestCase):
         self.assertIn("style_lock", self.kinds(self.story(top={"colour": "#FFD24A"})))
         self.assertIn("style_lock", self.kinds(self.story(headgear={"type": "cap"}, accessories=["glasses"])))
 
-    def test_code_vector_characters_are_not_held_to_the_lock(self):
+    def test_code_vector_is_locked_too_and_a_story_can_opt_out(self):
         s = self.story(bottom={"type": "trousers", "colour": "#2B3A67"})
         s["style"] = "code_vector"
+        self.assertIn("style_lock", self.kinds(s))                  # locked like cutout_ai
+        s["style_lock"] = None                                      # Video 1's own files opt out until it is remade
         self.assertNotIn("style_lock", self.kinds(s))
+
+    def test_locked_characters_get_the_line_body_and_no_blush(self):
+        from oddstudio.code_engine.compiler import compile_story
+        s = self.story()
+        s["style"] = "code_vector"
+        res = compile_story(s)
+        self.assertEqual(res["flags"], [])
+        spec = res["scene"]["panels"][0]["actors"][0]["spec"]
+        self.assertEqual((spec["body_style"], spec["blush"], spec["skin_tone"]), ("line", False, "#FFFFFF"))
 
 
 if __name__ == "__main__":

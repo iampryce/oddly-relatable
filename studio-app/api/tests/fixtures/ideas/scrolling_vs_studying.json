@@ -14,31 +14,14 @@
     "width": "average",
     "height": "average"
    },
-   "skin_tone": "#E8B98E",
-   "hair": {
-    "type": "messy",
-    "colour": "#2E2A29"
-   },
    "headgear": {
     "type": "none"
    },
-   "top": {
-    "colour": "#E63946",
-    "neckline": "none"
+   "hair": {
+    "type": "messy",
+    "colour": "#222222"
    },
-   "bottom": {
-    "type": "shorts",
-    "colour": "#1D3557"
-   },
-   "shoes": {
-    "colour": "#FFFFFF",
-    "size": 1.0
-   },
-   "hands": {
-    "colour": "#111111"
-   },
-   "accessories": [],
-   "signature_prop": null
+   "accessories": []
   },
   "ira": {
    "spec_version": 1,
@@ -47,34 +30,16 @@
     "width": "slim",
     "height": "average"
    },
-   "skin_tone": "#F1C9A5",
-   "hair": {
-    "type": "long",
-    "colour": "#3A2A20"
-   },
    "headgear": {
     "type": "none"
    },
-   "top": {
-    "colour": "#457B9D",
-    "neckline": "v"
-   },
-   "bottom": {
-    "type": "skirt",
-    "colour": "#1D3557"
-   },
-   "shoes": {
-    "colour": "#222222",
-    "size": 1.0
-   },
-   "hands": {
-    "colour": "#111111"
+   "hair": {
+    "type": "long",
+    "colour": "#222222"
    },
    "accessories": [
-    "glasses",
-    "pencil"
-   ],
-   "signature_prop": null
+    "glasses"
+   ]
   }
  },
  "panels": [

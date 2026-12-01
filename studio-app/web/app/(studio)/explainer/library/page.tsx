@@ -64,10 +64,10 @@ function FloorEdit({set, onDone}: {set: any; onDone: () => void}) {
     <button className="btn sm" disabled={v === set.floor_y} onClick={() => api(`/explainer/sets/${set.id}/floor`, {method: 'PUT', body: {floor_y: v}}).then(onDone)}>Save</button></div>;
 }
 
-const BLANK = {spec_version: 1, name: 'New character', body: {width: 'average', height: 'average'}, skin_tone: '#F1C9A5',
-  hair: {type: 'short', colour: '#3A2A20'}, headgear: {type: 'none'}, top: {colour: '#6FA8DC', neckline: 'none'},
-  bottom: {type: 'trousers', colour: '#2B3A67'}, shoes: {colour: '#4A3B30', size: 1}, hands: {colour: '#111111'},
-  accessories: [], signature_prop: null};
+// The studio's stickman look is fixed: a character is only its identity details (1 or 2 of hair, headwear, glasses, one small
+// accessory), so the blank one has nothing else to edit.
+const BLANK = {spec_version: 1, name: 'New character', body: {width: 'average', height: 'average'},
+  hair: {type: 'short', colour: '#222222'}, headgear: {type: 'none'}, accessories: [], signature_prop: null};
 
 function Characters() {
   const [saved, setSaved] = useState<any[]>([]);
@@ -77,15 +77,16 @@ function Characters() {
   const load = () => api('/explainer/characters/saved').then(setSaved);
   useEffect(() => { load(); api('/explainer/catalog').then(setCat); }, []);
   return <div className="stack">
-    <p className="sub">Characters are designed per story by ChatGPT. Use this to try a spec (the picture is drawn by the engine) and, if you like
-      one, save it for reuse. Saving is optional; stories never need a saved character.</p>
+    <p className="sub">Characters are designed per story by ChatGPT. Every character is the studio's stickman, told apart by one or two details.
+      Try a spec here (the picture is drawn by the studio), save the ones you like, and make their faces: 8 expressions, with the price shown
+      and a confirm before anything is spent.</p>
     <div className="row small">Show on <select value={set} onChange={e => setSet(e.target.value)}>{(cat?.sets || []).map((s: any) => <option key={s.id} value={s.id}>{s.label}</option>)}</select>
       feeling <select value={emotion} onChange={e => setEmotion(e.target.value)}>{(cat?.emotions || ['calm']).map((m: string) => <option key={m}>{m}</option>)}</select></div>
     <CharacterEditor id="try-me" spec={BLANK} set={set} emotion={emotion} />
     {cat ? <details><summary className="small">What a character spec may contain</summary><pre className="mono small">{JSON.stringify(cat.character_schema, null, 1)}</pre></details> : null}
     <h2>Saved characters</h2>
     {!saved.length ? <p className="muted small">None saved.</p> : saved.map(c => <div key={c.id} className="stack">
-      <CharacterEditor id={`saved #${c.id}`} spec={c.spec} set={set} emotion={emotion} />
+      <CharacterEditor id={`saved #${c.id}`} savedId={c.id} spec={c.spec} set={set} emotion={emotion} />
       <div className="row"><button className="btn sm danger" onClick={() => api(`/explainer/characters/saved/${c.id}`, {method: 'DELETE'}).then(load)}>Remove from saved</button></div></div>)}
   </div>;
 }

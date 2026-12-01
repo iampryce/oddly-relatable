@@ -33,7 +33,7 @@ import cairo
 
 from .draw import FLOOR, fs, line, quad, rgb
 from .props import PROPS, get_prop, hand_tool_by_code
-from .rig import ARM, LEG, R, ik
+from .rig import ARM, HAND_POSES, LEG, R, ik
 
 SPEC_VERSION = 1
 HAIR = ("none", "short", "neat", "messy", "long", "curly", "bun")
@@ -69,6 +69,9 @@ DEFAULT = {
     "top": {"colour": "#8FB8DE", "neckline": "none"}, "bottom": {"type": "none", "colour": "#2B3A67"},
     "shoes": {"colour": "#4A3B30", "size": 1.0}, "hands": {"colour": "#111111"},
     "accessories": [], "tie_colour": "#2B3A67", "signature_prop": None, "face": {},
+    # the drawing style of the body: "classic" (Video 1's: torso blob, mitten hands) or "line" (the stickman style lock: a single
+    # line torso, thin limbs, open hook hands, line feet) and whether the cheeks blush
+    "body_style": "classic", "blush": True,
 }
 _RIDGE = {"#F5C518": "#E0AC00", "#F4F4F2": "#D6D6D2"}   # hard-hat ridge colours used by Video 1
 
@@ -179,7 +182,7 @@ def check(spec: dict, where: str = "character", strict_skin: bool = False) -> tu
     v = spec.get("spec_version", SPEC_VERSION)
     if v != SPEC_VERSION:
         _flag(flags, f"{where}.spec_version", v, f"{where}: spec_version {v!r} not supported (this renderer reads {SPEC_VERSION})")
-    known = set(DEFAULT) | {"id", "notes", "description", "non_human", "explicit_face_colour"}
+    known = set(DEFAULT) | {"id", "notes", "description", "non_human", "explicit_face_colour", "heads"}
     for k in spec:
         if k not in known:
             _flag(flags, f"{where}.{k}", spec[k], f"{where}: field {k!r} not supported (fields: {', '.join(sorted(DEFAULT))})")
@@ -190,6 +193,11 @@ def check(spec: dict, where: str = "character", strict_skin: bool = False) -> tu
     full["skin_tone"] = _skin(flags, p + "skin_tone", full["skin_tone"], strict_skin and not spec.get("non_human"),
                              bool(spec.get("explicit_face_colour")))
     full["non_human"] = bool(spec.get("non_human"))
+    if spec.get("heads"):
+        full["heads"] = spec["heads"]                 # a head-image manifest id (cut-out characters): heads.attach resolves it
+    if full.get("body_style") not in ("classic", "line"):
+        _flag(flags, p + "body_style", full.get("body_style"), f"{p}body_style: {full.get('body_style')!r} not supported (classic, line)")
+    full["blush"] = bool(full.get("blush"))
     full["hair"]["type"] = _choice(flags, p + "hair.type", full["hair"].get("type"), HAIR)
     full["hair"]["colour"] = _colour(flags, p + "hair.colour", full["hair"].get("colour"))
     full["headgear"]["type"] = _choice(flags, p + "headgear.type", full["headgear"].get("type"), HEADGEAR)
@@ -275,8 +283,8 @@ def draw_face(c, P, spec):
     c.set_source_rgb(0, 0, 0)
     c.set_line_width(5)
     c.stroke()
-    # blush
-    for sx in (-1, 1):
+    # blush (the stickman style lock draws none)
+    for sx in ((-1, 1) if spec.get("blush", True) else ()):
         c.save()
         c.translate(sx * 46, 24)
         c.scale(15, 8)
@@ -612,6 +620,8 @@ def _draw_bottom(c, spec, legs, hipy, x):
 
 def draw_char(c, P, spec, t, held=None):
     """One character at pose P. held: (prop_id, (x, y, r, f)) of the object in the hands, or None."""
+    if spec.get("body_style") == "line":
+        return draw_char_line(c, P, spec, t, held)
     acc = spec["accessories"]
     hs = spec["body"]["height"]
     torso_w = round(TORSO_PX * spec["body"]["width"], 6)
@@ -758,6 +768,172 @@ def draw_char(c, P, spec, t, held=None):
     c.restore()                            # end of the lifted / rotated figure
     if P.get('zzz', 0.0) > 0.01:
         _draw_zzz(c, x, hipy, hx, hy, lie, lift, P['zzz'])
+
+
+HEAD_SCALE = 1.06     # head drawing scale on the line body (head circle 157 of a 398 tall figure = 39%)
+LINE_W = 7.5          # the stickman body's line weight: matches the AI heads' bold strokes at render size (owner 2026-12-01)
+REST_DX = 58.0        # a standing figure's hands hang this far out from the neck: apart at the sides, never meeting at the groin
+
+
+HAND_SCALE = 1.75     # hands are scaled to the head so they read at phone size (the master's hands are big next to its head)
+HAND_W = 1.18         # the hand strokes are a little heavier than the limbs: thick and simple like the master's
+
+
+def _hook(c, cx, cy, r, a0, sweep):
+    """An arc from angle a0 sweeping `sweep` radians the way a hook curls (decreasing angle), as part of the current path."""
+    c.new_sub_path()
+    c.arc_negative(cx, cy, r, a0, a0 - sweep)
+
+
+def _hand(c, wrist, fore, inward, pose="open"):
+    """The master's open C-hook hand, thick and simple: one C-shaped palm line with a small thumb curl, stroked heavier than the
+    limbs. Poses: open (relaxed C), point (one straight finger and a small solid fist), fist (a small SOLID shape), grip (a big C that
+    wraps what is held), wave (the C with three fingers up), typing (three fingers resting on the keys).
+    Drawn in hand coordinates (the forearm runs along +y from the wrist, the hand curls toward +x = `inward`)."""
+    ang = math.atan2(fore[1], fore[0]) - math.pi / 2
+    c.save()
+    c.translate(*wrist)
+    c.rotate(ang)
+    c.scale(inward, 1.0)                          # mirror for the hand on the other side
+    S = HAND_SCALE
+    c.scale(S, S)
+    c.set_source_rgb(0, 0, 0)
+    c.set_line_cap(cairo.LINE_CAP_ROUND)
+    c.set_line_join(cairo.LINE_JOIN_ROUND)
+    w = LINE_W * HAND_W / S
+    c.set_line_width(w)
+    c.new_path()
+    if pose == "fist":                            # a small solid shape: the closed hand and its thumb
+        c.new_sub_path()
+        c.arc(3.5, 8.5, 7.0, 0, 2 * math.pi)
+        c.new_sub_path()
+        c.arc(8.5, 4.0, 3.6, 0, 2 * math.pi)
+        c.fill()
+    else:
+        if pose == "point":                       # the index finger straight along the arm, the other fingers a small solid fist
+            c.move_to(0, 4)
+            c.line_to(0, 27)
+            c.stroke()
+            c.new_sub_path()
+            c.arc(4.5, 9.0, 5.0, 0, 2 * math.pi)
+            c.fill()
+        elif pose == "grip":                      # a big C that wraps the object, the thumb curling over
+            c.move_to(0, 0)
+            c.line_to(0, 6)
+            _hook(c, 10.5, 6, 10.5, math.pi, 4.7)
+            c.stroke()
+            _hook(c, 8, -3.5, 3.0, math.pi * 1.2, 3.4)
+            c.stroke()
+        elif pose == "wave":                      # the C with three fingers up along the arm
+            _hook(c, 6, 7, 7.0, math.pi, 3.9)
+            c.stroke()
+            for fx, fl in ((-4.5, 16.0), (0.5, 19.0), (5.5, 16.0)):
+                c.move_to(fx, 13)
+                c.line_to(fx, 13 + fl)
+                c.stroke()
+        elif pose == "typing":                    # three fingers resting on the keys
+            for fx, fl in ((-5.5, 13.0), (0.0, 16.0), (5.5, 13.0)):
+                c.move_to(fx, 3)
+                c.line_to(fx, 3 + fl)
+                c.stroke()
+        else:                                     # open (relaxed): a C-hook and a small thumb curl
+            c.move_to(0, 0)
+            c.line_to(0, 6)
+            _hook(c, 8.5, 6, 8.5, math.pi, 4.4)
+            c.stroke()
+            _hook(c, 7.5, -1.5, 2.8, math.pi * 1.15, 3.3)
+            c.stroke()
+    c.restore()
+
+
+def draw_char_line(c, P, spec, t, held=None):
+    """The stickman style lock's body (docs/STYLE-LOCK.md): a single thin black line for the torso, thin line limbs, small normal
+    hands, simple line feet and a soft ground shadow; the head, hair, headwear and face are drawn as before (no blush when the
+    spec says so). Same skeleton and rig channels as draw_char, so every action and pose works on it unchanged."""
+    hs = spec["body"]["height"]
+    foot_len = round(22 * spec["shoes"]["size"], 6)
+    x, cr, lean = P['x'], P['crouch'], P['lean']
+    lift, run, lie = P.get('lift', 0.0), P.get('run', 0.0), P.get('lie', 0.0)
+    sh = P['sh'] + math.sin(t * 1.9) * 1.2
+    hipy = FLOOR - 132 * hs + cr * 60 * hs
+    wk, ph = P['walk'], P['wph']
+    lf = (x - 20 - cr * 14 + math.sin(ph) * 18 * (1 + 2.0 * run) * wk,
+          FLOOR - 4 - max(0, math.cos(ph)) * 10 * (1 + 2.4 * run) * wk)
+    rf = (x + 20 + cr * 14 - math.sin(ph) * 18 * (1 + 2.0 * run) * wk,
+          FLOOR - 4 - max(0, -math.cos(ph)) * 10 * (1 + 2.4 * run) * wk)
+    if lie < 0.3:                                              # soft ground shadow (fainter when airborne, none in bed)
+        c.save()
+        c.translate(x, FLOOR + 6)
+        c.scale(82, 12)
+        c.arc(0, 0, 1, 0, 2 * math.pi)
+        c.restore()
+        c.set_source_rgba(0, 0, 0, 0.12 * (1 - min(1.0, max(0.0, -lift) / 160) * 0.5))
+        c.fill()
+    c.save()
+    if lift:
+        c.translate(0, lift)
+    if lie > 1e-3:
+        c.translate(x, hipy)
+        c.rotate(-lie * math.pi / 2)
+        c.translate(-x, -hipy)
+    c.set_source_rgb(0, 0, 0)
+    c.set_line_cap(cairo.LINE_CAP_ROUND)
+    c.set_line_join(cairo.LINE_JOIN_ROUND)
+    # legs: from one hip point, with line feet pointing outward
+    for side, ft in ((-1, lf), (1, rf)):
+        knee, f2 = ik((x + side * 2, hipy), ft, LEG * hs, LEG * hs, side, down=0.0)
+        line(c, [(x + side * 2, hipy), knee, f2], LINE_W)
+        c.set_source_rgb(0, 0, 0)
+        c.set_line_width(LINE_W)
+        c.move_to(f2[0], f2[1])
+        c.line_to(f2[0] + side * foot_len, f2[1] + 1)
+        c.stroke()
+    neck = (x + math.sin(lean) * 105 * hs, hipy - math.cos(lean) * 105 * hs + sh)
+    line(c, [(x, hipy), neck], LINE_W)                        # the single-line torso
+    ls, rs = (neck[0] - 5, neck[1] + 12), (neck[0] + 5, neck[1] + 12)
+    swing = math.sin(P['wph']) * 14 * (1 + 3.0 * run) * wk * (1 - 2 * min(1.0, run))
+    lrest = (ls[0] - REST_DX + swing, ls[1] + 140 * hs - 45 * run * hs)
+    rrest = (rs[0] + REST_DX - swing, rs[1] + 140 * hs - 45 * run * hs)
+    if held is not None:
+        lh, rh = get_prop(held[0]).grips(*held[1])
+    else:
+        hw = P['hw']
+        lh = (lrest[0] + (P['hlx'] - lrest[0]) * hw, lrest[1] + (P['hly'] - lrest[1]) * hw)
+        rh = (rrest[0] + (P['hrx'] - rrest[0]) * hw, rrest[1] + (P['hry'] - rrest[1]) * hw)
+    le, lh = ik(ls, lh, ARM * hs, ARM * hs, -1)
+    re, rh = ik(rs, rh, ARM * hs, ARM * hs, 1)
+    line(c, [ls, le, lh], LINE_W)
+    line(c, [rs, re, rh], LINE_W)
+    # head
+    ha = lean + P['htilt']
+    hx = neck[0] + math.sin(ha) * 80 + P['shake'] * 3.5 * math.sin(t * 48)
+    hy = neck[1] - math.cos(ha) * 80 + P['hdy']
+    c.save()
+    c.translate(hx, hy)
+    c.rotate(ha * 0.6 + lie * 1.05)
+    c.scale(HEAD_SCALE, HEAD_SCALE)               # the master's head is 35-40% of the figure's height
+    draw_head(c, P, spec, t)
+    c.restore()
+    if held is not None:
+        get_prop(held[0]).draw(c, *held[1])
+    draw_hand_tool(c, P, lh, rh)
+    for wrist, elbow, inward, ch in ((lh, le, 1, 'hpl'), (rh, re, -1, 'hpr')):    # hook hands, posed by the action
+        d = (wrist[0] - elbow[0], wrist[1] - elbow[1])
+        n = math.hypot(*d) or 1.0
+        pose = "grip" if held is not None else HAND_POSES[int(round(min(max(P.get(ch, 0.0), 0), len(HAND_POSES) - 1)))]
+        _hand(c, wrist, (d[0] / n, d[1] / n), inward, pose)
+    c.restore()
+    if P.get('zzz', 0.0) > 0.01:
+        _draw_zzz(c, x, hipy, hx, hy, lie, lift, P['zzz'])
+
+
+def draw_head(c, P, spec, t):
+    """The head at the origin: a code-drawn face (draw_face), or, for a character with expression head images (cutout_ai), the
+    head image for the current expression (see heads.py). Both use the same head size and position."""
+    from . import heads
+    if spec.get("heads") and heads.draw_head_image(c, P, spec):
+        return
+    draw_face(c, P, spec)
 
 
 def _draw_zzz(c, x, hipy, hx, hy, lie, lift, a):

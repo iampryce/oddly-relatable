@@ -140,7 +140,8 @@ def draw_panel(c, p: dict, t: float, rect: tuple):
     c.rectangle(0, 0, w, h)
     c.clip()
     floor_y = SETS[set_id(p["set"])]["floor_y"]
-    place = _placement(p.get("camera"), w, h, floor_y)
+    from .autoframe import camera_at
+    place = _placement(camera_at(p.get("camera"), t), w, h, floor_y)       # a camera with a "track" follows the action
     if place is None:
         set_view(c, p["set"])                       # 1:1, exactly as anim.py drew it
     else:

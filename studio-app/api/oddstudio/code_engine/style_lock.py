@@ -64,6 +64,13 @@ def _norm(v):
     return v.upper() if isinstance(v, str) and v.startswith("#") else v
 
 
+def _item_present(spec: dict, field: str) -> bool:
+    """A colour field counts only when its item exists: headgear.colour is ignored while headgear.type is none."""
+    if field.endswith(".colour"):
+        return _get(spec, field[: -len(".colour")] + ".type") not in (None, "none")
+    return True
+
+
 def features(spec: dict, lock: dict) -> list[str]:
     have = []
     for name, f in (lock.get("choose") or {}).get("features", {}).items():
@@ -88,7 +95,7 @@ def check(spec: dict, lock: dict, where: str = "character") -> list[dict]:
         v = _get(spec, r["field"]) if "field" in r else None
         if "accent" in r:
             neutral = {_norm(x) for x in r.get("neutral", [])}
-            colours = {_norm(_get(spec, f)) for f in r["accent"] if _get(spec, f)} - neutral
+            colours = {_norm(_get(spec, f)) for f in r["accent"] if _get(spec, f) and _item_present(spec, f)} - neutral
             if len(colours) > r["max_colours"]:
                 flags.append({"field": f"{where}", "value": sorted(colours), "message": (
                     f"{where}: the {lock['label']} style lock allows {r['max_colours']} accent colour ({r.get('why', '')}); "
@@ -117,6 +124,11 @@ def prompt(lock: dict, role: str, *, character: str = "", expression: str = "") 
     character's distinguishing features (what the story or the owner wrote), `expression` the head's expression word."""
     p = lock["prompt"]
     return p[role].format(**lock["fixed"], style=p["style"], negative=p["negative"], character=character, expression=expression)
+
+
+def master_path(lock: dict, folder: Path | None = None) -> Path:
+    """The lock's style-reference image (it sits next to the lock file)."""
+    return (folder or DIR) / lock["master"]
 
 
 def expressions(lock: dict) -> list[str]:

@@ -95,11 +95,12 @@ EMOTIONS (only these; they set the face): <<EMOTIONS>>
 
 CHARACTERS: one spec per character, designed for this story, using only these fields and values:
 <<CHARACTER_SCHEMA>>
-skin_tone is a HUMAN skin tone: one of the tone names or a hex in that range (the default for every character). Use any other
-skin colour (green, blue, purple ...) only when the idea asks for a non-human character (an alien, a monster), and then
-add "non_human": true to that character. Every colour field (skin_tone, hair.colour, headgear.colour, top.colour, bottom.colour, shoes.colour, hands.colour,
-tie_colour) is "#RRGGBB" or one of the colour words listed. hands.colour is gloves or skin. Make the characters easy
-to tell apart (different hair, headgear, colours, body shapes).
+STYLE LOCK (the studio's stickman look is fixed; do not fight it): every character has a plain white round head, a thin black line
+body, thin black limbs, open hook hands and line feet. So do NOT set skin_tone, top, bottom, hands, shoes, tie_colour or any
+clothing: they are filled in for you. Make characters easy to tell apart with 1 or 2 IDENTITY DETAILS only, chosen from: hair
+(type and colour), one piece of headwear (headgear), glasses, or one small accessory (pencil), and at most ONE accent colour, the
+colour of that item (headgear.colour or hair.colour; black and dark browns are neutral). Colour fields are "#RRGGBB" or one of the
+colour words listed.
 
 ALSO:
 - "end_card": {"lines": 1 to 3 short lines (the last one is the punchline), "seconds": 2}, or null.
@@ -112,10 +113,7 @@ def _example() -> dict:
     return {"schema_version": 1, "idea": "<the idea>", "title": "<short title>", "style": "code_vector",
             "layout": "stack", "set": "construction_sunset", "music_mood": "inspiring",
             "characters": {"ana": {"spec_version": 1, "name": "Ana", "body": {"width": "slim", "height": "average"},
-                                   "skin_tone": "#F1C9A5", "hair": {"type": "bun", "colour": "#3A2A20"},
-                                   "headgear": {"type": "none"}, "top": {"colour": "#2A9D8F", "neckline": "v"},
-                                   "bottom": {"type": "trousers", "colour": "#2B3A67"},
-                                   "shoes": {"colour": "#222222", "size": 1.0}, "hands": {"colour": "#111111"},
+                                   "hair": {"type": "bun", "colour": "#3A2A20"}, "headgear": {"type": "none"},
                                    "accessories": ["glasses"], "signature_prop": "tape_measure"}},
             "panels": [{"id": "top", "label": "LABEL", "cast": ["ana"],
                         "scene": {"piles": [{"id": "heap", "prop": "block", "count": 6, "at": "left"}],

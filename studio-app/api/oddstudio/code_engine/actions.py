@@ -169,9 +169,39 @@ def list_actions() -> list[dict]:
 
 
 # ---------- helpers ----------
+def _ex_to(actor, t0, t1, idx: float):
+    """Cut-out heads: change to head number idx with a HARD CUT at t0 (owner 2026-12-01: no visible double face). The cut is one
+    keyframe, so at 24 fps no frame ever shows two faces."""
+    if abs(actor.rig.T["ex_b"](t0) - idx) < 1e-9 and actor.rig.T["exmix"](t0) >= 1.0:
+        return
+    actor.rig.set(t0, ex_a=float(idx), ex_b=float(idx), exmix=1.0)
+
+
 def _face(actor, t0, t1, emotion, **extra):
     vals = {**face_for(emotion), **extra}
     actor.rig.move(t0, t1, **{k: v for k, v in vals.items() if k in actor.rig.T})
+    h = actor.spec.get("heads")
+    if isinstance(h, dict) and "emotion_index" in h and emotion in h["emotion_index"]:
+        _ex_to(actor, t0, t1, h["emotion_index"][emotion])       # a cut-out head swaps expression (a smooth blend)
+
+
+def hand_pose(actor, t, left=None, right=None):
+    """Switch a hand's pose at time t (rig.HAND_POSES: open, point, fist, grip, wave, typing); line-body characters draw it."""
+    from .rig import HAND_POSES
+    vals = {}
+    if left is not None:
+        vals["hpl"] = float(HAND_POSES.index(left))
+    if right is not None:
+        vals["hpr"] = float(HAND_POSES.index(right))
+    if vals:
+        actor.rig.set(t, **vals)
+
+
+def set_expression(actor, t0, t1, name: str):
+    """Cut-out characters: blend to the head image called `name` (calm, happy, sad ...) when the character has one; no-op else."""
+    h = actor.spec.get("heads")
+    if isinstance(h, dict) and name in h.get("expr_index", {}):
+        _ex_to(actor, t0, t1, h["expr_index"][name])
 
 
 def _resolve_x(ctx: PanelState, target, default=None) -> float:
@@ -588,7 +618,7 @@ def a_proud_pose(ctx, actor, t0, dur, emotion, params):
     except ActionError:
         pass
     _walk(actor, t0, t0 + 0.9 * k, x, ctx, look=1)
-    actor.rig.set(t0 + 0.9 * k, hlx=x - 46, hly=670, hrx=x + 46, hry=670)
+    actor.rig.set(t0 + 0.9 * k, hlx=x - 70, hly=652, hrx=x + 70, hry=652)     # on the hips, out at the sides (never at the groin)
     actor.rig.move(t0 + 0.9 * k, t0 + 1.4 * k, hw=1, sh=-6, lean=-0.03, mc=1.0, mo=0.45, eye=0.0, brow=0.5,
                    htilt=-0.06, happy=1)
     actor.rig.move(t0 + 1.8 * k, t0 + 2.2 * k, hdy=-5)
@@ -619,7 +649,7 @@ def hand_rest(actor, side: str) -> tuple:
     if actor.posture == "sit":      # hands on the knees (wide and a little below the hips: the arms stay nearly straight)
         return (x - 58, hip_y(actor) + 6) if side == "l" else (x + 58, hip_y(actor) + 6)
     y = hip_y(actor) + 51 * hs + 8
-    return (x - 44, y) if side == "l" else (x + 44, y)
+    return (x - 58, y) if side == "l" else (x + 58, y)
 
 
 def hands_to(actor, t0, t1, left: tuple, right: tuple):

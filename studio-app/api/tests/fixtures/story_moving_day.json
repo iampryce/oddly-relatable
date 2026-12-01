@@ -14,20 +14,12 @@
     "width": "slim",
     "height": "tall"
    },
-   "skin_tone": "#C68C5A",
+   "headgear": {
+    "type": "none"
+   },
    "hair": {
     "type": "bun",
     "colour": "#2B1B12"
-   },
-   "top": {
-    "colour": "teal"
-   },
-   "bottom": {
-    "type": "trousers",
-    "colour": "navy"
-   },
-   "shoes": {
-    "colour": "#222222"
    },
    "accessories": [
     "glasses"
@@ -41,26 +33,15 @@
     "width": "broad",
     "height": "short"
    },
-   "skin_tone": "#F1C9A5",
-   "hair": {
-    "type": "curly",
-    "colour": "blonde"
-   },
    "headgear": {
     "type": "beanie",
     "colour": "red"
    },
-   "top": {
-    "colour": "#E6D3B3"
+   "hair": {
+    "type": "curly",
+    "colour": "#222222"
    },
-   "bottom": {
-    "type": "shorts",
-    "colour": "#3D6B4F"
-   },
-   "shoes": {
-    "colour": "brown",
-    "size": 1.2
-   },
+   "accessories": [],
    "signature_prop": "box"
   }
  },

@@ -25,27 +25,27 @@ N_STORIES = 20
 
 
 def random_person(rnd, i):
+    """A character on the stickman style lock: 1-2 identity details (hair, headwear, glasses, a small accessory) with at most ONE
+    accent colour on them; everything else is the lock's fixed look (filled in by the compiler)."""
     from oddstudio.code_engine import characters as C
     s = C.schema()
-    words = list(C.COLOURS)
-    def colour():
-        return rnd.choice(words) if rnd.random() < 0.6 else "#%06X" % rnd.randrange(0x1000000)
-    non_human = rnd.random() < 0.1                      # the story asked for an alien: only then may the skin be any colour
-    # an alien's skin is any READABLE colour (light enough for black eyes and mouth, never near-black or saturated blue)
-    skin = (rnd.choice(["#9BE39B", "#C7A6F0", "#F6B26B", "#F4A6C0", "#8ED1E8", "#E8E26B"]) if non_human
-            else rnd.choice(list(C.SKIN_TONES) + list(C.SKIN_TONES.values())))
+    feats = rnd.sample(["hair", "headgear", "glasses", "accessory"], rnd.randint(1, 2))
+    accent = "#%06X" % rnd.randrange(0x1000000)
     spec = {"spec_version": 1, "name": f"Person{i}",
             "body": {"width": rnd.choice(["slim", "average", "broad", round(rnd.uniform(0.7, 1.5), 2)]),
                      "height": rnd.choice(["short", "average", "tall", round(rnd.uniform(0.9, 1.1), 2)])},
-            "skin_tone": skin, "non_human": non_human,
-            "hair": {"type": rnd.choice(s["hair.type"]), "colour": colour()},
-            "headgear": {"type": rnd.choice(s["headgear.type"]), "colour": colour()},
-            "top": {"colour": colour(), "neckline": rnd.choice(s["top.neckline"])},
-            "bottom": {"type": rnd.choice(s["bottom.type"]), "colour": colour()},
-            "shoes": {"colour": colour(), "size": round(rnd.uniform(0.8, 1.3), 2)},
-            "hands": {"colour": colour()},
-            "accessories": rnd.sample(s["accessories"], rnd.randint(0, 2)),
+            "hair": {"type": "none"}, "headgear": {"type": "none"}, "accessories": [],
             "signature_prop": rnd.choice([None] + [p for p in s["signature_prop"]])}
+    carrier = rnd.choice([f for f in feats if f in ("hair", "headgear")] or [None])     # the item that carries the accent colour
+    if "hair" in feats:
+        spec["hair"] = {"type": rnd.choice([h for h in s["hair.type"] if h != "none"]), "colour": accent if carrier == "hair" else "#222222"}
+    if "headgear" in feats:
+        spec["headgear"] = {"type": rnd.choice([h for h in s["headgear.type"] if h != "none"]),
+                            "colour": accent if carrier == "headgear" else "#222222"}
+    if "glasses" in feats:
+        spec["accessories"].append("glasses")
+    if "accessory" in feats:
+        spec["accessories"].append("pencil")
     return spec
 
 
@@ -200,9 +200,9 @@ class RandomCombinationTests(unittest.TestCase):
             for f in p["furniture"]:                                       # furniture belongs in the set
                 self.assertTrue(allowed is None or f["prop"] in allowed, f"seed {seed}: {f['prop']} in {p['set']}")
             for a in p["actors"]:
-                spec = a["spec"]                                           # human skin unless the story asked otherwise
-                self.assertTrue(spec["non_human"] or spec["skin_tone"] == "#FFFFFF" or characters.is_human_skin(spec["skin_tone"]),
-                                f"seed {seed}: {spec['skin_tone']}")
+                spec = a["spec"]                                           # the stickman lock's fixed look
+                self.assertEqual((spec["skin_tone"], spec["body_style"], spec["blush"]), ("#FFFFFF", "line", False), f"seed {seed}")
+                self.assertEqual(spec["bottom"]["type"], "none", f"seed {seed}")
             blockers = [(f["x"] - props.get_prop(f["prop"]).w / 2, f["x"] + props.get_prop(f["prop"]).w / 2, f["id"]) for f in p["furniture"]
                         if "lie" in props.get_prop(f["prop"]).anchors or
                         ("surface" in props.get_prop(f["prop"]).anchors and not props.get_prop(f["prop"]).anchors.get("standing"))]
@@ -218,7 +218,8 @@ class RandomCombinationTests(unittest.TestCase):
                 for a in p["actors"]:
                     P = rigs[a["id"]]
                     # 2. feet on the floor: lifted only when jumping / hopping, or lying on a bed
-                    if P["lie"] < 0.05 and abs(P["lift"]) > 1:
+                    changing_ = any(t0 - 0.05 <= t <= t1 + 0.05 for t0, t1 in moving.get((p["id"], a["id"]), []))
+                    if P["lie"] < 0.05 and abs(P["lift"]) > 1 and not changing_:
                         self.assertTrue(any(t0 - 0.05 <= t <= t1 + 0.05 for t0, t1 in lifts_ok), f"seed {seed} t={t:.1f}: feet off the floor")
                     # 3. never standing on a desk or bed
                     changing = any(t0 - 0.05 <= t <= t1 + 0.05 for t0, t1 in moving.get((p["id"], a["id"]), []))

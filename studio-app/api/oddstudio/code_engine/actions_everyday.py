@@ -13,7 +13,7 @@ sitting, by walking to it when standing), so a story needs only the one step. ty
 """
 from __future__ import annotations
 
-from .actions import (STAGE_MAX, STAGE_MIN, STAND_OFF, ActionError, clear_x, FurnitureState, _face, _resolve_x, _walk, action, a_pick_up, carry_pose,
+from .actions import (hand_pose, set_expression, STAGE_MAX, STAGE_MIN, STAND_OFF, ActionError, clear_x, FurnitureState, _face, _resolve_x, _walk, action, a_pick_up, carry_pose,
                       check_on_stage, hand_rest, hands_to, head_y, hip_y, hs_of, release_hands, shift_held, shoulder_y)
 from .draw import FLOOR
 from .props import PROPS, get_prop
@@ -310,6 +310,7 @@ def a_type_laptop(ctx, actor, t0, dur, emotion, params):
     o.rig.move(t1, k1, bs=1.0)
     actor.rig.move(t1, k1, px=0.9 * side, py=0.5, lean=0.05 * side)
     hands_to(actor, t1, k1, (lx - half, key_y), (lx + half, key_y))
+    hand_pose(actor, t1, left="typing", right="typing")
     n = max(3, int(dur * 5))                    # alternate tapping
     step = ((dur - t_walk) * 0.7) / n
     for i in range(n):
@@ -320,6 +321,7 @@ def a_type_laptop(ctx, actor, t0, dur, emotion, params):
     te = t0 + 0.92 * dur
     actor.rig.move(te, t0 + dur, px=0.0, lean=0.0)
     release_hands(actor, te, t0 + dur)
+    hand_pose(actor, t0 + dur, left="open", right="open")
 
 
 @action("read", 4.0, 1.5, "Read a book: hold it open in front of the chest, eyes down, turn a page (picks the book up first "
@@ -492,10 +494,12 @@ def a_point(ctx, actor, t0, dur, emotion, params):
     tip = (actor.x + side * 168, sy - 22)
     t1, t2 = t0 + 0.3 * dur, t0 + 0.75 * dur
     _one_arm(actor, "r" if side > 0 else "l", t0, t1, tip)
+    hand_pose(actor, t0, **({"right": "point"} if side > 0 else {"left": "point"}))
     actor.rig.move(t0, t1, px=0.9 * side, py=0.2, lean=0.04 * side)
     _face(actor, t0, t0 + min(0.5, dur), emotion)
     actor.rig.move(t2, t0 + dur, px=0.0, lean=0.0)
     release_hands(actor, t2, t0 + dur)
+    hand_pose(actor, t0 + dur, left="open", right="open")
 
 
 @action("wave", 2.0, 0.8, "Wave hello: one hand up beside the head, swinging side to side, a smile.", postures=("stand", "sit"),
@@ -505,6 +509,7 @@ def a_wave(ctx, actor, t0, dur, emotion, params):
     x, sy = actor.x, shoulder_y(actor)
     t1, t2 = t0 + 0.25 * dur, t0 + 0.8 * dur
     _one_arm(actor, "r", t0, t1, (x + 124, sy - 138))      # clear of the head (radius 74), within arm's length
+    hand_pose(actor, t0, right="wave")
     actor.rig.move(t0, t1, px=0.0, py=0.2, htilt=0.08)
     n = max(3, int((t2 - t1) * 3.2))
     step = (t2 - t1) / n
@@ -513,6 +518,7 @@ def a_wave(ctx, actor, t0, dur, emotion, params):
     _face(actor, t0, t1, "happy" if emotion == "calm" else emotion)
     actor.rig.move(t2, t0 + dur, htilt=0.0)
     release_hands(actor, t2, t0 + dur)
+    hand_pose(actor, t0 + dur, right="open")
 
 
 @action("laugh", 2.5, 1.0, "Laugh out loud: eyes squeezed shut, mouth wide open, shoulders bouncing.",
@@ -520,6 +526,7 @@ def a_wave(ctx, actor, t0, dur, emotion, params):
 def a_laugh(ctx, actor, t0, dur, emotion, params):
     k1 = t0 + min(0.4, dur * 0.2)
     actor.rig.move(t0, k1, eye=0.0, happy=1.0, mc=1.0, mo=0.85, brow=0.6, hdy=-8, lean=-0.03)
+    set_expression(actor, t0, k1, "happy")
     n = max(4, int(dur * 5))
     step = (t0 + dur - 0.35 - k1) / n
     for i in range(n):
@@ -534,6 +541,7 @@ def a_laugh(ctx, actor, t0, dur, emotion, params):
 def a_cry(ctx, actor, t0, dur, emotion, params):
     k1 = t0 + min(0.7, dur * 0.25)
     actor.rig.move(t0, k1, tear=1.0, eye=0.55, brow=0.95, mc=-1.0, mo=0.35, hdy=10)
+    set_expression(actor, t0, k1, "sad")
     n = max(4, int(dur * 4))
     step = (t0 + dur - 0.5 - k1) / n
     for i in range(n):
@@ -552,6 +560,7 @@ def a_cry(ctx, actor, t0, dur, emotion, params):
             actor.rig.move(a, a + s2, hry=hy + (50 if i % 2 else 62), hrx=x + (50 if i % 2 else 56))
         release_hands(actor, t_b, t_b + 0.2 * dur)
     actor.rig.move(t0 + dur - 0.5, t0 + dur, tear=0.0, sh=0.0, hdy=0.0, mo=0.0, eye=0.45, mc=-0.5)
+    set_expression(actor, t0 + dur - 0.5, t0 + dur, "tired")
 
 
 @action("celebrate", 2.5, 1.0, "Celebrate: both arms up in a V, little hops, a big open smile.", postures=("stand",),
@@ -561,6 +570,7 @@ def a_celebrate(ctx, actor, t0, dur, emotion, params):
     x, sy = actor.x, shoulder_y(actor)
     k1 = t0 + 0.2 * dur
     hands_to(actor, t0, k1, (x - 122, sy - 135), (x + 122, sy - 135))
+    hand_pose(actor, t0, left="fist", right="fist")
     actor.rig.move(t0, k1, mo=0.65, mc=1.0, happy=1.0, eye=0.0, brow=0.6, px=0.0, py=0.2)
     hops = 2 if dur >= 1.8 else 1
     per = (dur * 0.65) / hops
@@ -571,6 +581,7 @@ def a_celebrate(ctx, actor, t0, dur, emotion, params):
     t_end = t0 + 0.85 * dur
     actor.rig.move(t_end, t0 + dur, mo=0.0, happy=0.0, eye=0.9, lift=0.0)
     release_hands(actor, t_end, t0 + dur)
+    hand_pose(actor, t0 + dur, left="open", right="open")
 
 
 @action("think", 2.5, 1.0, "Think: one hand on the chin, the other arm across the body, eyes looking up and to the side.",

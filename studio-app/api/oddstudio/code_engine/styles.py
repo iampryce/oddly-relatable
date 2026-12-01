@@ -8,7 +8,7 @@ Only a style whose status is "ready" can be rendered by the Explainer Short flow
 from __future__ import annotations
 
 STYLES = {
-    "code_vector": {"label": "Code-drawn vector", "status": "ready", "lock": None, "renderer": "code-engine", "cost": "$0",
+    "code_vector": {"label": "Code-drawn vector", "status": "ready", "lock": "stickman", "renderer": "code-engine", "cost": "$0",
                     "note": "Vector characters and sets drawn and animated in code on the studio's CPU."},
     "cutout_ai": {"label": "AI cut-out characters", "status": "planned", "lock": "stickman", "renderer": "code-engine",
                   "cost": "image generation per character (shown first)",

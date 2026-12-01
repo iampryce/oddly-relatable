@@ -105,3 +105,28 @@ def explainer_export(ctx: Ctx) -> dict:
         ctx.db.add(MusicUsage(track_id=track.id, short_id=s.id, offset=s.music_offset, used_at=now(), platform_ids={}))
     ctx.db.commit()
     return {"final_key": s.final_key, "thumbnail_key": s.thumbnail_key, "music": track.id if track else None}
+
+
+@task
+def character_heads(ctx: Ctx) -> dict:
+    """Make the expression heads of a saved character (the studio's WaveSpeed provider, under the per-character $1 guard and the
+    shared budget). payload: {"saved_id"}. The price was shown and confirmed in the dashboard before this job was queued."""
+    from ..models import SavedCharacter
+    from . import heads as H, style_lock
+    sc = ctx.db.get(SavedCharacter, int(ctx.job.payload["saved_id"]))
+    if not sc:
+        raise RuntimeError("the saved character no longer exists")
+    lock = style_lock.load("stickman")
+    cast_id = f"sc{sc.id}"
+    folder = H.work_cast_dir() / cast_id
+
+    def progress(p):
+        ctx.job.progress = p
+        ctx.db.commit()
+
+    pl = H.make_heads(ctx.db, dict(sc.spec), sc.name, cast_id, folder, lock, ctx.log, progress)
+    order = style_lock.expressions(lock)
+    if len(H.have_heads(folder, order)) == len(order):
+        sc.spec = {**sc.spec, "heads": cast_id}                    # complete: stories that use this character draw these heads
+    ctx.db.commit()
+    return {"made": [m["expression"] for m in pl["missing"]], "usd": pl["usd"], "cast_id": cast_id}

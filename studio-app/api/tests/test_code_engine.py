@@ -219,7 +219,7 @@ class CompilerTests(unittest.TestCase):
 
     def test_compact_two_panel_form_is_normalised(self):
         from oddstudio.code_engine.compiler import compile_story
-        spec = {"spec_version": 1, "top": {"colour": "blue"}}
+        spec = {"spec_version": 1, "hair": {"type": "short", "colour": "black"}}       # on the stickman lock: identity details only
         st = {"title": "Saver vs spender", "top_label": "SAVER", "bottom_label": "SPENDER", "set": "plain",
               "characters": {"top": spec, "bottom": dict(spec, hair={"type": "messy", "colour": "black"})},
               "beats": [{"beat": 1, "seconds": 4, "top": {"action": "nod, idle", "emotion": "calm"},

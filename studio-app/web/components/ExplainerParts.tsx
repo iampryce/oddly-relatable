@@ -4,6 +4,7 @@
 import {useEffect, useState} from 'react';
 import {api, ApiError} from '@/lib/api';
 import {waveformPath} from '@/lib/explainer';
+import {HeadsView, headsButton, headsConfirmText, headsErrorText, headsStatus} from '@/lib/heads';
 
 export function Waveform({peaks, w = 240, h = 36}: {peaks: number[]; w?: number; h?: number}) {
   return <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden style={{display: 'block'}}>
@@ -36,9 +37,51 @@ export function CharacterPreview({spec, set = 'plain', emotion = 'calm', width =
   </div>;
 }
 
+
+// The faces of a saved character: one plain status, one button with the price, a confirm step before any money is spent, live
+// progress while the faces are made, then the finished faces. Technical details are tucked into "Details".
+export function HeadsPanel({savedId}: {savedId: number}) {
+  const [v, setV] = useState<HeadsView | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [err, setErr] = useState('');
+  const load = () => api(`/explainer/characters/saved/${savedId}/heads`).then(setV).catch(e => setErr(e.message));
+  useEffect(() => { load(); }, [savedId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const busy = !!v?.job && (v.job.status === 'queued' || v.job.status === 'running');
+  useEffect(() => {
+    if (!busy) return;
+    const t = setInterval(load, 3000);
+    return () => clearInterval(t);
+  }, [busy, savedId]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!v) return err ? <div className="small" style={{color: 'var(--bad)'}}>{err}</div> : null;
+  const btn = headsButton(v);
+  const start = async () => {
+    setErr(''); setConfirming(false);
+    try { setV(await api(`/explainer/characters/saved/${savedId}/heads`, {body: {confirm_usd: v.price_usd}})); }
+    catch (e) { setErr(headsErrorText(e instanceof ApiError ? e.message : 'Could not start')); }
+  };
+  const failed = v.job?.status === 'failed' ? headsErrorText(v.job.error || 'The last try failed.') : '';
+  return <div className="card stack" style={{marginTop: 8}}>
+    <div className="spread"><div><b>Faces</b> <span className="small muted">{headsStatus(v)}</span></div>
+      {!confirming ? <button className="btn sm primary" disabled={btn.disabled} title={btn.why} onClick={() => setConfirming(true)}>{btn.label}</button> : null}</div>
+    {btn.why && btn.disabled && !busy && !v.ready ? <div className="small muted">{btn.why}</div> : null}
+    {confirming ? <div className="alert small stack"><span>{headsConfirmText(v)}</span>
+      <span className="row"><button className="btn sm primary" onClick={start}>Yes, make them · ${v.price_usd.toFixed(2)}</button>
+        <button className="btn sm" onClick={() => setConfirming(false)}>Cancel</button></span></div> : null}
+    {v.have.length ? <div className="row" style={{flexWrap: 'wrap', gap: 8}}>{v.have.map(e => <figure key={e} style={{margin: 0, textAlign: 'center'}}>
+      <img src={v.images[e]} alt={`${e} face`} width={64} height={64} style={{objectFit: 'contain', background: '#f2f2f2', borderRadius: 6}} />
+      <figcaption className="small muted">{e}</figcaption></figure>)}</div> : null}
+    {failed ? <div className="alert bad small">{failed}</div> : null}
+    {err ? <div className="alert bad small">{err}</div> : null}
+    <details><summary className="small muted">Details</summary>
+      <div className="small muted">Made with {v.model}. {v.expressions.length} faces: {v.expressions.join(', ')}. Spent so far ${v.spent_usd.toFixed(2)} of the
+        ${v.cap_usd.toFixed(2)} limit for this character.</div></details>
+  </div>;
+}
+
 // A character's spec as JSON with its check (flags) and Save for reuse. onChange gets a valid object only.
-export function CharacterEditor({id, spec, onChange, set = 'plain', emotion = 'calm'}: {id: string; spec: any;
-    onChange?: (spec: any) => void; set?: string; emotion?: string}) {
+export function CharacterEditor({id, spec, onChange, set = 'plain', emotion = 'calm', savedId}: {id: string; spec: any;
+    onChange?: (spec: any) => void; set?: string; emotion?: string; savedId?: number}) {
+  const [sid, setSid] = useState<number | undefined>(savedId);
   const [text, setText] = useState(JSON.stringify(spec, null, 1));
   const [flags, setFlags] = useState<any[]>([]);
   const [parseErr, setParseErr] = useState('');
@@ -51,7 +94,7 @@ export function CharacterEditor({id, spec, onChange, set = 'plain', emotion = 'c
     api('/explainer/characters/check', {body: {spec: parsed}}).then(r => setFlags(r.flags)).catch(() => {});
   }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
   const save = async () => {
-    try { await api('/explainer/characters/saved', {body: {name: parsed?.name || id, spec: parsed}}); setSaved('Saved to the library.'); }
+    try { const r = await api('/explainer/characters/saved', {body: {name: parsed?.name || id, spec: parsed}}); setSid(r.id); setSaved('Saved to the library. You can now make its faces.'); }
     catch (e) { setSaved(e instanceof ApiError ? e.message : 'Save failed'); }
   };
   return (
@@ -67,6 +110,7 @@ export function CharacterEditor({id, spec, onChange, set = 'plain', emotion = 'c
           <button className="btn sm" disabled={!parsed || !!flags.length} onClick={save}>Save character for reuse</button>
           {saved ? <span className="small muted">{saved}</span> : null}
         </div>
+        {sid ? <HeadsPanel savedId={sid} /> : null}
       </div>
     </div>
   );

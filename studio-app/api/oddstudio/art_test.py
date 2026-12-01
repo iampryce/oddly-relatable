@@ -39,7 +39,9 @@ SL = _load("style_lock_standalone", HERE / "code_engine" / "style_lock.py")
 
 LOCK = SL.load("stickman")
 EXPRESSIONS = SL.expressions(LOCK)
-CHARACTER = "IDENTITY DETAILS (keep exactly as in the reference): the tan baseball cap worn with the brim to the side."
+CHARACTER = ("IDENTITY DETAIL (keep exactly as in the reference): a mustard-yellow BASEBALL CAP exactly like the reference: a rounded "
+             "crown with a few seam lines and a small round button on top, and ONE brim (a visor) sticking out to the viewer's right "
+             "side only (not a brim all the way round, not a sun hat or helmet), worn slightly tilted.")
 
 
 def head_prompt(expr: str, character: str = CHARACTER) -> str:

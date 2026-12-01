@@ -51,10 +51,16 @@ class ExplainerFlowTests(unittest.TestCase):
         self.assertEqual(s["prompt"], "Write about savers vs spenders.")
 
     def test_character_preview_and_saved_characters(self):
-        spec = {"spec_version": 1, "hair": {"type": "bun", "colour": "black"}, "top": {"colour": "teal"},
-                "signature_prop": "box"}
+        spec = {"spec_version": 1, "hair": {"type": "bun", "colour": "black"}, "signature_prop": "box"}
         r = self.c.post("/api/explainer/characters/preview", json={"spec": spec, "set": "cosy_workshop", "emotion": "happy"})
         self.assertEqual((r.status_code, r.headers["content-type"]), (200, "image/png"))
+        # the stickman style lock: clothes are refused with the reason, the cap master character draws with its expression heads
+        clothed = self.c.post("/api/explainer/characters/check", json={"spec": dict(spec, top={"colour": "teal"})}).json()
+        self.assertIn("style lock", clothed["flags"][0]["message"])
+        self.assertEqual(self.c.post("/api/explainer/characters/preview", json={"spec": dict(spec, top={"colour": "teal"})}).status_code, 422)
+        cap = self.c.post("/api/explainer/characters/preview", json={"spec": {"spec_version": 1, "headgear": {"type": "cap", "colour": "#D6A534"},
+                                                                          "heads": "cap"}, "emotion": "happy"})
+        self.assertEqual((cap.status_code, cap.headers["content-type"]), (200, "image/png"))
         bad = self.c.post("/api/explainer/characters/check", json={"spec": {"hair": {"type": "mohawk"}}}).json()
         self.assertIsNone(bad["spec"])
         self.assertIn("mohawk", bad["flags"][0]["message"])

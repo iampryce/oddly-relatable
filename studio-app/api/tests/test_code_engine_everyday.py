@@ -426,6 +426,7 @@ class LayoutRuleTests(unittest.TestCase):
     def test_skin_defaults_to_a_human_tone_and_non_human_colours_need_the_story_to_ask(self):
         from oddstudio.code_engine import characters
         s = story([], [st("idle")])
+        s["style_lock"] = None                           # the human-skin rules apply to stories outside the stickman lock
         res = self.compile(s)
         tone = res["scene"]["panels"][0]["actors"][0]["spec"]["skin_tone"]
         self.assertTrue(characters.is_human_skin(tone), tone)                   # no skin_tone given: a human one, never white
@@ -529,6 +530,7 @@ class ReviewFixTests(unittest.TestCase):
     def test_faces_stay_readable(self):
         from oddstudio.code_engine import characters
         s = story([], [st("idle")])
+        s["style_lock"] = None                           # the face-colour rules apply to stories outside the stickman lock
         for bad in ("#1A1A1A", "#2B1B10", "#0000FF", "#2255EE"):
             s["characters"]["pat"] = person("Pat", skin_tone=bad)
             self.assertIn("character", [f["kind"] for f in self.compile(s)["flags"]], bad)
@@ -540,6 +542,34 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(self.compile(s)["flags"], [])                                    # a light alien green is readable
         for name, hexv in characters.SKIN_TONES.items():
             self.assertGreaterEqual(characters.contrast_with_black(hexv), characters.MIN_FACE_CONTRAST, name)
+
+
+@unittest.skipUnless(HAVE_CAIRO, "pycairo not installed")
+class RestPoseTests(unittest.TestCase):
+    """Owner 2026-12-01: in every rest pose the hands hang apart at the sides, never meeting at the groin."""
+
+    def test_the_rest_constant_keeps_the_hands_far_apart(self):
+        from oddstudio.code_engine import characters
+        self.assertGreaterEqual(2 * characters.REST_DX, 100)          # the two rest points are at least 100 units apart
+
+    def test_after_every_action_the_hands_are_back_at_rest_or_far_apart(self):
+        from oddstudio.code_engine import actions
+        from oddstudio.code_engine.compiler import compile_story
+        checked = 0
+        for name, a in actions.ACTIONS.items():
+            if a.uses or name in ("sit", "sleep", "wake_up", "stand_up", "pick_up", "carry", "place", "nudge", "inspect", "measure_tape",
+                                  "spirit_level"):
+                continue                                              # these need furniture or an object; the others stand alone
+            extra = {"target": "left"} if name in ("walk_to", "run", "point") else {}
+            res = compile_story(story([], [st(name, **extra), st("idle", seconds=1.0)], secs=8))
+            self.assertEqual(res["flags"], [], (name, res["flags"]))
+            rig = res["scene"]["panels"][0]["actors"][0]["rig"]
+            P = rig(res["scene"]["seconds"] - 0.05)
+            if P["hw"] > 0.02:                                        # hands still placed by hand: they must be apart
+                self.assertGreaterEqual(abs(P["hlx"] - P["hrx"]), 80, name)
+            self.assertLess(abs(P["hpl"]) + abs(P["hpr"]), 1e-6, f"{name}: hands not back to the open pose")
+            checked += 1
+        self.assertGreaterEqual(checked, 8)
 
 
 @unittest.skipUnless(HAVE_CAIRO, "pycairo not installed")

@@ -16,8 +16,10 @@ BODY0 = dict(crouch=0.0, lean=0.0, sh=0.0, htilt=0.0, hdy=0.0, shake=0.0,
 #   lift  whole figure moved up (negative) / down by this many scene units (jump, lying on a bed)
 #   run   0..1 bigger stride, higher feet, bent swinging arms
 #   lie   0..1 the whole figure rotates onto its back (about the hips)
+#   ex_a, ex_b, exmix  expression head images of a cut-out character: draw head ex_a fading into head ex_b as exmix goes 0 -> 1
 #   zzz   0..1 sleeping Zs by the head;  tear  0..1 tears running down the cheeks
-BODY_EXTRA = dict(lift=0.0, run=0.0, lie=0.0, zzz=0.0, tear=0.0)
+BODY_EXTRA = dict(lift=0.0, run=0.0, lie=0.0, zzz=0.0, tear=0.0, ex_a=0.0, ex_b=0.0, exmix=1.0, hpl=0.0, hpr=0.0)
+HAND_POSES = ("open", "point", "fist", "grip", "wave", "typing")   # channels hpl / hpr index this list (line-body characters)
 BODY0 = {**BODY0, **BODY_EXTRA}
 
 

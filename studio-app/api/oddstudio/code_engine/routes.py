@@ -151,20 +151,31 @@ class SpecIn(BaseModel):
     emotion: str = "calm"
 
 
+def _locked(spec: dict):
+    """The character as the studio's stickman style lock wants it (fixed fields filled in), its check and the lock's flags."""
+    from . import style_lock
+    characters, *_ = engine()
+    lock = style_lock.load("stickman")
+    full, flags = characters.check(style_lock.apply_defaults(spec, lock))
+    lflags = [{"field": f["field"], "value": f["value"], "message": f["message"]} for f in (style_lock.check(full, lock) if full else [])]
+    return full, flags + lflags, lock
+
+
 @router.post("/characters/check")
 def check_character(body: SpecIn):
-    characters, *_ = engine()
-    full, flags = characters.check(body.spec)
+    full, flags, _ = _locked(body.spec)
     return {"spec": full, "flags": flags}
 
 
 @router.post("/characters/preview")
 def preview_character(body: SpecIn):
-    """A picture of the character standing on a set (with their signature prop beside them), for the cast editor."""
+    """A picture of the character standing on a set (with their signature prop beside them), for the cast editor. The character is
+    drawn exactly as it will be in a story: the stickman style lock's body, and its expression heads when it has them."""
     characters, props, sets, _ = engine()
-    full, flags = characters.check(body.spec)
+    full, flags, lock = _locked(body.spec)
     if flags:
         raise HTTPException(422, "; ".join(f["message"] for f in flags))
+    from . import heads
     from .actions import EMOTIONS, face_for
     from .rig import BODY0, FACE0
     from .scene import frame
@@ -176,7 +187,14 @@ def preview_character(body: SpecIn):
     except KeyError as e:
         raise HTTPException(422, str(e))
     face = {**FACE0, **{k: v for k, v in full.get("face", {}).items() if k in FACE0}, **face_for(body.emotion)}
-    rig = Rig(x=470.0, tool=0.0, bub=0.0, **BODY0, **face)
+    if full.get("heads"):
+        try:
+            full = heads.attach(full, lock)
+            idx = float(full["heads"]["emotion_index"].get(body.emotion, 0))
+            face = {**face, "ex_a": idx, "ex_b": idx, "exmix": 1.0}
+        except KeyError:
+            full = {k: v for k, v in full.items() if k != "heads"}      # the heads were removed: draw the code face
+    rig = Rig(x=470.0, tool=0.0, bub=0.0, **{**BODY0, **face})
     objects = []
     sp = full.get("signature_prop")
     if sp:
@@ -209,8 +227,7 @@ def saved(db: Session = Depends(get_db)):
 
 @router.post("/characters/saved")
 def save(body: SaveIn, db: Session = Depends(get_db)):
-    characters, *_ = engine()
-    full, flags = characters.check(body.spec)
+    full, flags, _ = _locked(body.spec)
     if flags:
         raise HTTPException(422, "; ".join(f["message"] for f in flags))
     c = SavedCharacter(name=body.name.strip()[:120] or full["name"], spec=body.spec, created_at=now())
@@ -227,3 +244,72 @@ def unsave(cid: int, db: Session = Depends(get_db)):
     db.delete(c)
     db.commit()
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- expression heads (cut-out look) for a saved character
+class HeadsIn(BaseModel):
+    confirm_usd: float
+
+
+def _heads_dir(cid: int) -> Path:
+    from . import heads
+    return heads.work_cast_dir() / f"sc{cid}"
+
+
+def _heads_view(db: Session, c: SavedCharacter) -> dict:
+    from ..models import Job
+    from . import heads, style_lock
+    lock = style_lock.load("stickman")
+    folder = _heads_dir(c.id)
+    pl = heads.plan(c.spec, folder, lock)
+    job = None
+    for j in db.query(Job).filter(Job.kind == "character_heads").order_by(Job.id.desc()).limit(20).all():
+        if (j.payload or {}).get("saved_id") == c.id:
+            job = {"id": j.id, "status": j.status, "progress": j.progress or {}, "error": j.error or ""}
+            break
+    return {"character": c.id, "name": c.name, "expressions": pl["expressions"], "have": pl["have"], "ready": not pl["missing"],
+            "price_usd": pl["usd"], "per_image": pl["missing"], "spent_usd": pl["spent"], "cap_usd": pl["cap"], "over_cap": pl["over_cap"],
+            "model": pl["model"], "job": job,
+            "images": {e: f"/api/explainer/characters/saved/{c.id}/heads/{e}.png" for e in pl["have"]}}
+
+
+@router.get("/characters/saved/{cid}/heads")
+def heads_status(cid: int, db: Session = Depends(get_db)):
+    """The expression heads of a saved character: which exist, what making the rest costs (shown before anything is spent), what
+    this character has spent of its $1 cap, and the running job."""
+    c = db.get(SavedCharacter, cid)
+    if not c:
+        raise HTTPException(404, "not found")
+    engine()
+    return _heads_view(db, c)
+
+
+@router.post("/characters/saved/{cid}/heads")
+def heads_make(cid: int, body: HeadsIn, db: Session = Depends(get_db)):
+    """Make the missing heads. The caller must send the price it showed (confirm_usd): a changed price or a pass over the
+    per-character cap refuses, and nothing is sent to the provider."""
+    from ..models import Job
+    from ..queue import enqueue
+    c = db.get(SavedCharacter, cid)
+    if not c:
+        raise HTTPException(404, "not found")
+    engine()
+    v = _heads_view(db, c)
+    if v["job"] and v["job"]["status"] in ("queued", "running"):
+        raise HTTPException(409, "the heads are already being made")
+    if v["ready"]:
+        raise HTTPException(409, "this character already has all its heads")
+    if v["over_cap"]:
+        raise HTTPException(409, f"this would pass the ${v['cap_usd']:.2f} cap for one character (${v['spent_usd']:.2f} spent): nothing was sent")
+    if abs(body.confirm_usd - v["price_usd"]) > 0.0005:
+        raise HTTPException(409, f"the price is ${v['price_usd']:.2f}; confirm that amount to continue")
+    enqueue(db, "character_heads", payload={"saved_id": cid})
+    return _heads_view(db, c)
+
+
+@router.get("/characters/saved/{cid}/heads/{expr}.png")
+def heads_image(cid: int, expr: str):
+    f = _heads_dir(cid) / f"{expr}.png"
+    if not re.fullmatch(r"[a-z]+", expr) or not f.is_file():
+        raise HTTPException(404, "no such head")
+    return Response(f.read_bytes(), media_type="image/png", headers={"Cache-Control": "private, max-age=60"})

@@ -35,12 +35,13 @@ import random
 import re
 
 from . import actions as A
-from .autoframe import auto_camera, crop_report
+from .autoframe import auto_camera, auto_track, crop_report
 from .characters import SKIN_TONES, check as check_character
 from .props import PROPS, get_prop
 from .rig import BODY0, FACE0, auto_blinks
 from .draw import FLOOR
 from .sets import SETS, allowed_furniture, set_id
+from . import heads as heads_mod
 from . import style_lock
 from .styles import check_style, lock_for
 from .timeline import Rig
@@ -417,7 +418,12 @@ def _check_panel_layout(out: dict, pi: int, seconds: float, layout: dict, n_pane
                 for t_ in (0.0, seconds):
                     v = o["rig"](t_)
                     extras.append((v["bx"] - pr.w / 2, v["by"] - pr.h / 2, v["bx"] + pr.w / 2, v["by"] + pr.h / 2))
-        cam, ok = auto_camera(out["actors"], seconds, w, h, floor_y, extras=extras)
+        # a camera that follows the action: one actor fills about 55 % of a single panel's height (70 % of a stacked panel's),
+        # several are all kept in view as large as possible; the static fit is the fallback
+        frac = 0.55 if layout["type"] == "single" else 0.70
+        cam, ok = auto_track(out["actors"], seconds, w, h, floor_y, extras=extras, height_frac=frac)
+        if not ok:
+            cam, ok = auto_camera(out["actors"], seconds, w, h, floor_y, extras=extras)
         if ok:
             out["camera"] = cam
         else:
@@ -578,7 +584,8 @@ def compile_story(story: dict, set_override: str | None = None, fps: int = FPS, 
         if isinstance(spec, dict) and "saved" in spec:
             _flag(flags, f"characters.{cid}", "character", "saved character not filled in (the dashboard does this)")
             continue
-        lock = style_lock.load(lock_for(s.get("style"))) if lock_for(s.get("style")) else None
+        lock_id = lock_for(s.get("style")) if s.get("style_lock", "default") == "default" else s.get("style_lock")
+        lock = style_lock.load(lock_id) if lock_id else None            # "style_lock": null in a story opts out (Video 1)
         if lock and isinstance(spec, dict):
             spec = style_lock.apply_defaults(spec, lock)         # a bare character gets the locked white head and body
         elif isinstance(spec, dict) and not spec.get("skin_tone"):
@@ -590,6 +597,11 @@ def compile_story(story: dict, set_override: str | None = None, fps: int = FPS, 
         if lock and full:
             for f in style_lock.check(full, lock, f"characters.{cid}"):      # the style's own look is fixed
                 _flag(flags, f["field"], "style_lock", f["message"].split(": ", 1)[-1], f["value"])
+            if full.get("heads"):                                          # cut-out heads: the manifest's images on the body
+                try:
+                    full = heads_mod.attach(full, lock)
+                except KeyError as e:
+                    _flag(flags, f"characters.{cid}.heads", "character", str(e).strip("'\""), full.get("heads"))
         specs[cid] = full
     # panels
     if not s.get("panels"):
