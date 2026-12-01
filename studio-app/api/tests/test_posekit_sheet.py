@@ -1,6 +1,7 @@
 """The cast step of the pose-sheet renderer through the API the dashboard uses: price first (shown, then confirmed), the standard no-props clause
 in every prompt, 18 poses keyed with anchors, an approval screen, a redo that is counted inside the $1.50 cap, and the approved sheet reused.
 WaveSpeed is replaced by its test hooks and answers with the EXISTING stick-v3 sheet: no network, no spend."""
+import os
 import shutil
 import unittest
 from pathlib import Path
@@ -19,12 +20,24 @@ SPEC = {"spec_version": 1, "name": "Mia", "body": {"width": "slim", "height": "a
 CAST = Path(__file__).resolve().parent.parent / "oddstudio" / "code_engine" / "cast" / "stick-v3"
 
 
+FAST = ("stand", "sit", "type")                 # the default fixture: 3 poses (the base, a seated pose, the typing pose with its hands)
+
+
 @unittest.skipUnless(HAVE, "pycairo and PIL needed")
 class PoseSheetApiTests(unittest.TestCase):
+    POSE_SUBSET = FAST
+
     def setUp(self):
         from oddstudio import wavespeed as WS
         from oddstudio.code_engine.posekit import sheet
         self.sheet = sheet
+        self._saved = (sheet.POSES, sheet.NAMES, sheet.POSE_COUNT)
+        if self.POSE_SUBSET:
+            sheet.POSES = [p for p in sheet.POSES if p[0] in self.POSE_SUBSET]
+            sheet.NAMES = [p[0] for p in sheet.POSES]
+            sheet.POSE_COUNT = len(sheet.POSES)
+        self.n = sheet.POSE_COUNT
+        self.first_price = 0.0378
         self.env = Env().login()
         self.c = self.env.client
         self.calls = []
@@ -41,6 +54,7 @@ class PoseSheetApiTests(unittest.TestCase):
         self.WS = WS
 
     def tearDown(self):
+        self.sheet.POSES, self.sheet.NAMES, self.sheet.POSE_COUNT = self._saved
         self.WS.set_test_run(None)
         self.WS.set_test_upload(None)
         self.env.close()
@@ -63,26 +77,26 @@ class PoseSheetApiTests(unittest.TestCase):
     def test_price_is_shown_first_and_the_confirm_must_repeat_it(self):
         cid = self.saved()
         v = self.c.get(self.url(cid)).json()
-        self.assertEqual((v["pose_count"], v["have"], v["ready"], v["approved"]), (18, [], False, False))
-        self.assertAlmostEqual(v["price_usd"], 0.0378 + 17 * 0.0396, places=4)       # the first pose with 1 reference, the rest with 2
+        self.assertEqual((v["pose_count"], v["have"], v["ready"], v["approved"]), (self.n, [], False, False))
+        self.assertAlmostEqual(v["price_usd"], 0.0378 + (self.n - 1) * 0.0396, places=4)       # the first pose with 1 reference, the rest with 2
         self.assertEqual((v["spent_usd"], v["cap_usd"]), (0.0, 1.5))
         r = self.c.post(self.url(cid), json={"confirm_usd": 0.5})
         self.assertEqual(r.status_code, 409)
-        self.assertIn("the price is $0.71", r.json()["detail"])
+        self.assertIn(f"the price is ${0.0378 + (self.n - 1) * 0.0396:.2f}", r.json()["detail"])
         self.assertEqual(self.calls, [])                                               # nothing was sent
 
     def test_the_sheet_is_made_keyed_and_anchored_and_every_prompt_has_the_standard_clause(self):
         cid = self.saved()
         v = self.make_all(cid)
-        self.assertEqual(len(self.calls), 18)
+        self.assertEqual(len(self.calls), self.n)
         self.assertEqual(len(self.calls[0]["images"]), 1)                              # the base pose copies only the style
         self.assertTrue(all(len(c["images"]) == 2 for c in self.calls[1:]))            # the others copy the approved base and the style
         for c in self.calls:
             self.assertIn("No chair, no desk, no laptop, no props, nothing but the character. Plain white mitten hands without separate fingers.", c["prompt"])
             self.assertIn("BLANK face", c["prompt"])
         self.assertTrue(v["ready"])
-        self.assertEqual(len(v["images"]), 18)
-        self.assertAlmostEqual(v["spent_usd"], 0.0378 + 17 * 0.0396, places=3)
+        self.assertEqual(len(v["images"]), self.n)
+        self.assertAlmostEqual(v["spent_usd"], 0.0378 + (self.n - 1) * 0.0396, places=3)
         a = v["anchors"]
         self.assertLess(abs(a["sit"]["hip"][0] - 440) + abs(a["sit"]["hip"][1] - 812), 40)          # found in the image
         self.assertLess(abs(a["type"]["hip"][0] - 395) + abs(a["type"]["hip"][1] - 820), 40)
@@ -114,16 +128,16 @@ class PoseSheetApiTests(unittest.TestCase):
         sheet_dir = self.sheet  # noqa: F841
         self.assertEqual(self.c.post(self.url(cid, "/approve")).json()["approved"], True)
         v = self.c.get(self.url(cid)).json()
-        self.assertAlmostEqual(v["redo_usd"]["wave"], 0.0396, places=4)
-        r = self.c.post(self.url(cid, "/redo"), json={"confirm_usd": 0.01, "pose": "wave"})
+        self.assertAlmostEqual(v["redo_usd"]["sit"], 0.0396, places=4)
+        r = self.c.post(self.url(cid, "/redo"), json={"confirm_usd": 0.01, "pose": "sit"})
         self.assertEqual(r.status_code, 409)
-        r = self.c.post(self.url(cid, "/redo"), json={"confirm_usd": 0.0396, "pose": "wave"})
+        r = self.c.post(self.url(cid, "/redo"), json={"confirm_usd": 0.0396, "pose": "sit"})
         self.assertEqual(r.status_code, 200, r.text)
         self.env.run_jobs(["posekit_sheet"])
         v = self.c.get(self.url(cid)).json()
-        self.assertEqual(len(self.calls), 19)
-        self.assertEqual(v["attempts"]["wave"], 2)                                      # retries are counted
-        self.assertAlmostEqual(v["spent_usd"], 0.0378 + 17 * 0.0396 + 0.0396, places=3)
+        self.assertEqual(len(self.calls), self.n + 1)
+        self.assertEqual(v["attempts"]["sit"], 2)                                       # retries are counted
+        self.assertAlmostEqual(v["spent_usd"], 0.0378 + (self.n - 1) * 0.0396 + 0.0396, places=3)
         self.assertFalse(v["approved"])                                                 # a changed sheet is approved again
         self.assertEqual(self.c.post(self.url(cid, "/redo"), json={"confirm_usd": 0.0396, "pose": "nope"}).status_code, 422)
 
@@ -134,13 +148,13 @@ class PoseSheetApiTests(unittest.TestCase):
         from oddstudio import art_guard as G
         folder = heads.work_cast_dir() / f"sc{cid}" / "poses"
         lg = G.Ledger.load(folder / "ledger.json", cap=1.5)
-        lg.record(0.74, file="x.png")                                                    # 0.71 + 0.74 = 1.45
+        lg.record(1.5 - 0.0378 - (self.n - 1) * 0.0396 - 0.0396 - 0.01, file="x.png")      # leaves room for exactly one redo
         n = len(self.calls)
-        r = self.c.post(self.url(cid, "/redo"), json={"confirm_usd": 0.0396, "pose": "wave"})
+        r = self.c.post(self.url(cid, "/redo"), json={"confirm_usd": 0.0396, "pose": "sit"})
         self.assertEqual(r.status_code, 200)
-        lg.record(0.05, file="y.png")                                                    # now 1.50: the next redo is refused
+        lg.record(0.05, file="y.png")                                                    # now at the cap: the next redo is refused
         self.env.run_jobs(["posekit_sheet"])
-        r = self.c.post(self.url(cid, "/redo"), json={"confirm_usd": 0.0396, "pose": "point"})
+        r = self.c.post(self.url(cid, "/redo"), json={"confirm_usd": 0.0396, "pose": "type"})
         self.assertEqual(r.status_code, 409)
         self.assertIn("cap", r.json()["detail"])
         self.assertLessEqual(len(self.calls), n + 1)
@@ -154,14 +168,26 @@ class PoseSheetApiTests(unittest.TestCase):
         self.c.post(self.url(cid, "/approve"))
         man = self.sheet.approved_manifest(folder)
         self.assertEqual(man["identity"], "bun")
-        self.assertEqual(len(man["poses"]), 18)
+        self.assertEqual(len(man["poses"]), self.n)
 
     def test_adopting_the_existing_sheet_needs_no_paid_call(self):
         import tempfile
         folder = Path(tempfile.mkdtemp()) / "poses"
         man = self.sheet.adopt(folder, CAST, SPEC, "Mia")
-        self.assertEqual(len(man["poses"]), 18)
+        self.assertEqual(len(man["poses"]), self.n)
         self.assertEqual(self.calls, [])
+
+
+@unittest.skipUnless(HAVE and os.environ.get("ODD_SLOW_TESTS") == "1", "the full 18-pose run is slow: it runs on the server (ODD_SLOW_TESTS=1)")
+class PoseSheetFullRunTests(PoseSheetApiTests):
+    """The same flow with the whole 18-pose sheet (price $0.71, 18 calls, every anchor found)."""
+    POSE_SUBSET = None
+
+    def test_full_price(self):
+        cid = self.saved()
+        v = self.c.get(self.url(cid)).json()
+        self.assertEqual(v["pose_count"], 18)
+        self.assertAlmostEqual(v["price_usd"], 0.0378 + 17 * 0.0396, places=4)
 
 
 if __name__ == "__main__":

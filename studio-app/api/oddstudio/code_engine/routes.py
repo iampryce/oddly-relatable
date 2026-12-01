@@ -5,6 +5,7 @@ The drawing modules need pycairo; they are imported inside the handlers, so the 
 (a handler then answers 503)."""
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -454,3 +455,127 @@ def posekit_set_preview(set_id: str):
     buf = io.BytesIO()
     im.save(buf, "PNG")
     return Response(buf.getvalue(), media_type="image/png", headers={"Cache-Control": "private, max-age=300"})
+
+
+# ---------------------------------------------------------------- render an Explainer story with the pose-sheet kit
+class KitRenderIn(BaseModel):
+    saved_id: int
+    story: dict
+    music_key: str | None = None
+
+
+def _kit_compile(db: Session, saved_id: int, story: dict) -> dict:
+    from .posekit import compile as C, sheet
+    c = db.get(SavedCharacter, saved_id)
+    if not c:
+        raise HTTPException(404, "character not found")
+    man = sheet.approved_manifest(_poses_dir(saved_id))
+    if man is None:
+        raise HTTPException(409, f"approve {c.name}'s pose sheet first (Library > Characters > Pose sheet)")
+    return C.compile_story(story, man)
+
+
+@router.post("/posekit/compile")
+def posekit_compile(body: KitRenderIn, db: Session = Depends(get_db)):
+    """Check an Explainer story against the character's approved pose sheet: the kit story (pose, face, facing, look, set per beat) and every
+    flag that says what to change. Free; nothing is rendered."""
+    return _kit_compile(db, body.saved_id, body.story)
+
+
+@router.post("/posekit/render")
+def posekit_render_start(body: KitRenderIn, db: Session = Depends(get_db)):
+    """Render the story with the pose-sheet kit (a job; $0). A story with flags is refused with the list of changes."""
+    from ..queue import enqueue
+    comp = _kit_compile(db, body.saved_id, body.story)
+    if comp["flags"]:
+        raise HTTPException(422, "; ".join(f["message"] for f in comp["flags"]))
+    job = enqueue(db, "posekit_render", payload={"saved_id": body.saved_id, "story": body.story, "music_key": body.music_key})
+    return {"job": job.id, "set": comp["set"], "set_why": comp["set_why"], "seconds": comp["seconds"], "notes": comp["notes"], "cost_usd": 0.0}
+
+
+@router.get("/posekit/renders/{job_id}")
+def posekit_render_status(job_id: int, db: Session = Depends(get_db)):
+    from ..models import Job
+    from ..storage import storage
+    j = db.get(Job, job_id)
+    if not j or j.kind != "posekit_render":
+        raise HTTPException(404, "not found")
+    res = j.result or {}
+    return {"job": j.id, "status": j.status, "progress": j.progress or {}, "error": j.error or "",
+            "url": storage().url(res["storage_key"]) if res.get("storage_key") else None, "seconds": res.get("seconds"), "set": res.get("set")}
+
+
+# ---------------------------------------------------------------- the ChatGPT prompt and the paste-back check (one copy, one paste)
+class KitPromptIn(BaseModel):
+    saved_id: int
+    idea: str = ""
+    mode: str = "idea"                           # "idea" (a short idea) or "concept" (a rough story in prose, converted without changing it)
+
+
+class KitValidateIn(BaseModel):
+    saved_id: int
+    text: str | dict
+
+
+@router.get("/posekit/characters")
+def posekit_characters(db: Session = Depends(get_db)):
+    """The saved characters whose pose sheet is APPROVED (the ones a video can be made with), with the poses each can act."""
+    from .posekit import prompt as P, sheet
+    out = []
+    for c in db.query(SavedCharacter).order_by(SavedCharacter.id.desc()).all():
+        man = sheet.approved_manifest(_poses_dir(c.id))
+        if man:
+            out.append({"id": c.id, "name": c.name, "poses": [n for n, _ in P.pose_list(man["poses"])], "identity": man.get("identity")})
+    return out
+
+
+@router.post("/posekit/prompt")
+def posekit_prompt(body: KitPromptIn, db: Session = Depends(get_db)):
+    """The ChatGPT prompt for an idea, built from the character's approved pose list, the face's emotions and the kit's sets."""
+    from .posekit import prompt as P, sets, sheet
+    c = db.get(SavedCharacter, body.saved_id)
+    if not c:
+        raise HTTPException(404, "character not found")
+    man = sheet.approved_manifest(_poses_dir(c.id))
+    if man is None:
+        raise HTTPException(409, f"approve {c.name}'s pose sheet first (Library > Characters > Pose sheet)")
+    text = body.idea.strip() or "(describe the idea here)"
+    prompt = P.build_concept_prompt(text, c.name, man["poses"]) if body.mode == "concept" else P.build_prompt(text, c.name, man["poses"])
+    return {"prompt": prompt,
+            "poses": [{"name": n, "text": d} for n, d in P.pose_list(man["poses"])], "emotions": P.emotion_list(), "sets": sets.ids()}
+
+
+@router.post("/posekit/validate")
+def posekit_validate(body: KitValidateIn, db: Session = Depends(get_db)):
+    """Check ChatGPT's pasted answer: the story with every close miss mapped to the nearest real pose/emotion (a plain note each), the flags
+    that remain, and, when something has to be fixed by ChatGPT, a ready-made 'fix this' prompt."""
+    from .posekit import compile as C, prompt as P, sets, sheet
+    c = db.get(SavedCharacter, body.saved_id)
+    if not c:
+        raise HTTPException(404, "character not found")
+    man = sheet.approved_manifest(_poses_dir(c.id))
+    if man is None:
+        raise HTTPException(409, f"approve {c.name}'s pose sheet first (Library > Characters > Pose sheet)")
+    try:
+        story = P.extract_json(body.text)
+    except Exception as e:
+        return {"ok": False, "story": None, "notes": [], "flags": [{"where": "answer", "message": f"I could not read that as JSON ({e}). Paste ChatGPT's whole answer."}],
+                "fix_prompt": None}
+    comp = C.compile_story(story, man)
+    issues = [f["message"] for f in comp["flags"]]
+    original = json.dumps(story, indent=1) if isinstance(story, dict) else str(story)
+    return {"ok": not comp["flags"], "story": story, "notes": comp["notes"], "flags": comp["flags"], "set": comp["set"], "set_why": comp["set_why"],
+            "seconds": comp["seconds"], "fix_prompt": P.fix_prompt(original, issues, man["poses"]) if issues else None}
+
+
+@router.get("/posekit/ideas-prompt")
+def posekit_ideas_prompt(db: Session = Depends(get_db)):
+    """'Get ideas': a prompt asking ChatGPT for 10 ideas that fit the format and the poses, emotions and sets the kit can draw (the poses are the
+    union over the characters with an approved sheet, else the standard pose set)."""
+    from .posekit import prompt as P, sheet
+    names = []
+    for c in db.query(SavedCharacter).all():
+        man = sheet.approved_manifest(_poses_dir(c.id))
+        if man:
+            names += [n for n, _ in P.pose_list(man["poses"]) if n not in names]
+    return {"prompt": P.ideas_prompt(names or [n for n, _ in P.pose_list(sheet.NAMES)])}

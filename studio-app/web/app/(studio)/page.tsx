@@ -11,6 +11,7 @@ import {ErrorBox} from '@/components/ui';
 import {HomeItem, KIND_LABEL, itemFromEpisode, itemFromShort, recentItems} from '@/lib/home';
 import {KEEP_VIDEO_TEXT, videoSeconds} from '@/components/VideoNotesOptions';
 import {SHORT_MAX, SOURCE_LIMIT} from '@/lib/remake';
+import {INTAKE_LABEL, INTAKE_NEXT, Intake, detectInput, titleFor} from '@/lib/intake';
 import {round1, windowError, windowFrom} from '@/lib/trimWindow';
 import {money} from '@/lib/dashboard';
 
@@ -51,6 +52,10 @@ function Make() {
   const pick = useRef<HTMLInputElement>(null);
   const [path, setPath] = useState<'explainer' | 'remake'>('explainer');
   const [idea, setIdea] = useState('');
+  const [treatAs, setTreatAs] = useState<'auto' | Intake>('auto');
+  const [ideasMsg, setIdeasMsg] = useState('');
+  const detected = detectInput(idea);
+  const intake: Intake = treatAs === 'auto' ? detected : treatAs;
   const [file, setFile] = useState<File | null>(null);
   const [rights, setRights] = useState(false);
   // keep the video privately for the guided steps (free, on), or pay for the staging-notes analysis (off, price shown)
@@ -79,10 +84,16 @@ function Make() {
   const notesOk = !notes || (!!est?.configured && est.within_cap !== false && !winErr);
   const ready = path === 'remake' ? !!file && rights && notesOk && !tooLong : idea.trim().length >= 3;
   const choose = (p: 'explainer' | 'remake') => { setPath(p); if (p === 'remake' && !file) pick.current?.click(); };
+  const getIdeas = async () => {
+    try { const r = await api('/explainer/posekit/ideas-prompt'); await navigator.clipboard.writeText(r.prompt); setIdeasMsg('Copied: paste it into ChatGPT to get 10 ideas.'); }
+    catch { setIdeasMsg('Could not copy the ideas prompt.'); }
+    setTimeout(() => setIdeasMsg(''), 4000);
+  };
   const make = () => run('make', async () => {
     if (path === 'explainer') {
-      const s = await api('/explainer/shorts', {body: {idea: idea.trim()}});
-      router.push(`/explainer/${s.id}`);
+      const s = await api('/explainer/shorts', {body: {idea: titleFor(idea, intake)}});
+      if (intake === 'story') { try { sessionStorage.setItem(`kit-paste-${s.id}`, idea.trim()); } catch { /* the story is still in the box */ } }
+      router.push(intake === 'idea' ? `/explainer/${s.id}` : `/explainer/${s.id}?from=${intake}`);
       return;
     }
     if (!file) return;
@@ -123,7 +134,13 @@ function Make() {
           </div>
           <button className="btn primary" disabled={!ready || !!busy} onClick={make}>{busy ? 'Starting…' : path === 'remake' ? (notes && est?.configured ? `Generate · about ${money(est.usd)}` : 'Generate') : 'Make it'}</button>
         </div>
-        <span className="small muted">{path === 'remake' ? (notes ? 'The analysis is the only paid part; the price is on the button.' : 'Free. Paid steps always show their price first.') : 'Free to start.'}</span>
+        {path === 'explainer' && idea.trim() ? <div className="small row" style={{gap: 8, flexWrap: 'wrap'}} aria-live="polite">
+          <span>Looks like <b>{INTAKE_LABEL[intake]}</b>. {INTAKE_NEXT[intake]}</span>
+          <label className="row" style={{gap: 4, margin: 0}}><span className="muted">Not right? Treat it as…</span>
+            <select aria-label="Treat it as" value={treatAs === 'auto' ? detected : treatAs} onChange={e => setTreatAs(e.target.value as Intake)}>
+              {(['idea', 'concept', 'story'] as Intake[]).map(k => <option key={k} value={k}>{INTAKE_LABEL[k]}</option>)}</select></label></div> : null}
+        <span className="small muted">{path === 'remake' ? (notes ? 'The analysis is the only paid part; the price is on the button.' : 'Free. Paid steps always show their price first.') : 'Free to start.'}
+          {path === 'explainer' ? <> <button type="button" className="btn sm" style={{marginLeft: 6}} onClick={getIdeas}>Get ideas</button>{ideasMsg ? <> {ideasMsg}</> : null}</> : null}</span>
         <input ref={pick} type="file" accept="video/*,audio/*" hidden onChange={e => { const f = e.target.files?.[0]; if (f) { setFile(f); setPath('remake'); } e.target.value = ''; }} />
         <ErrorBox error={error} />
       </div>

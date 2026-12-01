@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 import cairo
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from .. import figure_v3
 from . import bedroom, rules, sets
@@ -22,10 +22,38 @@ HEAD_D_SCENE = 226.0               # head diameter in scene pixels: the standing
 BUN_COLOUR = "#A0522D"
 
 
+FONT = Path(__file__).resolve().parent.parent / "fonts" / "Poppins-Bold.ttf"
+
+
+def caption(img, text, size=54):
+    """The beat's on-screen text: big white words with a black outline in the upper part of the frame (clear of the bottom 18 % UI zone)."""
+    d = ImageDraw.Draw(img)
+    font = ImageFont.truetype(str(FONT), size)
+    words, lines, cur = str(text).split(), [], ""
+    for w in words:
+        t = (cur + " " + w).strip()
+        if d.textlength(t, font=font) > img.width - 80 and cur:
+            lines.append(cur)
+            cur = w
+        else:
+            cur = t
+    if cur:
+        lines.append(cur)
+    y = 70
+    for ln in lines[:3]:
+        w = d.textlength(ln, font=font)
+        d.text(((img.width - w) / 2, y), ln, font=font, fill=(255, 255, 255), stroke_width=7, stroke_fill=(0, 0, 0))
+        y += int(size * 1.25)
+    return img
+
+
 class Kit:
     def __init__(self, cid, set_layers):
-        self.dir = CAST / cid
-        self.man = json.loads((self.dir / "manifest.json").read_text())["poses"]
+        self.dir = Path(cid) if Path(str(cid)).is_absolute() else CAST / cid        # a cast id, or the folder of an approved pose sheet
+        full = json.loads((self.dir / "manifest.json").read_text())
+        self.man = full["poses"]
+        self.identity = full.get("identity", "bun")                                 # the stick-v3 sheet's identity is its bun
+        self.bun_colour = full.get("bun_colour", BUN_COLOUR)
         self.img = {n: Image.open(self.dir / p["file"]).convert("RGBA") for n, p in self.man.items()}
         self.k = HEAD_D_SCENE / self.man["stand"]["head"]["d"]
         self.back, self.front, self.anchors = set_layers
@@ -84,16 +112,17 @@ class Kit:
     def bun(self, angle, sc=1.0):
         key = (angle, round(sc, 3))
         if key not in self._bun:
-            self._bun[key] = self._sprite(600, lambda c: figure_v3.draw_bun(c, angle, BUN_COLOUR), sc)
+            self._bun[key] = self._sprite(600, lambda c: figure_v3.draw_bun(c, angle, self.bun_colour), sc)
         return self._bun[key]
 
     # ---- one frame
     def head_layers(self, layer_behind, layer_over, name, org, flip, expr, blink, angle, sc=1.0):
         hx, hy = self.head_xy(name, flip, sc)
         cx, cy = org[0] + hx, org[1] + hy
-        bs = self.bun(angle, sc)
-        target = layer_behind if figure_v3.bun_spec(angle)[3] else layer_over
-        target.paste(bs, (round(cx - bs.width / 2), round(cy - bs.height / 2)), bs)
+        if self.identity == "bun":                                                  # the kit draws a bun identity by head angle
+            bs = self.bun(angle, sc)
+            target = layer_behind if figure_v3.bun_spec(angle)[3] else layer_over
+            target.paste(bs, (round(cx - bs.width / 2), round(cy - bs.height / 2)), bs)
         return cx, cy
 
     def draw(self, st):
@@ -125,7 +154,8 @@ class Kit:
         canvas = Image.alpha_composite(canvas, fl)
         if st["mode"] == "seat":                          # the desk's front panel is in front of a seated figure's legs
             canvas = Image.alpha_composite(canvas, self.front.crop(box))
-        return Image.alpha_composite(canvas, self.vig).convert("RGB")
+        out = Image.alpha_composite(canvas, self.vig).convert("RGB")
+        return caption(out, st.get("text")) if st.get("text") else out
 
     def head_crop(self, expr, angle, size=300):
         """A head-only picture (the standing pose's head with its bun and the face), for the angle x emotion sheet."""
@@ -194,7 +224,7 @@ def plan(story, kit):
                 key = keys[(i // wp["hold"]) % len(keys)]
                 flip = kit.flip_for(key, facing)
                 x = x_from + travel * wp["speed"] * i / fps
-                states.append({"pose": key, "flip": flip, "mode": "floor", "org": kit.origin_floor(key, flip, x, A["floor_front"]),
+                states.append({"text": b.get("text"), "pose": key, "flip": flip, "mode": "floor", "org": kit.origin_floor(key, flip, x, A["floor_front"]),
                                "dy": 4 * math.sin(2 * math.pi * i / (2 * wp["hold"])), "face": b["face"], "head": head, "walk": True, "cx": x,
                                "shadow": (x + (30 if travel > 0 else -30), A["floor_front"] + 6, 95), "j": i, "n": n, "beat": bi})
             notes["walk"] = {**{k: round(v, 3) if isinstance(v, float) else v for k, v in wp.items()}, "stride_px": round(stride, 1),
@@ -224,7 +254,7 @@ def plan(story, kit):
         sc = 1.0 if do == "sit" else A["downstage_scale"]
         hx, _ = kit.head_xy(pose, flip, sc)
         for j in range(n):
-            st = {"pose": pose, "flip": flip, "mode": "seat" if do == "sit" else "floor", "org": org, "face": b["face"], "j": j, "n": n, "beat": bi,
+            st = {"text": b.get("text"), "pose": pose, "flip": flip, "mode": "seat" if do == "sit" else "floor", "org": org, "face": b["face"], "j": j, "n": n, "beat": bi,
                   "head": mids[j] if j < len(mids) else head, "jump": do == "jump", "scale": sc}
             st["dy"] = (1.4 if do == "sit" else 3.0) * math.sin(j / fps * 2 * math.pi * (0.8 if do == "sit" else 1.1))
             if do == "jump":
@@ -254,14 +284,14 @@ def follow_camera(states, set_w, screen_w, lead=0.42, ease=0.14):
         st["cam"] = min(hi, max(0.0, cam))
 
 
-def render(story_path, out):
-    story = json.loads(Path(story_path).read_text())
+def render_frames(story, out, kit=None, progress=None):
+    """Draw every frame of a kit story into `out` (PNGs 0001...). `kit` is a Kit (default: the story's cast id and set)."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    set_id = sets.pick(" ".join(str(b.get("text", "")) for b in story["beats"]) + " " + story.get("title", ""), story.get("set"))["set"]
-    kit = Kit(story["character"], sets.draw(set_id))
+    if kit is None:
+        set_id = sets.pick(" ".join(str(b.get("text", "")) for b in story["beats"]) + " " + story.get("title", ""), story.get("set"))["set"]
+        kit = Kit(story["character"], sets.draw(set_id))
     states, notes = plan(story, kit)
-    notes["set"] = set_id
     fps = story["fps"]
     blinks = story["blinks"]
     changes = sorted(story.get("face_changes", []), key=lambda c: c["t"])
@@ -274,8 +304,26 @@ def render(story_path, out):
         st["expr"] = expr
         st["blink"] = any(abs(t - b) < 1.5 / fps for b in blinks)
         kit.draw(st).save(out / f"{i + 1:04d}.png")
+        if progress and i % 12 == 0:
+            progress(i + 1, len(states))
     (out / "info.json").write_text(json.dumps({"frames": len(states), **notes}, indent=1))
     return len(states), notes
+
+
+def encode(frames_dir, out_mp4, fps=24, ffmpeg="ffmpeg"):
+    import subprocess
+    r = subprocess.run([ffmpeg, "-v", "error", "-y", "-framerate", str(fps), "-i", str(Path(frames_dir) / "%04d.png"), "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                        "-crf", "18", str(out_mp4)], capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError("ffmpeg failed: " + r.stderr[-800:])
+    return out_mp4
+
+
+def render(story_path, out):
+    story = json.loads(Path(story_path).read_text())
+    n, notes = render_frames(story, out)
+    notes["set"] = sets.pick(" ".join(str(b.get("text", "")) for b in story["beats"]) + " " + story.get("title", ""), story.get("set"))["set"]
+    return n, notes
 
 
 if __name__ == "__main__":

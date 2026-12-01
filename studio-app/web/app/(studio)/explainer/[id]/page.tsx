@@ -3,13 +3,14 @@
 // 1 Idea + ChatGPT prompt (Copy; the OpenAI API button stays off until a key is set) 2 Paste ChatGPT's answer
 // 3 Review (beat table, flags, edits) 4 Cast and sets 5 Preview stills 6 Render 7 Music 8 Approve 9 Export.
 import Link from 'next/link';
-import {useParams} from 'next/navigation';
+import {useParams, useSearchParams} from 'next/navigation';
 import {useCallback, useEffect, useState} from 'react';
 import {api} from '@/lib/api';
 import {FLAG_LABEL, RISK_TONE, STATUS_LABEL, Short, editBeatSeconds, editCharacter, editPanelSet, editStep, flagFor,
   flagsByPlace, flowSteps, fmtSeconds, progressPct} from '@/lib/explainer';
 import {CharacterEditor, SetPicker, Waveform} from '@/components/ExplainerParts';
 import {ErrorBox} from '@/components/ui';
+import {KitStory} from '@/components/KitStory';
 
 function Section({n, title, children, done}: {n: number; title: string; children: React.ReactNode; done?: boolean}) {
   return <section className="card stack" id={`step-${n}`}>
@@ -18,6 +19,7 @@ function Section({n, title, children, done}: {n: number; title: string; children
 
 export default function ExplainerShortPage() {
   const {id} = useParams<{id: string}>();
+  const from = useSearchParams().get('from');
   const [s, setS] = useState<Short | null>(null);
   const [cat, setCat] = useState<any>(null);
   const [saved, setSaved] = useState<any[]>([]);
@@ -85,6 +87,11 @@ export default function ExplainerShortPage() {
             {copied ? <span className="small muted">{copied}</span> : null}
           </div>
         </Section>
+
+        <section className="card stack" id="step-kit">
+          <details open={!!from}><summary><b>{from ? 'Make it with the pose-sheet renderer' : 'Or make it with the pose-sheet renderer'}</b> <span className="muted small">one copy, one paste, free to preview</span></summary>
+            <div style={{marginTop: 12}}><KitStory idea={idea || s.idea} intake={from} shortId={id} /></div></details>
+        </section>
 
         <Section n={2} title="Paste ChatGPT's answer" done={!!s.story}>
           <textarea className="mono small" value={answer} onChange={e => setAnswer(e.target.value)} style={{minHeight: 140}}

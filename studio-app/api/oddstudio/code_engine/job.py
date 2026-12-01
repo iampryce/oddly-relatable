@@ -151,3 +151,47 @@ def posekit_sheet(ctx: Ctx) -> dict:
 
     pl = sheet.make(ctx.db, dict(sc.spec), sc.name, folder, lock, ctx.log, progress, only=ctx.job.payload.get("only"))
     return {"made": [m["pose"] for m in pl["missing"]], "usd": pl["usd"]}
+
+
+@task
+def posekit_render(ctx: Ctx) -> dict:
+    """Render an Explainer story with the pose-sheet kit: the character's APPROVED pose sheet, the kit-drawn set, the v3 face, then the music.
+    payload: {"saved_id", "story", "music_key"?}. $0: nothing is sent to a provider."""
+    from ..models import SavedCharacter
+    from ..storage import storage
+    from ..tasks import store_asset
+    from . import heads as H, music
+    from .posekit import compile as C, render as R, sets, sheet
+    p = dict(ctx.job.payload or {})
+    sc = ctx.db.get(SavedCharacter, int(p["saved_id"]))
+    if not sc:
+        raise RuntimeError("the saved character no longer exists")
+    folder = H.work_cast_dir() / f"sc{sc.id}" / "poses"
+    man = sheet.approved_manifest(folder)
+    if man is None:
+        raise RuntimeError(f"approve {sc.name}'s pose sheet first (Library > Characters > Pose sheet)")
+    comp = C.compile_story(p["story"], man)
+    if comp["flags"]:
+        raise RuntimeError("the story needs changes: " + "; ".join(f["message"] for f in comp["flags"]))
+    work = ctx.folder("posekit", f"job{ctx.job.id}")
+    kit = R.Kit(str(folder), sets.draw(comp["set"]))
+
+    def progress(i, n):
+        ctx.job.progress = {"frames_done": i, "frames": n}
+        ctx.db.commit()
+
+    n, notes = R.render_frames(comp["kit_story"], work / "frames", kit, progress)
+    silent = R.encode(work / "frames", work / "silent.mp4", comp["kit_story"]["fps"], music._ff("ffmpeg"))
+    out = silent
+    mus = None
+    if p.get("music_key"):
+        mus = storage().get_to_file(p["music_key"], work / ("music" + Path(p["music_key"]).suffix))
+        out = work / "render.mp4"
+        music.add_music(silent, out, mus)
+    a = store_asset(ctx.db, ep_id=ctx.job.episode_id, src=out, key=f"posekit/job{ctx.job.id}/video.mp4", kind="video",
+                    label=f"Pose-sheet kit: {comp['kit_story']['title'] or 'story'}", content_type="video/mp4", job_id=ctx.job.id)
+    ctx.job.progress = {"frames_done": n, "frames": n}
+    ctx.db.commit()
+    ctx.log(f"Pose-sheet kit: {n} frames, set {comp['set']} ({comp['set_why']}), music {'yes' if mus else 'no'}, $0")
+    return {"asset_id": a.id, "storage_key": a.storage_key, "frames": n, "seconds": round(n / comp["kit_story"]["fps"], 2), "set": comp["set"],
+            "notes": comp["notes"] + notes.get("head_turns", []) and comp["notes"], "music": bool(mus), "walk": notes.get("walk")}

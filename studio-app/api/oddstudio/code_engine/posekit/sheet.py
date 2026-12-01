@@ -218,6 +218,8 @@ def adopt(folder: Path, source: Path, spec: dict | None = None, name: str = "") 
     folder, source = Path(folder), Path(source)
     (folder / "raw").mkdir(parents=True, exist_ok=True)
     for n, stem in V3_RAW.items():
+        if n not in NAMES:
+            continue
         shutil.copyfile(source / "raw" / f"{stem}.png", folder / "raw" / f"{n}.png")
     return build_manifest(folder, spec, name)
 
