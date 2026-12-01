@@ -21,7 +21,8 @@ function Library() {
   const [tab, setTab] = useState<string>(q.get('tab') || 'sets');
   return (
     <>
-      <div className="spread"><h1>Explainer library</h1><Link className="btn sm" href="/explainer">All shorts</Link></div>
+      <div className="spread"><h1>Library</h1><span className="row small"><Link className="btn sm" href="/explainer">All shorts</Link>
+        <Link className="btn sm" href="/characters">Old house characters</Link></span></div>
       <div className="tabs">{TABS.map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}</div>
       {tab === 'sets' ? <Sets /> : tab === 'characters' ? <Characters /> : tab === 'music' ? <Music /> : <PromptTemplate />}
     </>

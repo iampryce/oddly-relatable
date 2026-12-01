@@ -60,8 +60,8 @@ export default function EpisodePage({params}: {params: Promise<{id: string}>}) {
 
   if (error && !ep) return <ErrorBox error={error} />;
   // a narrated short is made in its own wizard (narrated_short.py)
-  if (ep?.kind === 'narrated_short') return <section className="card"><h1 style={{marginTop: 0}}>{ep.title}</h1>
-    <p>This is a narrated short. <Link href={`/shorts/${id}`}>Open it in the New short wizard</Link>.</p></section>;
+  if (ep?.kind === 'narrated_short') return <section className="card"><h1 style={{marginTop: 0}}>Not available</h1>
+    <p>This item is no longer shown. <Link href="/">Back to Home</Link>.</p></section>;
   if (!ep || !ws) return <p className="muted">Loading…</p>;
   const lib = library || [];
   const chars = episodeCharacters(cast || null, au || null, lib);

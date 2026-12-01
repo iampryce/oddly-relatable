@@ -1,17 +1,17 @@
 'use client';
-// The studio frame (clean dashboard, 2026-11-25): one top bar: Episodes, Explainer Shorts (code engine, 2026-11-29),
-// Characters, Chat and Settings. Everything else (Overview, Ideas, Scripts, Storyboards, Production, Lab, Video Library, Publishing, Bin) is
-// still at its own address and listed under Settings › Advanced; nothing was removed.
+// The studio frame (owner's UX standard, 2026-12-01): a simple menu: Home, Library, Settings. Studios are switched from the
+// top. Characters (the old house cast) sit inside Library and Chat inside Settings. Everything else (Overview, Ideas, Scripts, Storyboards,
+// Production, Lab, Video Library, Publishing, Bin) is still at its own address and listed under Settings › Advanced; nothing was removed.
 import Link from 'next/link';
 import {usePathname, useRouter} from 'next/navigation';
 import {api} from '@/lib/api';
 import StudioSwitcher from '@/components/StudioSwitcher';
 
-const NAV = [['/', 'Episodes'], ['/explainer', 'Explainer Shorts'], ['/characters', 'Characters'], ['/chat', 'Chat'],
-  ['/settings', 'Settings']] as const;
+const NAV = [['/', 'Home'], ['/explainer/library', 'Library'], ['/settings', 'Settings']] as const;
 
 // the pages reached from Settings › Advanced keep Settings highlighted
 export const ADVANCED = [
+  ['/chat', 'Chat', 'Ask the studio questions'],
   ['/overview', 'Overview', 'Studio totals, disk use and recent activity'], ['/ideas', 'Ideas', 'Script-first ideas and audio uploads'],
   ['/scripts', 'Scripts', 'Scripts waiting for approval'], ['/storyboards', 'Storyboards', 'Storyboards waiting for approval'],
   ['/production', 'Production', 'Every job: running, failed, retry'], ['/lab', 'Lab', 'Shot and model comparisons'],
@@ -20,7 +20,9 @@ export const ADVANCED = [
 ] as const;
 
 function active(path: string, href: string): boolean {
-  if (href === '/') return path === '/' || path.startsWith('/episodes');
+  if (href === '/') return path === '/' || path.startsWith('/episodes') || 
+    (path.startsWith('/explainer') && !path.startsWith('/explainer/library'));
+  if (href === '/explainer/library') return path.startsWith('/explainer/library') || path.startsWith('/characters');
   if (href === '/settings') return path.startsWith('/settings') || ADVANCED.some(([h]) => path.startsWith(h));
   return path.startsWith(href);
 }
