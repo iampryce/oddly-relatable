@@ -78,5 +78,45 @@ class HeadTests(unittest.TestCase):
         self.assertTrue(any("no head manifest" in x["message"] for x in compile_story(bad)["flags"]))
 
 
+@unittest.skipUnless(HAVE_CAIRO, "pycairo not installed")
+class GenericityTests(unittest.TestCase):
+    """A new character is DATA: a manifest and 8 images (made by the dashboard's Faces flow), no code. Every character in cast/ obeys the
+    same rules, and the two-character story renders with both."""
+
+    def test_every_character_in_the_cast_folder_is_valid_under_the_lock(self):
+        from oddstudio.code_engine import heads, style_lock
+        from oddstudio.code_engine.compiler import compile_story
+        lock = style_lock.load("stickman")
+        names = sorted(p.name for p in CAST.iterdir() if (p / "manifest.json").is_file())
+        self.assertGreaterEqual(len(names), 2)                                   # cap and the second character
+        for n in names:
+            m = heads.load(n)
+            self.assertEqual(list(m["heads"]), style_lock.expressions(lock), n)
+            self.assertEqual(style_lock.check(style_lock.apply_defaults(m["spec"], lock), lock), [], n)
+            diams = [m["anchors"][e]["diam"] for e in m["heads"]]
+            self.assertLess(max(diams) - min(diams), 60, n)                      # one head size across the 8 images
+            for f in m["heads"].values():
+                self.assertTrue((CAST / n / f).is_file(), (n, f))
+
+    def test_the_two_character_story_compiles_and_both_use_hard_cuts_and_the_same_framing_rules(self):
+        from oddstudio.code_engine.compiler import compile_story
+        story = json.loads((Path(__file__).resolve().parent / "fixtures" / "ideas" / "cap_and_quinn.json").read_text())
+        res = compile_story(story)
+        self.assertEqual(res["flags"], [], res["flags"])
+        panel = res["scene"]["panels"][0]
+        self.assertEqual(sorted(a["id"] for a in panel["actors"]), ["cap", "quinn"])
+        for a in panel["actors"]:
+            self.assertEqual((a["spec"]["body_style"], a["spec"]["blush"], a["spec"]["skin_tone"]), ("line", False, "#FFFFFF"))
+            self.assertEqual(len(a["spec"]["heads"]["order"]), 8)
+            for i in range(240):
+                P = a["rig"](i * 0.03)
+                self.assertEqual(round(P["ex_a"]), round(P["ex_b"]))             # hard cuts, never two faces
+        from oddstudio.code_engine import autoframe
+        from oddstudio.code_engine.scene import panel_rects
+        r = panel_rects(res["scene"]["layout"], 1, 1080, 1920)[0]
+        self.assertEqual(autoframe.crop_report(panel, r[2], r[3], res["scene"]["seconds"]), [])
+        self.assertIn("track", panel["camera"])                                  # the camera follows the action
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,75 @@
+{
+ "id": "quinn",
+ "name": "Quinn",
+ "heads": {
+  "calm": "calm.png",
+  "happy": "happy.png",
+  "sad": "sad.png",
+  "angry": "angry.png",
+  "surprised": "surprised.png",
+  "tired": "tired.png",
+  "unsure": "unsure.png",
+  "proud": "proud.png"
+ },
+ "anchors": {
+  "calm": {
+   "cx": 245.3,
+   "cy": 314.3,
+   "diam": 398.2
+  },
+  "happy": {
+   "cx": 228.8,
+   "cy": 285.9,
+   "diam": 432.2
+  },
+  "sad": {
+   "cx": 245.3,
+   "cy": 302.9,
+   "diam": 398.2
+  },
+  "angry": {
+   "cx": 228.8,
+   "cy": 285.9,
+   "diam": 432.2
+  },
+  "surprised": {
+   "cx": 228.8,
+   "cy": 285.9,
+   "diam": 432.2
+  },
+  "tired": {
+   "cx": 245.3,
+   "cy": 302.9,
+   "diam": 398.2
+  },
+  "unsure": {
+   "cx": 228.8,
+   "cy": 297.3,
+   "diam": 432.2
+  },
+  "proud": {
+   "cx": 228.8,
+   "cy": 285.9,
+   "diam": 432.2
+  }
+ },
+ "spec": {
+  "spec_version": 1,
+  "name": "Quinn",
+  "body": {
+   "width": "slim",
+   "height": "average"
+  },
+  "hair": {
+   "type": "messy",
+   "colour": "#A0522D"
+  },
+  "headgear": {
+   "type": "none"
+  },
+  "accessories": [
+   "glasses"
+  ]
+ },
+ "note": "Second test character, made entirely through the dashboard Faces flow (saved character, 8 faces, $0.315) on 2026-12-01."
+}
