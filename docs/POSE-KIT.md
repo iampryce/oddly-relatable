@@ -39,6 +39,22 @@ per-character cap raised to $1.50 (ledger `art_guard`).
 - **Side-view faces:** eye ~70 % toward the facing edge, brow above it, a mouth that notches the outline.
 - **Set depth:** contact shadows, a warm rim light on the edges facing the window, floor props, a woven rug with fringe.
 
+## The cast step and the set library (dashboard)
+
+- **Cast step** (Library > Characters > a saved character > *Pose sheet*): `posekit/sheet.py`, routes `/api/explainer/characters/saved/<id>/posesheet`
+  (+ `/redo`, `/approve`, `/<pose>.png[?raw=1]`), job `posekit_sheet`. The button shows the character name, the pose count and the price
+  ($0.71 for 18 poses); a confirm repeats the price; the per-character cap is **$1.50** and every redo counts inside it (ledger in
+  `poses/ledger.json`, tries per pose shown). The review sheet shows each pose **as the kit renders it** (v3 face, kit-drawn bun, the default
+  head angle), with toggles for the anchors and for the raw cut-out; a redo opens a bottom sheet with its price; any change un-approves the
+  sheet. `sheet.approved_manifest(folder)` is what later videos load. No paid call is made in development or tests (the existing stick-v3
+  sheet answers the test hook; `sheet.adopt` loads it into a saved character).
+- **Head outline:** the key step fits the head circle on each pose (centre fitted, radius and thickness from the stand pose), clears the old
+  outline in the redrawn span and draws one anti-aliased arc, so there is no doubled arc (`tests/test_posekit.py` checks the thickness along
+  the circle stays within +-15 % of the median).
+- **Set library** (`posekit/sets.py`): bedroom and office, one anchors contract (`REQUIRED_ANCHORS`, `sets.validate`), wide sets, stand spots,
+  obstacles. A story names a set by id or `sets.pick(text)` chooses the nearest by tag overlap. API: `GET /api/explainer/posekit/sets`,
+  `POST .../sets/pick`, `GET .../sets/<id>.png`.
+
 Known limits: the `lie` pose has an oversized head (failed the check, unused); the `jump` feet are angular; poses are rigid images (no
 limb bending), so reaching a new spot is a pose switch plus slide. Seedance/green-screen/chaining and the code rig (`figure_v3`) are
 held, not deleted.
