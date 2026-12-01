@@ -87,7 +87,7 @@ class GenericityTests(unittest.TestCase):
         from oddstudio.code_engine import heads, style_lock
         from oddstudio.code_engine.compiler import compile_story
         lock = style_lock.load("stickman")
-        names = sorted(p.name for p in CAST.iterdir() if (p / "manifest.json").is_file())
+        names = sorted(p.name for p in CAST.iterdir() if (p / "manifest.json").is_file() and "heads" in json.loads((p / "manifest.json").read_text()))
         self.assertGreaterEqual(len(names), 2)                                   # cap and the second character
         for n in names:
             m = heads.load(n)

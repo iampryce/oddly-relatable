@@ -1,0 +1,19 @@
+{
+ "title": "Bedroom test: walk in, sit, type, frustrated, cheer",
+ "character": "stick-v3", "set": "bedroom", "fps": 24, "seconds": 15.0,
+ "walk": {"keys": ["walk_contact_a", "walk_pass", "walk_contact_b", "walk_pass"], "start_x": 60},
+ "beats": [
+  {"do": "walk", "face": "calm", "dur": 1.6},
+  {"do": "sit", "pose": "sit", "dur": 1.3, "face": "calm"},
+  {"do": "sit", "pose": "type", "dur": 2.6, "face": "calm"},
+  {"do": "sit", "pose": "type", "dur": 1.1, "face": "unsure"},
+  {"do": "sit", "pose": "type", "dur": 0.9, "face": "angry"},
+  {"do": "stand", "pose": "frustrated", "dur": 2.3, "face": "angry", "look": "camera"},
+  {"do": "stand", "pose": "sigh", "dur": 1.7, "face": "sad", "look": "camera"},
+  {"do": "stand", "pose": "celebrate", "dur": 0.6, "face": "happy", "look": "camera"},
+  {"do": "jump", "pose": "jump", "dur": 0.4, "face": "happy", "look": "camera"},
+  {"do": "stand", "pose": "celebrate", "dur": "rest", "face": "happy"}
+ ],
+ "face_changes": [{"t": 13.9, "from": "happy", "face": "proud"}],
+ "blinks": [1.3, 3.9, 6.2, 8.8, 11.4, 13.2]
+}
