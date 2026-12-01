@@ -46,10 +46,13 @@ export default function Shell({children}: {children: React.ReactNode}) {
           {NAV.map(([href, label]) => <Link key={href} href={href} className={active(path, href) ? 'on' : ''}
             aria-current={active(path, href) ? 'page' : undefined}>{label}</Link>)}
         </nav>
-        <div className="appbar-tools">
-          <button className="btn sm" onClick={toggle} aria-label="Switch light or dark theme">Theme</button>
-          <button className="btn sm" onClick={logout}>Sign out</button>
-        </div>
+        <details className="usermenu">
+          <summary aria-label="Menu" title="Menu">⋯</summary>
+          <div className="usermenu-panel">
+            <button className="btn sm" onClick={toggle}>Switch light / dark</button>
+            <button className="btn sm" onClick={logout}>Sign out</button>
+          </div>
+        </details>
       </header>
       <main className="main">{children}</main>
     </div>

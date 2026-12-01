@@ -27,7 +27,7 @@ export default function Home() {
       <section aria-label="Recent videos" className="stack" style={{marginTop: 24}}>
         <h2 style={{margin: 0}}>Your videos</h2>
         {loading ? <p className="muted">Loading…</p> : !recent.length ? <p className="muted">Nothing in progress. Type an idea above to start.</p>
-          : <div className="card ep-list">{recent.map(i => <Row key={i.key} item={i} />)}</div>}
+          : <div className="card home-list">{recent.map(i => <Row key={i.key} item={i} />)}</div>}
       </section>
     </>
   );
@@ -36,9 +36,11 @@ export default function Home() {
 // One video: its title, what kind it is, ONE plain status, and the one main button.
 function Row({item}: {item: HomeItem}) {
   return (
-    <div className="ep-row" style={{alignItems: 'center', textAlign: 'left'}}>
-      <span className="ep-title" style={{textAlign: 'left'}}>{item.title}<span className="muted small"> · {KIND_LABEL[item.kind]}</span><br />
-        <span className={`small ep-status ${item.status.tone}`}>{item.status.text}</span></span>
+    <div className="home-row">
+      <div className="home-row-text">
+        <div className="home-row-title">{item.title}</div>
+        <div className="home-row-meta"><span className="muted">{KIND_LABEL[item.kind]}</span> · <span className={`ep-status ${item.status.tone}`}>{item.status.text}</span></div>
+      </div>
       <Link className="btn primary sm" href={item.href}>Continue</Link>
     </div>);
 }
