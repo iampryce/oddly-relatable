@@ -2,6 +2,7 @@
 // Explainer Shorts building blocks: the character card (live preview drawn by the server, the spec editor with its
 // flags, save for reuse), the set picker with previews and the music waveform.
 import {useEffect, useState} from 'react';
+import {PoseSheetPanel} from '@/components/PoseSheet';
 import {api, ApiError} from '@/lib/api';
 import {waveformPath} from '@/lib/explainer';
 import {HeadsView, headsButton, headsConfirmText, headsErrorText, headsStatus} from '@/lib/heads';
@@ -110,6 +111,7 @@ export function CharacterEditor({id, spec, onChange, set = 'plain', emotion = 'c
           <button className="btn sm" disabled={!parsed || !!flags.length} onClick={save}>Save character for reuse</button>
           {saved ? <span className="small muted">{saved}</span> : null}
         </div>
+        {sid ? <PoseSheetPanel savedId={sid} /> : null}
         {sid ? <HeadsPanel savedId={sid} /> : null}
       </div>
     </div>

@@ -130,3 +130,24 @@ def character_heads(ctx: Ctx) -> dict:
         sc.spec = {**sc.spec, "heads": cast_id}                    # complete: stories that use this character draw these heads
     ctx.db.commit()
     return {"made": [m["expression"] for m in pl["missing"]], "usd": pl["usd"], "cast_id": cast_id}
+
+
+@task
+def posekit_sheet(ctx: Ctx) -> dict:
+    """Make (or redo) the pose sheet of a saved character: the studio's WaveSpeed provider under the per-character cap ($1.50, every retry
+    counted). payload: {"saved_id", "only": [pose names] | null}. The price was shown and confirmed in the dashboard before queueing."""
+    from ..models import SavedCharacter
+    from . import heads as H, style_lock
+    from .posekit import sheet
+    sc = ctx.db.get(SavedCharacter, int(ctx.job.payload["saved_id"]))
+    if not sc:
+        raise RuntimeError("the saved character no longer exists")
+    lock = style_lock.load("stickman")
+    folder = H.work_cast_dir() / f"sc{sc.id}" / "poses"
+
+    def progress(p):
+        ctx.job.progress = p
+        ctx.db.commit()
+
+    pl = sheet.make(ctx.db, dict(sc.spec), sc.name, folder, lock, ctx.log, progress, only=ctx.job.payload.get("only"))
+    return {"made": [m["pose"] for m in pl["missing"]], "usd": pl["usd"]}

@@ -127,3 +127,50 @@ def strip_bun(rgba: Image.Image, head: dict) -> Image.Image:
     lay = lay.resize((box[2] - box[0], box[3] - box[1]), Image.LANCZOS)
     img.alpha_composite(lay, (box[0], box[1]))
     return img
+
+
+def _white_components(rgba: Image.Image, seeds):
+    """Flood-fill the opaque WHITE pixels from the seeds that are white; returns [(mask, area)] of the distinct regions (largest first)."""
+    a = np.array(rgba)
+    white = ((a[..., :3].min(2) > 228) & (a[..., 3] > 200))
+    mark = Image.fromarray((white * 255).astype(np.uint8), "L").copy()
+    out = []
+    for (x, y) in seeds:
+        x, y = int(x), int(y)
+        if not (0 <= x < mark.width and 0 <= y < mark.height) or mark.getpixel((x, y)) != 255:
+            continue
+        ImageDraw.floodfill(mark, (x, y), 128)
+        m = np.array(mark) == 128
+        out.append((m, int(m.sum())))
+        mark = Image.fromarray(np.where(m, 0, np.array(mark)).astype(np.uint8), "L").copy()          # remove it so it is not found twice
+    return sorted(out, key=lambda t: -t[1])
+
+
+def hip_point(rgba: Image.Image, head: dict):
+    """Where a seated body rests on a seat: the bottom of the torso (the white region below the head with the largest area), as (x, y)
+    in image pixels. None when no torso is found."""
+    cx, cy, R = head["cx"], head["cy"], head["d"] / 2
+    seeds = [(cx + i * 0.08 * head["d"], cy + R + j * 0.08 * head["d"]) for i in range(-6, 4) for j in range(2, 8)]
+    comps = _white_components(rgba, seeds)
+    comps = [c for c in comps if c[1] > 1500]
+    if not comps:
+        return None
+    m = comps[0][0]
+    ys, xs = np.nonzero(m)
+    y = ys.max()
+    band = ys > y - 12
+    return [round(float(xs[band].mean()), 1), float(y)]
+
+
+def hand_points(rgba: Image.Image, head: dict, hip) -> list:
+    """The mitten hands of a pose with the arms forward (typing): the white regions right of the torso between the chin and below the hip;
+    their centres as [x, y], the right-most first."""
+    cx, cy, R = head["cx"], head["cy"], head["d"] / 2
+    seeds = [(hip[0] + 60 + i * 24, cy + R + 60 + j * 22) for i in range(0, 14) for j in range(0, 14)]
+    comps = [c for c in _white_components(rgba, seeds) if 300 < c[1] < 12000]
+    pts = []
+    for m, area in comps[:4]:
+        ys, xs = np.nonzero(m)
+        if xs.mean() > hip[0] + 90 and ys.mean() < hip[1] + 40:
+            pts.append([round(float(xs.mean()), 1), round(float(ys.mean()), 1)])
+    return sorted(pts, key=lambda p: -p[0])[:2]

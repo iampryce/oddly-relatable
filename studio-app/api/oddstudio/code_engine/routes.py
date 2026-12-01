@@ -313,3 +313,102 @@ def heads_image(cid: int, expr: str):
     if not re.fullmatch(r"[a-z]+", expr) or not f.is_file():
         raise HTTPException(404, "no such head")
     return Response(f.read_bytes(), media_type="image/png", headers={"Cache-Control": "private, max-age=60"})
+
+
+# ---------------------------------------------------------------- pose sheet (the cast step of the pose-sheet renderer)
+class PoseSheetIn(BaseModel):
+    confirm_usd: float
+    pose: str | None = None                     # a redo of this one pose
+
+
+def _poses_dir(cid: int) -> Path:
+    return _heads_dir(cid) / "poses"
+
+
+def _sheet_view(db: Session, c: SavedCharacter) -> dict:
+    from ..models import Job
+    from .posekit import sheet
+    folder = _poses_dir(c.id)
+    pl = sheet.plan(folder)
+    man = sheet.load_manifest(folder) or {"poses": {}}
+    job = None
+    for j in db.query(Job).filter(Job.kind == "posekit_sheet").order_by(Job.id.desc()).limit(20).all():
+        if (j.payload or {}).get("saved_id") == c.id:
+            job = {"id": j.id, "status": j.status, "progress": j.progress or {}, "error": j.error or "", "only": (j.payload or {}).get("only")}
+            break
+    base = f"/api/explainer/characters/saved/{c.id}/posesheet"
+    return {"character": c.id, "name": c.name, "pose_count": sheet.POSE_COUNT, "poses": pl["poses"], "have": pl["have"], "ready": not pl["missing"],
+            "price_usd": pl["usd"], "per_pose": pl["missing"], "redo_usd": pl["redo_usd"], "attempts": pl["attempts"], "spent_usd": pl["spent"],
+            "cap_usd": pl["cap"], "over_cap": pl["over_cap"], "model": pl["model"], "approved": sheet.is_approved(folder), "job": job,
+            "images": {n: f"{base}/{n}.png" for n in pl["have"] if n in man["poses"]},
+            "anchors": {n: {k: p[k] for k in ("head", "feet_x", "floor_y", "hip", "hands", "bbox") if k in p} for n, p in man["poses"].items()},
+            "identity": man.get("identity")}
+
+
+@router.get("/characters/saved/{cid}/posesheet")
+def posesheet_status(cid: int, db: Session = Depends(get_db)):
+    """The pose sheet of a saved character: which poses exist, what making the rest costs (shown before anything is spent), the ledger
+    (retries counted inside the cap), the approval, the anchors found in each pose, and the running job."""
+    c = db.get(SavedCharacter, cid)
+    if not c:
+        raise HTTPException(404, "not found")
+    return _sheet_view(db, c)
+
+
+def _posesheet_start(cid: int, body: PoseSheetIn, db: Session, only: list | None):
+    from ..queue import enqueue
+    from .posekit import sheet
+    c = db.get(SavedCharacter, cid)
+    if not c:
+        raise HTTPException(404, "not found")
+    folder = _poses_dir(cid)
+    v = _sheet_view(db, c)
+    if v["job"] and v["job"]["status"] in ("queued", "running"):
+        raise HTTPException(409, "the pose sheet is already being made")
+    pl = sheet.plan(folder, redo=only)
+    if not pl["missing"]:
+        raise HTTPException(409, "this character already has its whole pose sheet")
+    if pl["over_cap"]:
+        raise HTTPException(409, f"this would pass the ${pl['cap']:.2f} cap for one character (${pl['spent']:.2f} spent): nothing was sent")
+    if abs(body.confirm_usd - pl["usd"]) > 0.0005:
+        raise HTTPException(409, f"the price is ${pl['usd']:.2f}; confirm that amount to continue")
+    enqueue(db, "posekit_sheet", payload={"saved_id": cid, "only": only})
+    return _sheet_view(db, c)
+
+
+@router.post("/characters/saved/{cid}/posesheet")
+def posesheet_make(cid: int, body: PoseSheetIn, db: Session = Depends(get_db)):
+    """Make the missing poses. The caller must send the price it showed (confirm_usd); a changed price or a pass over the cap refuses and
+    nothing is sent to the provider."""
+    return _posesheet_start(cid, body, db, None)
+
+
+@router.post("/characters/saved/{cid}/posesheet/redo")
+def posesheet_redo(cid: int, body: PoseSheetIn, db: Session = Depends(get_db)):
+    """Redo one pose (its price is shown on the button and counted inside the cap); the sheet has to be approved again."""
+    from .posekit import sheet
+    if body.pose not in sheet.NAMES:
+        raise HTTPException(422, f"unknown pose {body.pose!r}")
+    return _posesheet_start(cid, body, db, [body.pose])
+
+
+@router.post("/characters/saved/{cid}/posesheet/approve")
+def posesheet_approve(cid: int, db: Session = Depends(get_db)):
+    """Approve the sheet: it is reused for every later video with this character."""
+    from .posekit import sheet
+    c = db.get(SavedCharacter, cid)
+    if not c:
+        raise HTTPException(404, "not found")
+    try:
+        sheet.approve(_poses_dir(cid))
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    return _sheet_view(db, c)
+
+
+@router.get("/characters/saved/{cid}/posesheet/{pose}.png")
+def posesheet_image(cid: int, pose: str):
+    f = _poses_dir(cid) / f"{pose}.png"
+    if not re.fullmatch(r"[a-z_]+", pose) or not f.is_file():
+        raise HTTPException(404, "no such pose")
+    return Response(f.read_bytes(), media_type="image/png", headers={"Cache-Control": "private, max-age=60"})
