@@ -1,0 +1,41 @@
+name: Slow tests
+
+# The slow API test files (tests/slow_tests.txt: renders, many jobs) and the full 18-pose sheet run. They run on every push to main in
+# parallel with CI and report on their own: a failure here is a red mark to fix forward, it does not hold the Deploy.
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: slow-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  slow:
+    name: Slow API tests (shard ${{ matrix.shard }} of 2)
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
+    defaults:
+      run:
+        working-directory: studio-app/api
+    env:
+      ODD_SLOW_TESTS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: studio-app/api/requirements.txt
+      - name: Install ffmpeg, cairo and the dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libcairo2-dev pkg-config
+          pip install -r requirements.txt pycairo==1.27.0
+      - name: Slow tests (this shard)
+        run: python tests/run_shard.py --slow-only --shard ${{ matrix.shard }} --of 2

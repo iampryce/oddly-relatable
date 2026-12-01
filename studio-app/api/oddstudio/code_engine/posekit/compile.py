@@ -19,11 +19,14 @@ ACTION_POSE = {
     "carry": "carry", "pick_up": "hold", "place": "hold", "drink": "hold", "eat": "hold", "use_phone": "hold",
     "walk_to": "walk", "run": "walk",
 }
-SEATED = {"sit", "type"}
+SEATED = {"sit", "type", "sit_edge"}
 # the emotion registry (code engine) -> the face's 8 expressions
 EMOTION_FACE = {"calm": "calm", "happy": "happy", "satisfied": "happy", "sad": "sad", "angry": "angry", "frustrated": "angry", "surprised": "surprised",
                 "tired": "tired", "unsure": "unsure", "proud": "proud"}
 NO_POSE = {"sleep": "lie", "wake_up": "sit_edge"}
+
+
+from .sheet import NAMES as S_NAMES
 
 
 def _flag(flags, where, message):
@@ -43,9 +46,9 @@ def is_kit_story(story: dict) -> bool:
     return story.get("schema") == "posekit-1" or any("pose" in b for b in (story.get("beats") or []))
 
 
-def compile_story(story: dict, manifest: dict, fps: int = 24) -> dict:
+def compile_story(story: dict, manifest, fps: int = 24, choices: dict | None = None) -> dict:
     if is_kit_story(story):
-        return compile_kit_story(story, manifest, fps)
+        return compile_kit_story(story, manifest, fps, choices)
     flags, notes = [], []
     poses = (manifest or {}).get("poses") or {}
     actor, cast = _main_actor(story)
@@ -125,33 +128,91 @@ def _blinks(seconds: float) -> list:
     return auto_blinks(seconds, 7)
 
 
-def compile_kit_story(story: dict, manifest: dict, fps: int = 24) -> dict:
-    """A story in the kit's own schema (what ChatGPT writes from the pose-sheet prompt, prompt.py): beats with character, pose, emotion,
-    facing/look, on-screen text and seconds. A pose or emotion that does not exist is mapped to the nearest real one with a plain note;
-    when nothing is close it is a flag (and `fix_prompt` in the validate step asks ChatGPT to correct it)."""
+def compile_kit_story(story: dict, manifests, fps: int = 24, choices: dict | None = None) -> dict:
+    """A story in the kit's own schema (what ChatGPT writes from the pose-sheet prompt, prompt.py): 1-3 characters, beats with who, pose,
+    emotion, facing/look, on-screen text and seconds.
+      * `manifests`: {character name: approved manifest}, or ONE manifest (a single-character story).
+      * A pose that does not exist: the nearest real pose with a plain note; a plain-words action that matches nothing is listed in
+        `missing_poses` with the closest pose, and the owner picks "use the closest" (free) or "draw a new pose" (a priced step) through `choices`
+        ({word: pose name}); until then it is a flag.
+      * A character without an approved sheet is listed in `new_characters` (name + one-line look) and flagged until its sheet is approved."""
     from . import prompt as P
-    flags, notes = [], []
-    have = set(((manifest or {}).get("poses")) or {})
-    allowed = [n for n, _ in P.pose_list(have)]
-    faces = P.emotion_list()
+    flags, notes, missing = [], [], []
+    choices = choices or {}
+    if "poses" in (manifests or {}):                                    # one manifest: every beat's character is that character
+        names0 = [b.get("character") for b in story.get("beats") or [] if b.get("character")]
+        manifests = {(names0[0] if names0 else "main"): manifests}
+        single = True
+    else:
+        single = False
+    lower = {k.lower(): (k, m) for k, m in (manifests or {}).items()}
+    listed = {c["name"]: c for c in (story.get("characters") or []) if isinstance(c, dict) and c.get("name")}
+    names = []
+    for b in story.get("beats") or []:
+        n = b.get("character")
+        if n and n not in names:
+            names.append(n)
+    for n in listed:
+        if n not in names:
+            names.append(n)
+    if single and len(names) > 1:                                         # several names but only one manifest was given
+        _flag(flags, "beats", f"the beats name {len(names)} characters ({', '.join(names)}) but only one pose sheet was given")
+    if len(names) > 3:
+        _flag(flags, "characters", f"a story has at most 3 characters; this one has {len(names)}: {', '.join(names)}")
+    new_chars, have = [], {}
+    for n in names:
+        hit = lower.get(n.lower())
+        if hit:
+            have[n] = hit[1]
+        elif single:
+            have[n] = next(iter(lower.values()))[1]
+        else:
+            look = (listed.get(n) or {}).get("look", "")
+            new_chars.append({"name": n, "look": look})
+            _flag(flags, "characters", f"{n} has no approved pose sheet yet: create the character and approve its poses first")
     beats_in = story.get("beats") or []
     if not beats_in:
         _flag(flags, "beats", "the story has no beats")
-    names = []
-    for b in beats_in:
-        if b.get("character") and b["character"] not in names:
-            names.append(b["character"])
-    if len(names) > 1:
-        _flag(flags, "beats", f"the pose-sheet renderer draws ONE character per video; the beats name {len(names)} ({', '.join(names)}). Keep one")
-    kit_beats, seated = [], False
+    words = " ".join([story.get("idea", ""), story.get("title", ""), str(story.get("set", ""))] + [str(b.get("text", "")) for b in beats_in])
+    pick = sets.pick(words, story.get("set"))
+    seat_list = sets.seats(pick["set"])
+    occupied = {}                                              # seat id -> who sits there now
+    def seat_for(who, pose):
+        """The seat for a sitting pose: the one he already holds, else a free seat that fits; if every fitting seat is taken, the occupant of the
+        first one stands up (None when the set has no seat for this pose)."""
+        fit = [x for x in seat_list if pose in x["poses"]]
+        if not fit:
+            return None, None
+        for x in fit:
+            if occupied.get(x["id"]) == who:
+                return x, None
+        for x in fit:
+            if x["id"] not in occupied:
+                return x, None
+        return fit[0], occupied[fit[0]["id"]]
+    kit_beats = []
     for bi, b in enumerate(beats_in):
         where = f"beats[{bi}]"
+        who = b.get("character") or (names[0] if names else None)
+        man = have.get(who)
+        if man is None:
+            continue
+        poses = set(man.get("poses") or {})
+        allowed = [n for n, _ in P.pose_list(poses)] + [k for k in poses if k not in S_NAMES]      # + extra (drawn-on-request) poses
+        faces = P.emotion_list()
         pose_w, emo_w = b.get("pose"), b.get("emotion", "calm")
         pose, how = P.nearest(pose_w, allowed, {k: v for k, v in ACTION_POSE.items() if v in allowed or v == "walk"})
         if pose is None:
-            _flag(flags, where, f"pose {pose_w!r} does not exist: use one of {', '.join(allowed)}")
-            continue
-        if how != "exact":
+            ch = choices.get(str(pose_w))
+            if ch and ch in allowed:
+                pose, how = ch, "choice"
+                notes.append(f"beat {bi + 1}: {pose_w!r} will use the {pose!r} pose")
+            else:
+                close = P.closest(pose_w, allowed)
+                missing.append({"beat": bi + 1, "who": who, "word": str(pose_w), "closest": close})
+                _flag(flags, where, f"choose how to draw {pose_w!r}: use the {close!r} pose (free) or make a new pose (about $0.04)")
+                continue
+        if how not in ("exact", "choice"):
             notes.append(f"beat {bi + 1}: pose {pose_w!r} was changed to {pose!r}")
         emo, ehow = P.nearest(emo_w, faces, EMOTION_FACE)
         if emo is None:
@@ -160,7 +221,7 @@ def compile_kit_story(story: dict, manifest: dict, fps: int = 24) -> dict:
         elif ehow != "exact":
             notes.append(f"beat {bi + 1}: emotion {emo_w!r} was changed to {emo!r}")
         dur = max(0.8, min(6.0, float(b.get("seconds") or 2.0)))
-        kb = {"face": emo, "dur": round(dur, 3)}
+        kb = {"who": who, "face": emo, "dur": round(dur, 3)}
         if b.get("text"):
             kb["text"] = str(b["text"])[:60]
         for k in ("facing", "look"):
@@ -168,25 +229,44 @@ def compile_kit_story(story: dict, manifest: dict, fps: int = 24) -> dict:
                 kb[k] = b[k]
         if pose == "walk":
             if kit_beats:
-                _flag(flags, where, "a walk is only supported as the very first beat (the character enters); use another pose here")
+                _flag(flags, where, "a walk is only supported as the very first beat for now (the character enters); use another pose here")
                 continue
             kb["do"] = "walk"
         elif pose in SEATED:
-            kb.update({"do": "sit", "pose": pose})
-            seated = True
+            seat, evict = seat_for(who, pose)
+            if seat is None:
+                _flag(flags, where, f"the {pick['set']} set has no seat for the {pose!r} pose: use another pose or another set")
+                continue
+            kb.update({"do": "sit", "pose": pose, "seat": seat["id"]})
+            if evict:
+                kb["evicts"] = [evict]
+                notes.append(f"beat {bi + 1}: {evict} stands up so {who} can sit (every seat for this pose is taken)")
+            for k, v in list(occupied.items()):
+                if v == who:
+                    del occupied[k]
+            occupied[seat["id"]] = who
         else:
+            for k, v in list(occupied.items()):
+                if v == who:
+                    del occupied[k]
             kb.update({"do": "jump" if pose == "jump" else "stand", "pose": pose})
-            seated = False
-        if pose == "type" and not any(x.get("pose") in SEATED for x in kit_beats):
-            kit_beats.append({"do": "sit", "pose": "sit", "dur": 0.5, "face": emo})
+        if pose == "type" and not any(x.get("who") == who and x.get("do") == "sit" for x in kit_beats):
+            kit_beats.append({"who": who, "do": "sit", "pose": "sit", "dur": 0.5, "face": emo, "seat": kb["seat"]})
             kb["dur"] = round(max(0.5, kb["dur"] - 0.5), 3)
             notes.append(f"beat {bi + 1}: a short sit-down was added before typing")
         kit_beats.append(kb)
     seconds = round(sum(b["dur"] for b in kit_beats), 3)
     if kit_beats:
         kit_beats[-1]["dur"] = "rest"
-    words = " ".join([story.get("idea", ""), story.get("title", ""), str(story.get("set", ""))] + [str(b.get("text", "")) for b in beats_in])
-    pick = sets.pick(words, story.get("set"))
-    kit_story = {"title": story.get("title", ""), "character": "approved-sheet", "set": pick["set"], "fps": fps, "seconds": seconds,
+    actors = [n for n in names if n in have][:3]
+    sig = {}
+    for n in actors:                                                        # two characters with the same look cannot be told apart
+        m = have[n]
+        key = (tuple(m.get("extras") or []), m.get("bun_colour") if "bun" in (m.get("extras") or []) else None, (m.get("look") or "").strip().lower())
+        if key in sig:
+            notes.append(f"{sig[key]} and {n} have the same look: give each character its own one-line look before a real video")
+        sig.setdefault(key, n)
+    kit_story = {"title": story.get("title", ""), "character": "approved-sheet", "actors": actors, "set": pick["set"], "fps": fps, "seconds": seconds,
                  "walk": {"keys": ["walk_contact_a", "walk_pass", "walk_contact_b", "walk_pass"], "start_x": 60}, "beats": kit_beats, "blinks": _blinks(seconds)}
-    return {"kit_story": kit_story, "flags": flags, "set": pick["set"], "set_why": pick["why"], "seconds": seconds, "notes": notes}
+    return {"kit_story": kit_story, "flags": flags, "set": pick["set"], "set_why": pick["why"], "seconds": seconds, "notes": notes,
+            "missing_poses": missing, "new_characters": new_chars, "actors": actors}

@@ -23,6 +23,7 @@ def pose_list(poses) -> list:
     have = set(poses)
     text = {n: t for n, t, _ in S.POSES}
     out = [(n, text[n].rstrip(".")) for n in S.NAMES if n in have and n not in INTERNAL and n != "lie"]
+    out += [(n, "a pose drawn on request: " + n.replace("_", " ")) for n in sorted(have) if n not in text and n not in INTERNAL]
     if all(k in have for k in WALK_KEYS):
         out.insert(0, (WALK, "walks in from the left to the chair (ONLY as the first beat)"))
     return out
@@ -32,39 +33,60 @@ def emotion_list() -> list:
     return list(figure_v3.ORDER)
 
 
-def example(poses: list, name: str) -> dict:
+def example(poses: list, name: str, second: str | None = None) -> dict:
     names = [p[0] for p in poses]
     pick = lambda i: names[i % len(names)]
-    return {"schema": SCHEMA, "title": "Why we hit snooze", "idea": "short idea sentence", "set": sets.DEFAULT, "music_mood": "funny",
-            "beats": [{"character": name, "pose": pick(0), "emotion": "calm", "facing": "right", "text": "SHORT CAPTION", "seconds": 2.5},
-                      {"character": name, "pose": pick(1), "emotion": "happy", "look": "camera", "text": "", "seconds": 2.5}]}
+    ex = {"schema": SCHEMA, "title": "Why we hit snooze", "idea": "short idea sentence", "set": sets.DEFAULT, "music_mood": "funny",
+          "characters": [{"name": name, "new": False}],
+          "beats": [{"character": name, "pose": pick(0), "emotion": "calm", "facing": "right", "text": "SHORT CAPTION", "seconds": 2.5},
+                    {"character": name, "pose": pick(1), "emotion": "happy", "look": "camera", "text": "", "seconds": 2.5}]}
+    if second:
+        ex["characters"].append({"name": second, "new": True, "look": "tall, short black hair, round glasses"})
+        ex["beats"].append({"character": second, "pose": "a plain-words action, for example: pours a coffee", "emotion": "unsure", "text": "", "seconds": 2.0})
+    return ex
 
 
-def build_prompt(idea: str, character: str, poses) -> str:
-    pl = pose_list(poses)
-    ex = json.dumps(example(pl, character), indent=1)
+def build_prompt(idea: str, characters, poses=None, intro: str | None = None) -> str:
+    """`characters`: [(name, poses)] of the characters with an APPROVED pose sheet (a plain name + poses still works for one character)."""
+    if isinstance(characters, str):
+        characters = [(characters, poses)]
+    names = [n for n, _ in characters]
+    union = {}
+    for _, ps in characters:
+        for n, d in pose_list(ps):
+            union.setdefault(n, d)
+    ex = json.dumps(example(list(union.items()), names[0], "Bo" if len(names) < 3 else None), indent=1)
     sl = "\n".join(f"  - {i}: {sets.get(i)['label']} ({', '.join(sets.get(i)['tags'].split()[:6])}...)" for i in sets.ids())
-    return f"""You write a short animated explainer video (a YouTube Short / TikTok / Reel, 9:16, about 15 seconds) acted by ONE stick-figure character
-called {character}. No voiceover: the acting and the short on-screen captions tell the story.
+    per = "\n".join(f"  - {n} can do: {', '.join(x for x, _ in pose_list(ps))}" for n, ps in characters) if len(characters) > 1 or True else ""
+    who = ", ".join(names)
+    return f"""You write a short animated explainer video (a YouTube Short / TikTok / Reel, 9:16, about 15 seconds) acted by 1 to 3 stick-figure characters.
+No voiceover: the acting and the short on-screen captions tell the story.
 
-IDEA: {idea}
+CHARACTERS WE ALREADY HAVE (ready to use, with their approved pose sheets): {who}.
+You may add up to {3 - min(len(names), 3) if len(names) < 3 else 0} new character(s) (3 characters at most in all): list each new one in "characters" with "new": true and ONE line for its look
+(for example "tall, short black hair, round glasses"). We draw them before the video is made.
+
+{intro or "IDEA: " + idea}
 
 Answer with ONE JSON object only (no text before or after), exactly in this shape (schema "{SCHEMA}"):
 
 {ex}
 
 RULES
-- "character" is always "{character}" (one character per video).
-- "pose" must be ONE of these, spelled exactly:
-{chr(10).join(f'  - {n}: {d}' for n, d in pl)}
+- "character" in each beat is one of the characters above or a new one you listed. One character acts per beat; the others stand by.
+- "pose": PREFER one of these, spelled exactly (what each character can do is listed per character):
+{chr(10).join(f'  - {n}: {d}' for n, d in union.items())}
+{per}
+  If the story needs another action, write it in plain words in "pose" (for example "pours a coffee"): the renderer uses the closest listed pose for free,
+  or offers to draw a new pose for about $0.04.
 - "emotion" must be ONE of: {', '.join(emotion_list())}.
 - "facing" ("left" or "right") and "look" ("camera" or one of front, 3q_left, 3q_right, side_left, side_right) are optional; leave them out and the
   kit decides (a walker faces where he goes, someone at the desk faces the desk, the last beat looks at the camera). Use "look": "camera" for a reaction or the punchline.
 - "text" is the on-screen caption of the beat (at most 6 words, or an empty string). "seconds" is 1.5 to 4 per beat; 5 to 8 beats; about 15 seconds in all.
 - "set" is ONE of these ids, or a short description of the place (the kit picks the nearest set):
 {sl}
-- Sitting poses (sit, type) happen at the desk; a "walk" is only allowed as the very first beat.
-- Do not invent poses, emotions or sets: anything not listed is rejected.
+- Sitting poses happen at the set's seats (a set has a limited number of chairs; the kit only stands a character up when no free seat is left).
+- CURRENT LIMITS (they may be lifted later, not permanent rules): a "walk" is only supported as the very first beat; one set per video.
 """
 
 
@@ -112,7 +134,9 @@ def nearest(word, allowed, aliases=None):
     if aliases and k in aliases and aliases[k] in allowed:
         return aliases[k], "alias"
     pool = list(allowed) + list(aliases or {})
-    m = difflib.get_close_matches(k, pool, n=1, cutoff=0.72)             # 'typing' -> 'type', but 'moonwalk' is NOT 'walk'
+    m = difflib.get_close_matches(k, pool, n=1, cutoff=0.55)
+    # 'typing' -> 'type' and 'waving' -> 'wave' (the same stem), but 'moonwalk' is NOT 'walk' (only the ending matches)
+    m = [x for x in m if difflib.SequenceMatcher(None, k, x).ratio() >= 0.72 or k[:3] == x[:3]]
     if m:
         hit = m[0]
         hit = aliases[hit] if aliases and hit in aliases and hit not in allowed else hit
@@ -120,10 +144,10 @@ def nearest(word, allowed, aliases=None):
     return None, ""
 
 
-def build_concept_prompt(concept: str, character: str, poses) -> str:
+def build_concept_prompt(concept: str, characters, poses=None) -> str:
     """For a rough story the owner already wrote (prose): the SAME schema and rules as build_prompt, with the concept embedded verbatim and an
     instruction to convert it without changing the idea."""
-    base = build_prompt("(see the concept below)", character, poses)
+    base = build_prompt("(see the concept below)", characters, poses)
     head, rules = base.split("IDEA: (see the concept below)", 1)
     return (head + "CONCEPT (written by the creator; keep its idea, its order of events and its jokes exactly: you only CONVERT it into the schema below, "
             "choosing poses, emotions, captions and timing for it; do not add, remove or rewrite what happens):\n<<<\n" + concept.strip() + "\n>>>\n" + rules)
@@ -141,3 +165,13 @@ must be something the animation can SHOW with these poses: {pl}; and these emoti
 For each idea give: a title, ONE sentence that says the whole story, the setting, the emotion arc (for example calm -> frustrated -> proud), and the
 punchline in the last beat. Make them relatable and funny, not generic. Number them 1 to {n}.
 """
+
+
+def closest(word, allowed) -> str:
+    """The best free substitute for a plain-words action no pose matches: the most similar name, else the plain standing pose."""
+    k = _key(word)
+    m = difflib.get_close_matches(k, list(allowed), n=1, cutoff=0.0)
+    for tok in k.split("_"):                                                  # a word of the action may match a pose ('pours coffee' ~ 'carry'? no: only exact tokens)
+        if tok in allowed:
+            return tok
+    return m[0] if m and difflib.SequenceMatcher(None, k, m[0]).ratio() > 0.35 else ("stand" if "stand" in allowed else list(allowed)[0])

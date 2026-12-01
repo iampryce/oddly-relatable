@@ -53,6 +53,7 @@ class Kit:
         full = json.loads((self.dir / "manifest.json").read_text())
         self.man = full["poses"]
         self.identity = full.get("identity", "bun")                                 # the stick-v3 sheet's identity is its bun
+        self.extras = full.get("extras", ["bun"] if self.identity == "bun" else [])  # what the kit draws on the head: a bun, glasses
         self.bun_colour = full.get("bun_colour", BUN_COLOUR)
         self.img = {n: Image.open(self.dir / p["file"]).convert("RGBA") for n, p in self.man.items()}
         self.k = HEAD_D_SCENE / self.man["stand"]["head"]["d"]
@@ -86,8 +87,16 @@ class Kit:
         hx, _ = self.head_xy(name, flip, sc)
         return x - hx, y_floor - self.man[name]["floor_y"] * self.k * sc
 
-    def origin_seat(self, name, flip):
-        sx, sy = self.anchors["chair_seat"]
+    def seat_by_id(self, seat_id, pose):
+        """The seat (dict) with this id, else the first seat whose poses fit."""
+        seats = self.anchors.get("seats") or []
+        for x in seats:
+            if x["id"] == seat_id:
+                return x
+        return next((x for x in seats if pose in x["poses"]), {"id": "chair", "at": self.anchors["chair_seat"], "front": True})
+
+    def origin_seat(self, name, flip, at=None):
+        sx, sy = at or self.anchors["chair_seat"]
         hx, hy = self.pt(name, self.man[name]["hip"], flip)
         return sx - hx, sy - hy
 
@@ -106,7 +115,7 @@ class Kit:
     def face(self, expr, blink, angle, sc=1.0):
         key = (expr, blink, angle, round(sc, 3))
         if key not in self._face:
-            self._face[key] = self._sprite(480, lambda c: figure_v3.draw_face_features(c, expr, 0.06 if blink else 1.0, angle=angle), sc)
+            self._face[key] = self._sprite(480, lambda c: figure_v3.draw_face_features(c, expr, 0.06 if blink else 1.0, angle=angle, glasses="glasses" in self.extras), sc)
         return self._face[key]
 
     def bun(self, angle, sc=1.0):
@@ -119,16 +128,15 @@ class Kit:
     def head_layers(self, layer_behind, layer_over, name, org, flip, expr, blink, angle, sc=1.0):
         hx, hy = self.head_xy(name, flip, sc)
         cx, cy = org[0] + hx, org[1] + hy
-        if self.identity == "bun":                                                  # the kit draws a bun identity by head angle
+        if "bun" in self.extras:                                                    # the kit draws a bun identity by head angle
             bs = self.bun(angle, sc)
             target = layer_behind if figure_v3.bun_spec(angle)[3] else layer_over
             target.paste(bs, (round(cx - bs.width / 2), round(cy - bs.height / 2)), bs)
         return cx, cy
 
-    def draw(self, st):
-        cam = round(st.get("cam", 0.0))
-        box = (cam, 0, cam + self.vig.width, self.back.height)
-        canvas = self.back.crop(box)
+    def draw_actor(self, canvas, st, cam):
+        """Composite ONE actor (ground shadow, bun behind the head, the pose, the bun over it, the v3 face) onto a scene canvas."""
+        cam = round(cam)
         sx, sy, sw = st["shadow"]
         sx -= cam
         lift = st.get("lift", 0.0)
@@ -151,11 +159,31 @@ class Kit:
         fs = self.face(st["expr"], st["blink"], st["head"], sc)
         fl = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
         fl.paste(fs, (round(cx - fs.width / 2), round(cy - fs.height / 2)), fs)
-        canvas = Image.alpha_composite(canvas, fl)
-        if st["mode"] == "seat":                          # the desk's front panel is in front of a seated figure's legs
+        return Image.alpha_composite(canvas, fl)
+
+    def draw(self, st):
+        cam = round(st.get("cam", 0.0))
+        box = (cam, 0, cam + self.vig.width, self.back.height)
+        canvas = self.draw_actor(self.back.crop(box), st, cam)
+        if st["mode"] == "seat" and st.get("front", True):   # the desk's front panel is in front of a seated figure's legs
             canvas = Image.alpha_composite(canvas, self.front.crop(box))
         out = Image.alpha_composite(canvas, self.vig).convert("RGB")
         return caption(out, st.get("text")) if st.get("text") else out
+
+    def draw_scene(self, sts, text=None):
+        """Several actors in one set: the seated actor (back row), the desk front panel, then the standing actors left to right, the vignette and
+        the caption. Each item of `sts` is (kit, state); every state carries the same camera."""
+        cam = round(sts[0][1].get("cam", 0.0))
+        box = (cam, 0, cam + self.vig.width, self.back.height)
+        canvas = self.back.crop(box)
+        for kit, st in [x for x in sts if x[1]["mode"] == "seat"]:
+            canvas = kit.draw_actor(canvas, st, cam)
+        if any(st["mode"] == "seat" and st.get("front", True) for _, st in sts):
+            canvas = Image.alpha_composite(canvas, self.front.crop(box))
+        for kit, st in sorted([x for x in sts if x[1]["mode"] != "seat"], key=lambda x: x[1]["org"][0]):
+            canvas = kit.draw_actor(canvas, st, cam)
+        out = Image.alpha_composite(canvas, self.vig).convert("RGB")
+        return caption(out, text) if text else out
 
     def head_crop(self, expr, angle, size=300):
         """A head-only picture (the standing pose's head with its bun and the face), for the angle x emotion sheet."""
@@ -184,14 +212,34 @@ class Kit:
         return [(cx - R, cy - R, cx + R, cy + R), (cx - 38 * sc, cy + R, cx + 38 * sc, cy + R + (y_floor - cy - R) * 0.45),
                 (cx - 45 * sc, cy + R + (y_floor - cy - R) * 0.45, cx + 45 * sc, y_floor)]
 
-    def stand_x(self, name, flip, preferred, y_floor, sc=1.0):
+    def state_boxes(self, st):
+        """The whole-body boxes of a placed actor (a state of plan()): head, torso, legs (what other actors must not cross) and `full`, the pose's
+        whole box with the arms (which may reach out, but not across another actor's body). Set pixels."""
+        name, flip, sc, org = st["pose"], st["flip"], st.get("scale", 1.0), st["org"]
+        hx, hy = self.head_xy(name, flip, sc)
+        R = HEAD_D_SCENE * sc / 2
+        cx, cy = org[0] + hx, org[1] + hy
+        yf = org[1] + self.man[name]["floor_y"] * self.k * sc
+        t = cy + R + (yf - cy - R) * 0.45
+        b = self.man[name]["bbox"]
+        xa, xb = (self.pt(name, (b[0], 0), flip, sc)[0], self.pt(name, (b[2], 0), flip, sc)[0])
+        return {"head": (cx - R, cy - R, cx + R, cy + R), "torso": (cx - 38 * sc, cy + R, cx + 38 * sc, t), "legs": (cx - 45 * sc, t, cx + 45 * sc, yf),
+                "full": (org[0] + min(xa, xb), org[1] + b[1] * self.k * sc, org[0] + max(xa, xb), yf)}
+
+    def stand_x(self, name, flip, preferred, y_floor, sc=1.0, extra=None):
         b = self.man[name]["bbox"]
 
         def extent(x):
             org = self.origin_floor(name, flip, x, y_floor, sc)
             xa, xb = self.pt(name, (b[0], 0), flip, sc)[0], self.pt(name, (b[2], 0), flip, sc)[0]
             return org[0] + min(xa, xb), org[0] + max(xa, xb)
-        return rules.free_spot(lambda x: self.boxes(name, flip, x, y_floor, sc), self.anchors["obstacles"], preferred, lo=40.0,
+        obstacles = {**self.anchors["obstacles"], **(extra or {})}            # the set's tall furniture + the other actors' bodies and reach
+
+        def arms(x):
+            org = self.origin_floor(name, flip, x, y_floor, sc)
+            xa, xb = self.pt(name, (b[0], 0), flip, sc)[0], self.pt(name, (b[2], 0), flip, sc)[0]
+            return [(org[0] + min(xa, xb), org[1] + b[1] * self.k * sc, org[0] + max(xa, xb), y_floor)]
+        return rules.free_spot(lambda x: self.boxes(name, flip, x, y_floor, sc), obstacles, preferred, arms_fn=arms, lo=40.0,
                                hi=self.back.width - 40.0, extent_fn=extent, frame=(8.0, self.back.width - 8.0))
 
 
@@ -241,20 +289,21 @@ def plan(story, kit):
         if mids:
             notes["head_turns"].append({"beat": bi, "from": prev_head, "via": mids, "to": head})
         if do == "sit":
-            org, spot = kit.origin_seat(pose, flip), None
+            seat = kit.seat_by_id(b.get("seat"), pose)
+            org, spot = kit.origin_seat(pose, flip, seat["at"]), None
         else:
             pref = b.get("spot", A["stand_spot"][0])
             ysp, sc = A["stand_spot"][1], A["downstage_scale"]          # DOWNSTAGE: nearer the camera, a little bigger
             if do == "jump" and notes["stand_spots"]:                  # a jump leaves from the spot he is standing on: no sideways teleport
                 x, ov, moved = notes["stand_spots"][-1]["x"], 0.0, False
             else:
-                x, ov, moved = kit.stand_x(pose, flip, pref, ysp, sc)
+                x, ov, moved = kit.stand_x(pose, flip, pref, ysp, sc, story.get("extra_obstacles"))
             org = kit.origin_floor(pose, flip, x, ysp, sc)
             notes["stand_spots"].append({"beat": bi, "pose": pose, "x": x, "preferred": pref, "moved": moved, "overlap": ov})
         sc = 1.0 if do == "sit" else A["downstage_scale"]
         hx, _ = kit.head_xy(pose, flip, sc)
         for j in range(n):
-            st = {"text": b.get("text"), "pose": pose, "flip": flip, "mode": "seat" if do == "sit" else "floor", "org": org, "face": b["face"], "j": j, "n": n, "beat": bi,
+            st = {"text": b.get("text"), "front": do == "sit" and seat.get("front", True), "pose": pose, "flip": flip, "mode": "seat" if do == "sit" else "floor", "org": org, "face": b["face"], "j": j, "n": n, "beat": bi,
                   "head": mids[j] if j < len(mids) else head, "jump": do == "jump", "scale": sc}
             st["dy"] = (1.4 if do == "sit" else 3.0) * math.sin(j / fps * 2 * math.pi * (0.8 if do == "sit" else 1.1))
             if do == "jump":
@@ -284,10 +333,129 @@ def follow_camera(states, set_w, screen_w, lead=0.42, ease=0.14):
         st["cam"] = min(hi, max(0.0, cam))
 
 
+ACTOR_GAP_FRAC = 0.12                 # the smallest air between two bodies, as a fraction of the head size (scales with the character)
+ACTOR_GAP = 150.0
+
+
+def _hold_beats(story, name, first_dur, seated_poses=("sit", "type", "sit_edge")):
+    """The beats of ONE actor of a multi-actor story: its own beats as written, and, while another actor acts, a hold of what it was doing (it
+    keeps its seat, or stands by); it stands up only when another actor's beat takes its seat (`evicts`)."""
+    out, last_pose, last_face, my_seat = [], "stand", "calm", None
+    for i, b in enumerate(story["beats"]):
+        if b.get("who", story["actors"][0]) == name:
+            out.append(dict(b))
+            if b.get("pose"):
+                last_pose = b["pose"]
+            my_seat = b.get("seat") if b.get("do") == "sit" else None
+            last_face = b["face"]
+            continue
+        evicted = name in (b.get("evicts") or [])
+        pose = "stand" if evicted or last_pose == "walk" else last_pose
+        if pose not in seated_poses:
+            my_seat = None
+        dur = first_dur if (i == 0 and b.get("do") == "walk" and first_dur) else b["dur"]
+        hold = {"do": "sit" if pose in seated_poses else "stand", "pose": pose, "dur": dur, "face": last_face, "look": "camera"}
+        if my_seat and pose in seated_poses:
+            hold["seat"] = my_seat
+        out.append(hold)
+        last_pose = pose
+    return out
+
+
+def plan_multi(story, kits):
+    """Per-actor state lists for a story with 2-3 actors: each actor is planned like a single-actor story (its beats + holds), standing spots are
+    assigned one after another so no two actors overlap, and the camera follows whoever acts."""
+    actors = story["actors"]
+    first = story["beats"][0]
+    notes, per = {"actors": {}}, {}
+    # the walker first: its real walk time aligns everyone's first beat
+    walk_s = None
+    if first.get("do") == "walk":
+        walker = first.get("who", actors[0])
+        s0 = {**story, "beats": _hold_beats(story, walker, None), "extra_obstacles": {}}
+        st0, n0 = plan(s0, kits[walker])
+        walk_s = n0["walk"]["seconds"]
+    spots, extra = {}, {}
+    A = kits[actors[0]].anchors
+    sc0, ysp = A["downstage_scale"], A["stand_spot"][1]
+    gap = ACTOR_GAP_FRAC * HEAD_D_SCENE * sc0                     # the smallest air between two bodies: a fraction of the character's size
+    reach = {}                                                    # how far an actor's arms reach from its head across ALL the poses it uses
+    for name in actors:
+        kit = kits[name]
+        used = {b.get("pose") for b in story["beats"] if b.get("who", actors[0]) == name and b.get("pose")} | {"stand"}
+        hw = 0.0
+        for pose in used:
+            if pose in kit.man and pose != "walk":
+                bb = kit.man[pose]["bbox"]
+                hx = kit.head_xy(pose, False, sc0)[0]
+                hw = max(hw, abs(kit.pt(pose, (bb[0], 0), False, sc0)[0] - hx), abs(kit.pt(pose, (bb[2], 0), False, sc0)[0] - hx))
+        reach[name] = hw
+    for sid in {b.get("seat") for b in story["beats"] if b.get("seat")}:        # a used seat is a body too: standing actors keep clear of it
+        seat = kits[actors[0]].seat_by_id(sid, "sit")
+        extra[f"body_seat_{sid}"] = [seat["at"][0] - HEAD_D_SCENE * sc0 / 2 - gap, 300, seat["at"][0] + 260, 1100]
+    placed = []
+    for k, name in enumerate(actors):
+        kit = kits[name]
+        pref = A["stand_spot"][0] + (0 if k == 0 else (-1) ** k * 300 * ((k + 1) // 2))
+        x, _, _ = kit.stand_x("stand", False, pref, ysp, sc0, extra)
+        spots[name] = x
+        body = HEAD_D_SCENE * sc0 / 2 + gap                       # the body's half-width (the head is its widest part) plus the air
+        # the new actor's BODY must stay clear of the placed actor's arm reach, and its ARMS clear of the placed actor's body
+        extra = {**extra, f"reach_{k}": [x - reach[name] - gap, 300, x + reach[name] + gap, 1100], f"body_{k}": [x - body, 300, x + body, 1100]}
+        placed.append(name)
+    for name in actors:
+        idx = actors.index(name)
+        others = {k: v for k, v in extra.items() if not k.endswith(f"_{idx}")}
+        beats = _hold_beats(story, name, walk_s)
+        for b in beats:
+            if b["do"] != "walk":
+                b.setdefault("spot", spots[name])
+        sa = {**story, "beats": beats, "extra_obstacles": others, "seconds": story["seconds"]}
+        per[name], notes["actors"][name] = plan(sa, kits[name])
+        notes["actors"][name]["spot"] = spots[name]
+    n = min(len(v) for v in per.values())
+    return {k: v[:n] for k, v in per.items()}, notes
+
+
+def render_multi(story, out, kits, progress=None):
+    """Draw a multi-actor story: every actor's states, the camera following whoever acts, the caption of the acting beat."""
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    per, notes = plan_multi(story, kits)
+    actors = story["actors"]
+    n = len(per[actors[0]])
+    beats = story["beats"]
+    acting = []
+    for i in range(n):
+        bi = per[actors[0]][i]["beat"]
+        acting.append(beats[min(bi, len(beats) - 1)].get("who", actors[0]))
+    synth = [{"cx": per[acting[i]][i]["cx"] if "cx" in per[acting[i]][i] else per[acting[i]][i]["org"][0]} for i in range(n)]
+    follow_camera(synth, kits[actors[0]].back.width, kits[actors[0]].vig.width)
+    fps, blinks = story["fps"], story["blinks"]
+    base = kits[actors[0]]
+    for i in range(n):
+        sts = []
+        for k, name in enumerate(actors):
+            st = per[name][i]
+            st["cam"] = synth[i]["cam"]
+            st["expr"] = st["face"]
+            st["blink"] = any(abs(i / fps - b - 0.25 * k) < 1.5 / fps for b in blinks)       # actors do not blink in lockstep
+            sts.append((kits[name], st))
+        text = per[acting[i]][i].get("text")
+        base.draw_scene(sts, text).save(out / f"{i + 1:04d}.png")
+        if progress and i % 12 == 0:
+            progress(i + 1, n)
+    notes["frames"] = n
+    (out / "info.json").write_text(json.dumps(notes, indent=1, default=str))
+    return n, notes
+
+
 def render_frames(story, out, kit=None, progress=None):
     """Draw every frame of a kit story into `out` (PNGs 0001...). `kit` is a Kit (default: the story's cast id and set)."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
+    if isinstance(kit, dict):                                  # several actors: {name: Kit}
+        return render_multi(story, out, kit, progress)
     if kit is None:
         set_id = sets.pick(" ".join(str(b.get("text", "")) for b in story["beats"]) + " " + story.get("title", ""), story.get("set"))["set"]
         kit = Kit(story["character"], sets.draw(set_id))

@@ -9,7 +9,7 @@ import re
 from . import bedroom, office
 
 REQUIRED_ANCHORS = ("size", "screen", "floor_back", "floor_front", "chair_seat", "chair_front", "keyboard", "desk_surface_y", "desk_x",
-                    "stand_spot", "obstacles", "downstage_scale", "ui_safe_bottom")
+                    "stand_spot", "obstacles", "downstage_scale", "ui_safe_bottom", "seats")
 
 SETS = {
     "bedroom": {"label": "Bedroom in the morning", "module": bedroom,
@@ -52,6 +52,11 @@ def validate(anchors: dict) -> list:
         bad.append("the stand spot is inside the UI-safe bottom zone")
     if not anchors["stand_spot"][1] > anchors["floor_back"]:
         bad.append("the stand spot must be downstage of the furniture line")
+    if not anchors["seats"]:
+        bad.append("a set needs at least one seat")
+    for st in anchors["seats"]:
+        if not (0 <= st["at"][0] <= w and 0 <= st["at"][1] <= h) or not st.get("poses") or "id" not in st:
+            bad.append(f"seat {st.get('id')} is incomplete or outside the set")
     for name, (x0, y0, x1, y1) in anchors["obstacles"].items():
         if not (x0 < x1 and y0 < y1):
             bad.append(f"obstacle {name} is empty")
@@ -83,3 +88,8 @@ def pick(text: str = "", wanted: str | None = None) -> dict:
         if sc > best_score:
             best, best_score = sid, sc
     return {"set": best, "score": best_score, "why": f"{best_score} matching word(s)" if best_score else f"no match: the default set ({DEFAULT})"}
+
+
+def seats(set_id: str) -> list:
+    """The seats of a set (data: id, kind, point, the poses that fit, desk, front panel)."""
+    return list(get(set_id)["module"].ANCHORS["seats"])

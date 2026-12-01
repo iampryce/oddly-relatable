@@ -11,6 +11,8 @@ import {ErrorBox} from '@/components/ui';
 import {HomeItem, KIND_LABEL, itemFromEpisode, itemFromShort, recentItems} from '@/lib/home';
 import {KEEP_VIDEO_TEXT, videoSeconds} from '@/components/VideoNotesOptions';
 import {SHORT_MAX, SOURCE_LIMIT} from '@/lib/remake';
+import {copyText} from '@/lib/clipboard';
+import {CopyFallback} from '@/components/CopyFallback';
 import {INTAKE_LABEL, INTAKE_NEXT, Intake, detectInput, titleFor} from '@/lib/intake';
 import {round1, windowError, windowFrom} from '@/lib/trimWindow';
 import {money} from '@/lib/dashboard';
@@ -54,6 +56,7 @@ function Make() {
   const [idea, setIdea] = useState('');
   const [treatAs, setTreatAs] = useState<'auto' | Intake>('auto');
   const [ideasMsg, setIdeasMsg] = useState('');
+  const [manual, setManual] = useState<string | null>(null);
   const detected = detectInput(idea);
   const intake: Intake = treatAs === 'auto' ? detected : treatAs;
   const [file, setFile] = useState<File | null>(null);
@@ -85,8 +88,11 @@ function Make() {
   const ready = path === 'remake' ? !!file && rights && notesOk && !tooLong : idea.trim().length >= 3;
   const choose = (p: 'explainer' | 'remake') => { setPath(p); if (p === 'remake' && !file) pick.current?.click(); };
   const getIdeas = async () => {
-    try { const r = await api('/explainer/posekit/ideas-prompt'); await navigator.clipboard.writeText(r.prompt); setIdeasMsg('Copied: paste it into ChatGPT to get 10 ideas.'); }
-    catch { setIdeasMsg('Could not copy the ideas prompt.'); }
+    try {
+      const r = await api('/explainer/posekit/ideas-prompt');
+      if (await copyText(r.prompt)) { setManual(null); setIdeasMsg('Copied: paste it into ChatGPT to get 10 ideas.'); }
+      else { setManual(r.prompt); setIdeasMsg(''); }
+    } catch { setIdeasMsg('Could not get the ideas prompt.'); }
     setTimeout(() => setIdeasMsg(''), 4000);
   };
   const make = () => run('make', async () => {
@@ -142,6 +148,7 @@ function Make() {
         <span className="small muted">{path === 'remake' ? (notes ? 'The analysis is the only paid part; the price is on the button.' : 'Free. Paid steps always show their price first.') : 'Free to start.'}
           {path === 'explainer' ? <> <button type="button" className="btn sm" style={{marginLeft: 6}} onClick={getIdeas}>Get ideas</button>{ideasMsg ? <> {ideasMsg}</> : null}</> : null}</span>
         <input ref={pick} type="file" accept="video/*,audio/*" hidden onChange={e => { const f = e.target.files?.[0]; if (f) { setFile(f); setPath('remake'); } e.target.value = ''; }} />
+        {manual ? <CopyFallback text={manual} label="the ideas prompt for ChatGPT" onClose={() => setManual(null)} /> : null}
         <ErrorBox error={error} />
       </div>
     </section>);

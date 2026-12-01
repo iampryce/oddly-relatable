@@ -55,6 +55,24 @@ per-character cap raised to $1.50 (ledger `art_guard`).
   obstacles. A story names a set by id or `sets.pick(text)` chooses the nearest by tag overlap. API: `GET /api/explainer/posekit/sets`,
   `POST .../sets/pick`, `GET .../sets/<id>.png`.
 
+## Slice 3 and 3b: from a story to a video (dashboard + API)
+
+- **Story in the kit's schema** (`posekit-1`, `posekit/prompt.py`): the ChatGPT prompt is BUILT from the registries (the approved poses of every character,
+  the face's emotions, the set library); "pose" prefers the list and may be plain words; "characters" lists new ones with a one-line look. Paste-back
+  (`/posekit/validate`): close misses are mapped to the nearest real name with a plain note; a plain-words action is a CHOICE (the closest pose, free, or a
+  new pose, $0.04 with the owner's go, `posesheet/custom`); anything else comes with a ready-made fix-it prompt. One copy, one paste. The Home box detects
+  idea / rough story / finished story (`lib/intake.ts`) and has Get ideas.
+- **Compile** (`posekit/compile.py`): beats -> pose, face, facing, look, set, seat per beat; flags say what to change. **Render** (`render.py`): 1-3 actors in
+  one set, each planned from its own beats plus holds, standing spots from the set's obstacles and the other actors' BODY boxes (head, torso, legs, with an air
+  gap that scales with the head size; arms may reach out but not across a body), the camera follows whoever acts, captions per beat, then music.
+  **Seats are data** (`anchors["seats"]`: bedroom = chair + bed edge, office = desk chair + visitor chair); someone stands up only when no seat that fits is free.
+- **Every character has its own look:** the cast step's one-line look goes verbatim into every pose prompt; a bun and glasses are drawn by the KIT at every
+  head angle (the prompt tells the model not to draw them); two characters with the same look get a note. A test pairing that reuses one sheet for two
+  characters is labelled TEST in the tests.
+- **Copy fallback** (`lib/clipboard.ts`, `components/CopyFallback.tsx`): if the browser blocks copying, the full text appears in a selectable box with Select all.
+- **Tests:** `tests/run_shard.py` deals the test files out by size so the suite uses every core (`--jobs 8` locally, a matrix of 4 shards in CI); the slow
+  files (`tests/slow_tests.txt`) run in the separate `Slow tests` workflow, which does not gate the Deploy.
+
 Known limits: the `lie` pose has an oversized head (failed the check, unused); the `jump` feet are angular; poses are rigid images (no
 limb bending), so reaching a new spot is a pose switch plus slide. Seedance/green-screen/chaining and the code rig (`figure_v3`) are
 held, not deleted.

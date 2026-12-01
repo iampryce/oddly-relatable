@@ -462,34 +462,33 @@ class KitRenderIn(BaseModel):
     saved_id: int
     story: dict
     music_key: str | None = None
+    choices: dict | None = None                    # {a plain-words pose: the pose to use instead}
 
 
-def _kit_compile(db: Session, saved_id: int, story: dict) -> dict:
-    from .posekit import compile as C, sheet
-    c = db.get(SavedCharacter, saved_id)
-    if not c:
-        raise HTTPException(404, "character not found")
-    man = sheet.approved_manifest(_poses_dir(saved_id))
-    if man is None:
-        raise HTTPException(409, f"approve {c.name}'s pose sheet first (Library > Characters > Pose sheet)")
-    return C.compile_story(story, man)
+def _kit_compile(db: Session, saved_id: int, story: dict, choices: dict | None = None) -> dict:
+    from .posekit import cast, compile as C
+    try:
+        mans, _ = cast.resolve(db, saved_id, story)
+    except LookupError as e:
+        raise HTTPException(404 if "not found" in str(e) else 409, str(e))
+    return C.compile_story(story, mans, 24, choices)
 
 
 @router.post("/posekit/compile")
 def posekit_compile(body: KitRenderIn, db: Session = Depends(get_db)):
     """Check an Explainer story against the character's approved pose sheet: the kit story (pose, face, facing, look, set per beat) and every
     flag that says what to change. Free; nothing is rendered."""
-    return _kit_compile(db, body.saved_id, body.story)
+    return _kit_compile(db, body.saved_id, body.story, body.choices)
 
 
 @router.post("/posekit/render")
 def posekit_render_start(body: KitRenderIn, db: Session = Depends(get_db)):
     """Render the story with the pose-sheet kit (a job; $0). A story with flags is refused with the list of changes."""
     from ..queue import enqueue
-    comp = _kit_compile(db, body.saved_id, body.story)
+    comp = _kit_compile(db, body.saved_id, body.story, body.choices)
     if comp["flags"]:
         raise HTTPException(422, "; ".join(f["message"] for f in comp["flags"]))
-    job = enqueue(db, "posekit_render", payload={"saved_id": body.saved_id, "story": body.story, "music_key": body.music_key})
+    job = enqueue(db, "posekit_render", payload={"saved_id": body.saved_id, "story": body.story, "music_key": body.music_key, "choices": body.choices})
     return {"job": job.id, "set": comp["set"], "set_why": comp["set_why"], "seconds": comp["seconds"], "notes": comp["notes"], "cost_usd": 0.0}
 
 
@@ -515,6 +514,7 @@ class KitPromptIn(BaseModel):
 class KitValidateIn(BaseModel):
     saved_id: int
     text: str | dict
+    choices: dict | None = None
 
 
 @router.get("/posekit/characters")
@@ -525,7 +525,8 @@ def posekit_characters(db: Session = Depends(get_db)):
     for c in db.query(SavedCharacter).order_by(SavedCharacter.id.desc()).all():
         man = sheet.approved_manifest(_poses_dir(c.id))
         if man:
-            out.append({"id": c.id, "name": c.name, "poses": [n for n, _ in P.pose_list(man["poses"])], "identity": man.get("identity")})
+            out.append({"id": c.id, "name": c.name, "poses": [n for n, _ in P.pose_list(man["poses"])], "pose_count": len(man["poses"]),
+                        "identity": man.get("identity")})
     return out
 
 
@@ -540,7 +541,12 @@ def posekit_prompt(body: KitPromptIn, db: Session = Depends(get_db)):
     if man is None:
         raise HTTPException(409, f"approve {c.name}'s pose sheet first (Library > Characters > Pose sheet)")
     text = body.idea.strip() or "(describe the idea here)"
-    prompt = P.build_concept_prompt(text, c.name, man["poses"]) if body.mode == "concept" else P.build_prompt(text, c.name, man["poses"])
+    cast = [(c.name, man["poses"])]                                  # the chosen character first, then every other character with an approved sheet
+    for o in db.query(SavedCharacter).filter(SavedCharacter.id != c.id).order_by(SavedCharacter.id).all():
+        om = sheet.approved_manifest(_poses_dir(o.id))
+        if om and len(cast) < 3:
+            cast.append((o.name, om["poses"]))
+    prompt = P.build_concept_prompt(text, cast) if body.mode == "concept" else P.build_prompt(text, cast)
     return {"prompt": prompt,
             "poses": [{"name": n, "text": d} for n, d in P.pose_list(man["poses"])], "emotions": P.emotion_list(), "sets": sets.ids()}
 
@@ -549,23 +555,23 @@ def posekit_prompt(body: KitPromptIn, db: Session = Depends(get_db)):
 def posekit_validate(body: KitValidateIn, db: Session = Depends(get_db)):
     """Check ChatGPT's pasted answer: the story with every close miss mapped to the nearest real pose/emotion (a plain note each), the flags
     that remain, and, when something has to be fixed by ChatGPT, a ready-made 'fix this' prompt."""
-    from .posekit import compile as C, prompt as P, sets, sheet
-    c = db.get(SavedCharacter, body.saved_id)
-    if not c:
-        raise HTTPException(404, "character not found")
-    man = sheet.approved_manifest(_poses_dir(c.id))
-    if man is None:
-        raise HTTPException(409, f"approve {c.name}'s pose sheet first (Library > Characters > Pose sheet)")
+    from .posekit import cast, compile as C, prompt as P
     try:
         story = P.extract_json(body.text)
     except Exception as e:
         return {"ok": False, "story": None, "notes": [], "flags": [{"where": "answer", "message": f"I could not read that as JSON ({e}). Paste ChatGPT's whole answer."}],
-                "fix_prompt": None}
-    comp = C.compile_story(story, man)
-    issues = [f["message"] for f in comp["flags"]]
+                "fix_prompt": None, "missing_poses": [], "new_characters": []}
+    try:
+        mans, _ = cast.resolve(db, body.saved_id, story)
+    except LookupError as e:
+        raise HTTPException(404 if "not found" in str(e) else 409, str(e))
+    comp = C.compile_story(story, mans, 24, body.choices)
+    issues = [f["message"] for f in comp["flags"] if not f["message"].startswith("choose how to draw")]
     original = json.dumps(story, indent=1) if isinstance(story, dict) else str(story)
+    allp = mans["poses"] if "poses" in mans else next(iter(mans.values()))["poses"] if mans else {}
     return {"ok": not comp["flags"], "story": story, "notes": comp["notes"], "flags": comp["flags"], "set": comp["set"], "set_why": comp["set_why"],
-            "seconds": comp["seconds"], "fix_prompt": P.fix_prompt(original, issues, man["poses"]) if issues else None}
+            "seconds": comp["seconds"], "missing_poses": comp.get("missing_poses", []), "new_characters": comp.get("new_characters", []),
+            "fix_prompt": P.fix_prompt(original, issues, allp) if issues else None}
 
 
 @router.get("/posekit/ideas-prompt")
@@ -579,3 +585,62 @@ def posekit_ideas_prompt(db: Session = Depends(get_db)):
         if man:
             names += [n for n, _ in P.pose_list(man["poses"]) if n not in names]
     return {"prompt": P.ideas_prompt(names or [n for n, _ in P.pose_list(sheet.NAMES)])}
+
+
+# ---------------------------------------------------------------- new characters from a one-line look; extra poses on request
+class NewCharIn(BaseModel):
+    name: str
+    look: str = ""
+
+
+class CustomPoseIn(BaseModel):
+    name: str
+    description: str
+    confirm_usd: float
+
+
+@router.post("/posekit/characters/create")
+def posekit_character_create(body: NewCharIn, db: Session = Depends(get_db)):
+    """A character ChatGPT added to the story: a saved character built from its one-line look (what could not be matched is listed as a note).
+    Its pose sheet is then made in the cast step (price on the button)."""
+    from . import style_lock
+    from .characters import check as check_spec
+    from .posekit import looks
+    if not body.name.strip():
+        raise HTTPException(422, "the character needs a name")
+    r = looks.spec_from_look(body.name.strip(), body.look)
+    spec = style_lock.apply_defaults(r["spec"], style_lock.load("stickman"))
+    full, flags = check_spec(spec, "character")
+    if flags:
+        raise HTTPException(422, "; ".join(f["message"] for f in flags))
+    existing = db.query(SavedCharacter).filter(SavedCharacter.name == body.name.strip()).first()
+    if existing:
+        return {"id": existing.id, "name": existing.name, "spec": existing.spec, "notes": ["this character already exists"], "created": False}
+    sc = SavedCharacter(name=body.name.strip(), spec=spec)
+    db.add(sc)
+    db.commit()
+    return {"id": sc.id, "name": sc.name, "spec": sc.spec, "notes": r["notes"], "created": True}
+
+
+@router.post("/characters/saved/{cid}/posesheet/custom")
+def posesheet_custom(cid: int, body: CustomPoseIn, db: Session = Depends(get_db)):
+    """Draw ONE extra pose from plain words (about $0.04, counted inside the cap): the price must be confirmed. The sheet is approved again after."""
+    from ..queue import enqueue
+    from .posekit import sheet
+    c = db.get(SavedCharacter, cid)
+    if not c:
+        raise HTTPException(404, "not found")
+    folder = _poses_dir(cid)
+    if "stand" not in sheet.have_raw(folder):
+        raise HTTPException(409, "make the character's pose sheet first")
+    v = _sheet_view(db, c)
+    if v["job"] and v["job"]["status"] in ("queued", "running"):
+        raise HTTPException(409, "the pose sheet is already being made")
+    price = sheet.pose_price(False)
+    lg = sheet.ledger(folder)
+    if lg.spent + price > lg.cap + 1e-9:
+        raise HTTPException(409, f"this would pass the ${lg.cap:.2f} cap for one character (${lg.spent:.2f} spent): nothing was sent")
+    if abs(body.confirm_usd - price) > 0.0005:
+        raise HTTPException(409, f"the price is ${price:.2f}; confirm that amount to continue")
+    enqueue(db, "posekit_sheet", payload={"saved_id": cid, "custom": {"name": body.name, "description": body.description}})
+    return _sheet_view(db, c)

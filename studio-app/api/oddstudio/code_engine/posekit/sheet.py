@@ -10,6 +10,7 @@ APPROVED sheet for every later video with that character. A new character is dat
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import time
 from pathlib import Path
@@ -69,8 +70,13 @@ def ledger(folder: Path):
     return G.Ledger.load(Path(folder) / "ledger.json", cap=SHEET_CAP_USD)
 
 
+def extra_names(folder: Path) -> list:
+    """The extra poses drawn on request (x_<words>)."""
+    return sorted(p.stem for p in (Path(folder) / "raw").glob("x_*.png") if not p.stem.endswith(".prev"))
+
+
 def have_raw(folder: Path) -> list:
-    return [n for n in NAMES if (Path(folder) / "raw" / f"{n}.png").is_file()]
+    return [n for n in NAMES if (Path(folder) / "raw" / f"{n}.png").is_file()] + extra_names(folder)
 
 
 def pose_price(first: bool) -> float:
@@ -93,23 +99,49 @@ def plan(folder: Path, redo: list | None = None) -> dict:
         f = c.get("file", "")
         if f:
             attempts[f[:-4]] = attempts.get(f[:-4], 0) + 1
-    return {"poses": NAMES, "have": have, "missing": items, "usd": total, "spent": lg.spent, "cap": lg.cap, "over_cap": lg.spent + total > lg.cap + 1e-9,
+    return {"poses": NAMES + extra_names(folder), "have": have, "missing": items, "usd": total, "spent": lg.spent, "cap": lg.cap, "over_cap": lg.spent + total > lg.cap + 1e-9,
             "model": G.MODEL, "resolution": RESOLUTION, "attempts": attempts, "redo_usd": {n: pose_price(n == "stand") for n in NAMES}}
 
 
-def prompt(spec: dict, pose: str) -> str:
+def character_text(spec: dict) -> str:
+    """The character part of a pose prompt: the identity details the image model draws, the owner's ONE-LINE LOOK verbatim, and what it must NOT
+    draw because the kit adds it (a bun, glasses). Two characters with different looks therefore get different poses."""
+    import copy
+
     from .. import heads
+    sp = copy.deepcopy(spec)
+    extras = kit_extras(spec)
+    if "bun" in extras:
+        sp["hair"] = {"type": "none"}
+    if "glasses" in extras:
+        sp["accessories"] = [a for a in sp.get("accessories", []) if a != "glasses"]
+    text = heads.describe(sp)
+    look = (spec.get("description") or "").strip()
+    if look:
+        text += f" THE OWNER'S LOOK LINE for this character (follow it exactly): \"{look}\"."
+    if extras:
+        text += " Do NOT draw " + " or ".join({"bun": "a hair bun", "glasses": "glasses"}[e] for e in extras) + ": they are added afterwards."
+    return text
+
+
+def prompt(spec: dict, pose: str) -> str:
     text = next(p[1] for p in POSES if p[0] == pose)
-    return (FIRST if pose == "stand" else NEXT).format(character=heads.describe(spec), pose=text)
+    return (FIRST if pose == "stand" else NEXT).format(character=character_text(spec), pose=text)
 
 
-def make(db, spec: dict, name: str, folder: Path, lock: dict, log, progress=None, only: list | None = None) -> dict:
+def custom_slug(name: str) -> str:
+    return "x_" + re.sub(r"[^a-z0-9]+", "_", str(name).lower()).strip("_")[:30]
+
+
+def make(db, spec: dict, name: str, folder: Path, lock: dict, log, progress=None, only: list | None = None, custom: dict | None = None) -> dict:
     """Generate the missing poses (or only the ones in `only`, a redo that replaces the file; the old one is kept as <pose>.prev.png), then
     key them and write the manifest. Every call is priced and checked against the cap BEFORE it is sent."""
     from ... import art_guard as G
     from ... import wavespeed as WS
     from .. import style_lock
     folder = Path(folder)
+    if custom:                                              # ONE extra pose drawn on request (a plain-words action no standard pose covers)
+        return make_custom(db, spec, name, folder, lock, log, progress, custom)
     pl = plan(folder, redo=only)
     if pl["over_cap"]:
         raise RuntimeError(f"this would pass the ${pl['cap']:.2f} cap for one character (${pl['spent']:.2f} spent): nothing was sent")
@@ -141,17 +173,55 @@ def make(db, spec: dict, name: str, folder: Path, lock: dict, log, progress=None
     return pl
 
 
+def make_custom(db, spec, name, folder, lock, log, progress, custom: dict) -> dict:
+    from ... import art_guard as G
+    from ... import wavespeed as WS
+    from .. import heads
+    slug = custom_slug(custom["name"])
+    lg = ledger(folder)
+    usd = G.estimate(RESOLUTION, 2)
+    lg.check(usd)
+    if "stand" not in have_raw(folder):
+        raise RuntimeError("make the character's standard pose sheet first")
+    master_url = WS.upload(__import__("pathlib").Path(__import__("oddstudio.code_engine.style_lock", fromlist=["x"]).master_path(lock)))
+    stand_url = WS.upload(folder / "raw" / "stand.png")
+    raw = folder / "raw" / f"{slug}.png"
+    raw.parent.mkdir(parents=True, exist_ok=True)
+    body = {"prompt": NEXT.format(character=character_text(spec), pose=str(custom["description"]).rstrip(".") + ". Front view."), "images": [stand_url, master_url],
+            "resolution": RESOLUTION, "output_format": "png", "aspect_ratio": "2:3"}
+    log(f"Extra pose {slug}: ${usd:.4f} (spent so far ${lg.spent:.4f} of ${lg.cap:.2f})")
+    WS.run(db, G.MODEL, body, usd, f"pose {name} {slug}", raw, log, accepted=lambda tid: lg.record(usd, prediction=tid, file=f"{slug}.png"))
+    if progress:
+        progress({"done": 1, "total": 1, "spent": lg.spent, "cap": lg.cap, "pose": slug})
+    build_manifest(folder, spec, name)
+    unapprove(folder)
+    return {"missing": [{"pose": slug, "usd": usd}], "usd": usd}
+
+
+def kit_extras(spec: dict) -> list:
+    """The identity details the KIT draws (so they follow every head angle and every character looks like its look line): a hair bun and glasses.
+    Everything else in the look (other hair, a cap ...) is drawn into the poses by the image model."""
+    out = []
+    if (spec.get("hair") or {}).get("type") == "bun" and (spec.get("headgear") or {}).get("type", "none") == "none":
+        out.append("bun")
+    if "glasses" in (spec.get("accessories") or []):
+        out.append("glasses")
+    return out
+
+
 def _identity(spec: dict) -> str:
     return "bun" if ((spec.get("hair") or {}).get("type") == "bun" and (spec.get("headgear") or {}).get("type", "none") == "none") else "baked"
 
 
-def build_manifest(folder: Path, spec: dict | None = None, name: str = "") -> dict:
+def build_manifest(folder: Path, spec: dict | None = None, name: str = "", baked_bun: bool = False) -> dict:
     """Key every raw pose to <pose>.png and write manifest.json: the head circle, feet, bbox and the anchors (hip of a seated pose, hands of the
     typing pose, found in the image). A bun is removed from the images when it is the character's identity (the kit draws it by head angle)."""
     folder = Path(folder)
-    identity = _identity(spec or {})
+    extras = kit_extras(spec or {})
+    identity = "bun" if "bun" in extras else "baked"
     poses, stand_head, stand_fit = {}, None, None
-    for n in NAMES:
+    extras = sorted(p.stem for p in (folder / "raw").glob("x_*.png") if not p.stem.endswith(".prev"))
+    for n in NAMES + extras:
         src = folder / "raw" / f"{n}.png"
         if not src.is_file():
             continue
@@ -162,12 +232,12 @@ def build_manifest(folder: Path, spec: dict | None = None, name: str = "") -> di
         if stand_head and n in ("frustrated", "celebrate", "jump"):
             inf["head"] = dict(stand_head)                     # arms touch the head: take the character's one head circle
         fit = None
-        if identity == "bun":
+        if identity == "bun" and baked_bun:                     # an existing sheet (stick-v3) has the bun drawn into the poses: take it out
             rgba, fit = keyer.strip_bun(rgba, inf["head"], stand_fit)
             if n == "stand":
                 stand_fit = fit                                 # the character's own head radius and outline thickness
         rgba.save(folder / f"{n}.png")
-        entry = {"file": f"{n}.png", "native_facing": NATIVE[n], **inf}
+        entry = {"file": f"{n}.png", "native_facing": NATIVE.get(n, "front"), **inf}
         if fit:
             entry["outline"] = [round(v, 2) for v in fit]
         if n in ("sit", "type", "sit_edge"):
@@ -177,8 +247,8 @@ def build_manifest(folder: Path, spec: dict | None = None, name: str = "") -> di
             if n == "type" and hip:
                 entry["hands"] = keyer.hand_points(rgba, inf["head"], hip)
         poses[n] = entry
-    man = {"id": folder.parent.name if folder.name == "poses" else folder.name, "name": name, "identity": identity,
-           "bun_colour": ((spec or {}).get("hair") or {}).get("colour", "#A0522D"), "poses": poses}
+    man = {"id": folder.parent.name if folder.name == "poses" else folder.name, "name": name, "identity": identity, "extras": extras,
+           "look": (spec or {}).get("description", ""), "bun_colour": ((spec or {}).get("hair") or {}).get("colour", "#A0522D"), "poses": poses}
     shutil.rmtree(folder / "preview", ignore_errors=True)           # the kit previews are drawn again from the new cut-outs
     (folder / "manifest.json").write_text(json.dumps(man, indent=1))
     return man
@@ -221,7 +291,7 @@ def adopt(folder: Path, source: Path, spec: dict | None = None, name: str = "") 
         if n not in NAMES:
             continue
         shutil.copyfile(source / "raw" / f"{stem}.png", folder / "raw" / f"{n}.png")
-    return build_manifest(folder, spec, name)
+    return build_manifest(folder, spec, name, baked_bun=True)
 
 
 def preview(folder: Path, pose: str, expression: str = "calm"):
@@ -259,7 +329,8 @@ def preview(folder: Path, pose: str, expression: str = "calm"):
         return Image.open(io.BytesIO(buf.getvalue())).convert("RGBA")
     out = Image.new("RGBA", im.size, (0, 0, 0, 0))
     pos = (round(h["cx"] - size / 2), round(h["cy"] - size / 2))
-    bun_on = man.get("identity") == "bun" and pose != "lie"
+    extras = man.get("extras", ["bun"] if man.get("identity", "bun") == "bun" else [])
+    bun_on = "bun" in extras and pose != "lie"
     behind = bun_on and figure_v3.bun_spec(angle)[3]
     if bun_on:
         bs = sprite(lambda c: figure_v3.draw_bun(c, angle, man.get("bun_colour", "#A0522D")))
@@ -268,7 +339,7 @@ def preview(folder: Path, pose: str, expression: str = "calm"):
     out.alpha_composite(im)
     if bun_on and not behind:
         out.alpha_composite(bs, pos)
-    out.alpha_composite(sprite(lambda c: figure_v3.draw_face_features(c, expression, 1.0, angle=angle)), pos)
+    out.alpha_composite(sprite(lambda c: figure_v3.draw_face_features(c, expression, 1.0, angle=angle, glasses="glasses" in extras)), pos)
     cache.parent.mkdir(parents=True, exist_ok=True)
     out.save(cache)
     return out

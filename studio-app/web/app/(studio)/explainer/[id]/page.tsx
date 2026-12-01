@@ -11,6 +11,8 @@ import {FLAG_LABEL, RISK_TONE, STATUS_LABEL, Short, editBeatSeconds, editCharact
 import {CharacterEditor, SetPicker, Waveform} from '@/components/ExplainerParts';
 import {ErrorBox} from '@/components/ui';
 import {KitStory} from '@/components/KitStory';
+import {copyText} from '@/lib/clipboard';
+import {CopyFallback} from '@/components/CopyFallback';
 
 function Section({n, title, children, done}: {n: number; title: string; children: React.ReactNode; done?: boolean}) {
   return <section className="card stack" id={`step-${n}`}>
@@ -54,7 +56,10 @@ export default function ExplainerShortPage() {
     catch (e: any) { setError(e.message); } finally { setBusy(''); }
   };
   const saveStory = (story: any) => act('save', () => api(`/explainer/shorts/${id}/story`, {method: 'PUT', body: {story}}).then(r => { setDraft(null); setStills([]); return r; }));
-  const copy = async (text: string, what: string) => { try { await navigator.clipboard.writeText(text); setCopied(what); setTimeout(() => setCopied(''), 2000); } catch { setCopied('Copy failed: select the text and copy it'); } };
+  const [manual, setManual] = useState<{text: string; label: string} | null>(null);
+  const copy = async (text: string, what: string) => {
+    if (await copyText(text)) { setManual(null); setCopied(what); setTimeout(() => setCopied(''), 2000); } else setManual({text, label: what.replace(/ copied\.?.*$/, '')});
+  };
   const loadMusic = async (p = page) => { const r = await act('music', () => api(`/explainer/shorts/${id}/music/suggest?page=${p}`)); if (r) setMusic(r); };
 
   if (!s) return <>
@@ -86,6 +91,7 @@ export default function ExplainerShortPage() {
             <button className="btn" disabled title={s.openai_key ? 'Not built yet (no paid calls in this build)' : 'Set an OpenAI API key under Settings first'}>Generate with OpenAI API</button>
             {copied ? <span className="small muted">{copied}</span> : null}
           </div>
+          {manual ? <CopyFallback text={manual.text} label={manual.label} onClose={() => setManual(null)} /> : null}
         </Section>
 
         <section className="card stack" id="step-kit">

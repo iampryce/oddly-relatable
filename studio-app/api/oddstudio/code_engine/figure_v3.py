@@ -209,9 +209,65 @@ def _bun(c, col):
     c.restore()
 
 
-def draw_face_features(c, expression: str, blink: float = 1.0, gaze=(0.0, 0.0), angle: str = "front"):
-    """Only the eyes, brows and mouth of an expression at the head's origin (head radius rig.R): for the pose-sheet kit, whose poses
-    carry a BLANK head. Same drawing as draw_face_v3, so the face is the one v3 face everywhere."""
+def eye_layout(angle: str) -> list:
+    """The visible eyes for a head angle: [(sx, centre x, x-scale)] in head units (the face, the glasses and the brows all use the same layout)."""
+    yaw = math.radians(ANGLES[angle])
+    if yaw == 0:
+        return [(-1, -EYE_DX, 1.0), (1, EYE_DX, 1.0)]
+    if abs(ANGLES[angle]) > 45:
+        side = 1 if yaw > 0 else -1
+        return [(-side, side * 0.70 * R_FACE, 0.78)]
+    a0 = math.asin(EYE_DX / R_FACE)
+    out = []
+    for sx in (-1, 1):
+        a = sx * a0 + yaw
+        if math.cos(a) > 0.12:
+            out.append((sx, R_FACE * math.sin(a), max(0.3, math.cos(a))))
+    return out
+
+
+def draw_glasses_angle(c, angle: str):
+    """Round glasses drawn by the KIT at any head angle: a lens round each visible eye, the bridge between two lenses and a temple arm to the
+    head's edge (a character whose look has glasses gets them from here, so they follow every head turn)."""
+    lay = eye_layout(angle)
+    c.set_line_width(4.2)
+    c.set_line_cap(cairo.LINE_CAP_ROUND)
+    for _, x, xs in lay:
+        c.save()
+        c.translate(x, EYE_Y)
+        c.scale(xs, 1.0)
+        c.arc(0, 0, EYE_R + 6, 0, 2 * math.pi)
+        c.set_source_rgba(0.75, 0.88, 1.0, 0.16)
+        c.fill_preserve()
+        c.restore()
+        c.set_source_rgb(0.1, 0.1, 0.1)
+        c.save()
+        c.translate(x, EYE_Y)
+        c.scale(xs, 1.0)
+        c.arc(0, 0, EYE_R + 6, 0, 2 * math.pi)
+        c.restore()
+        c.stroke()
+    if len(lay) == 2:
+        x0, x1 = lay[0][1] + (EYE_R + 6) * lay[0][2], lay[1][1] - (EYE_R + 6) * lay[1][2]
+        c.move_to(x0, EYE_Y - 2)
+        c.curve_to(x0 + (x1 - x0) / 3, EYE_Y - 8, x0 + 2 * (x1 - x0) / 3, EYE_Y - 8, x1, EYE_Y - 2)
+        c.stroke()
+    for _, x, xs in lay:                              # temple arms toward the head's edge (the far side in a turned head)
+        edge = (x / abs(x) if x else 1) * (R_FACE - 3)
+        c.move_to(x + (EYE_R + 6) * xs * (1 if x > 0 else -1), EYE_Y - 2)
+        c.line_to(edge, EYE_Y - 8)
+        c.stroke()
+
+
+def draw_face_features(c, expression: str, blink: float = 1.0, gaze=(0.0, 0.0), angle: str = "front", glasses: bool = False):
+    """Only the eyes, brows and mouth of an expression at the head's origin (head radius rig.R), at a head angle: for the pose-sheet kit, whose poses
+    carry a BLANK head. Same drawing as draw_face_v3, so the face is the one v3 face everywhere. `glasses`: the kit draws them on top."""
+    _face_features(c, expression, blink, gaze, angle)
+    if glasses:
+        draw_glasses_angle(c, angle)
+
+
+def _face_features(c, expression: str, blink: float = 1.0, gaze=(0.0, 0.0), angle: str = "front"):
     e = EXPRESSIONS[expression]
     yaw = math.radians(ANGLES[angle])
     if yaw == 0:

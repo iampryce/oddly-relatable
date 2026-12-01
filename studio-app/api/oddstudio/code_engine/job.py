@@ -149,7 +149,7 @@ def posekit_sheet(ctx: Ctx) -> dict:
         ctx.job.progress = p
         ctx.db.commit()
 
-    pl = sheet.make(ctx.db, dict(sc.spec), sc.name, folder, lock, ctx.log, progress, only=ctx.job.payload.get("only"))
+    pl = sheet.make(ctx.db, dict(sc.spec), sc.name, folder, lock, ctx.log, progress, only=ctx.job.payload.get("only"), custom=ctx.job.payload.get("custom"))
     return {"made": [m["pose"] for m in pl["missing"]], "usd": pl["usd"]}
 
 
@@ -166,15 +166,21 @@ def posekit_render(ctx: Ctx) -> dict:
     sc = ctx.db.get(SavedCharacter, int(p["saved_id"]))
     if not sc:
         raise RuntimeError("the saved character no longer exists")
-    folder = H.work_cast_dir() / f"sc{sc.id}" / "poses"
-    man = sheet.approved_manifest(folder)
-    if man is None:
-        raise RuntimeError(f"approve {sc.name}'s pose sheet first (Library > Characters > Pose sheet)")
-    comp = C.compile_story(p["story"], man)
+    from .posekit import cast
+    try:
+        mans, folders = cast.resolve(ctx.db, sc.id, p["story"])
+    except LookupError as e:
+        raise RuntimeError(str(e))
+    comp = C.compile_story(p["story"], mans, 24, p.get("choices"))
     if comp["flags"]:
         raise RuntimeError("the story needs changes: " + "; ".join(f["message"] for f in comp["flags"]))
     work = ctx.folder("posekit", f"job{ctx.job.id}")
-    kit = R.Kit(str(folder), sets.draw(comp["set"]))
+    layers = sets.draw(comp["set"])
+    actors = comp["kit_story"].get("actors") or []
+    if len(actors) > 1:
+        kit = {n: R.Kit(str(folders[n]), layers) for n in actors}                        # several actors share one set
+    else:
+        kit = R.Kit(str(next(iter(folders.values()))), layers)
 
     def progress(i, n):
         ctx.job.progress = {"frames_done": i, "frames": n}

@@ -65,7 +65,8 @@ def walk_plan(stride_px: float, beat_seconds, distance_px: float, fps: int = 24,
     return {"hold": hold, "step_s": step_s, "speed": speed, "distance": dist, "seconds": dist / speed, "steps_per_s": 1 / step_s}
 
 
-def free_spot(boxes_fn, obstacles: dict, preferred: float, lo: float = 40.0, hi: float = 680.0, step: float = 5.0, extent_fn=None, frame=(8.0, 712.0)) -> tuple:
+def free_spot(boxes_fn, obstacles: dict, preferred: float, lo: float = 40.0, hi: float = 680.0, step: float = 5.0, extent_fn=None, frame=(8.0, 712.0),
+              arms_fn=None) -> tuple:
     """The nearest x to `preferred` where the figure's head and torso boxes (boxes_fn(x) -> [(x0,y0,x1,y1), ...]) touch no obstacle.
     Returns (x, overlap_area, moved)."""
     def overlap(x):
@@ -75,6 +76,14 @@ def free_spot(boxes_fn, obstacles: dict, preferred: float, lo: float = 40.0, hi:
             tot += 1e6 * (max(0.0, frame[0] - l) + max(0.0, r - frame[1]))
         for b in boxes_fn(x):
             for o in obstacles.values():
+                w = min(b[2], o[2]) - max(b[0], o[0])
+                h = min(b[3], o[3]) - max(b[1], o[1])
+                if w > 0 and h > 0:
+                    tot += w * h
+        for b in (arms_fn(x) if arms_fn else []):             # the whole pose, arms included, must not cross another actor's BODY (furniture is fine)
+            for k, o in obstacles.items():
+                if not k.startswith("body_"):
+                    continue
                 w = min(b[2], o[2]) - max(b[0], o[0])
                 h = min(b[3], o[3]) - max(b[1], o[1])
                 if w > 0 and h > 0:

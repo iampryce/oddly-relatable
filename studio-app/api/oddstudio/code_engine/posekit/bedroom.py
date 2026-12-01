@@ -36,6 +36,10 @@ ANCHORS = {
     "obstacles": {"lamp": [140, 650, 232, 770], "chair_back": [688, 530, 714, 735], "desk_front": [812, 676, 1080, 930], "laptop": [846, 540, 1060, 680]},
     "downstage_scale": 1.06,                               # a downstage figure is a little bigger (nearer the camera)
     "ui_safe_bottom": 0.18,                                # layout rule: nothing important in the bottom 18 % (platform UI zone)
+    # the seats: a set may have several; each says which poses fit it, whether it has the desk (typing) and whether the desk's front panel is drawn
+    # in front of the sitter's legs. The render stands someone up only when no free seat fits.
+    "seats": [{"id": "chair", "kind": "chair", "at": [740.0, 732.0], "poses": ["sit", "type"], "desk": True, "front": True},
+              {"id": "bed_edge", "kind": "bed", "at": [100.0, 790.0], "poses": ["sit_edge"], "desk": False, "front": False}],
 }
 
 
@@ -340,8 +344,8 @@ def _door(c):
     _shape(c, "#E8C25A", 2.5)
 
 
-def _chair(c):
-    sx, sy = SEAT
+def _chair(c, seat=None):
+    sx, sy = seat or SEAT
     # backrest (behind the torso), seat (under the thighs), legs
     _rrect(c, sx - 48, sy - 200, 18, 202, 6)
     _shape(c, "#B97A42")

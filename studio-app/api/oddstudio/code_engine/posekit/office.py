@@ -14,7 +14,11 @@ ANCHORS = {
     **{k: v for k, v in B.ANCHORS.items() if k not in ("bed_top", "door", "stand_near_chair", "obstacles")},
     "bed_top": [150.0, 790.0], "door": [980.0, 520.0],
     "stand_near_chair": [520.0, FLOOR_FRONT],
-    "obstacles": {"cabinet": [196, 640, 296, 930], "chair_back": [688, 530, 714, 735], "desk_front": [812, 676, 1080, 930], "laptop": [846, 540, 1060, 680]},
+    "obstacles": {"cabinet": [196, 640, 296, 930], "chair_back": [688, 530, 714, 735], "visitor_chair_back": [388, 530, 414, 735],
+                  "desk_front": [812, 676, 1080, 930], "laptop": [846, 540, 1060, 680]},
+    # two chairs: the desk chair (typing) and a visitor's chair (sitting only)
+    "seats": [{"id": "chair", "kind": "chair", "at": [740.0, 732.0], "poses": ["sit", "type"], "desk": True, "front": True},
+              {"id": "visitor", "kind": "chair", "at": [440.0, 732.0], "poses": ["sit"], "desk": False, "front": False}],
 }
 
 
@@ -170,7 +174,7 @@ def _plants(c):
 
 
 def _contact_shadows(c):
-    for cx, w in ((246, 70), (50, 46), (698, 30), (800, 30), (946, 150), (1000, 40)):
+    for cx, w in ((246, 70), (50, 46), (400, 30), (500, 30), (698, 30), (800, 30), (946, 150), (1000, 40)):
         g = cairo.RadialGradient(cx, FLOOR_BACK + 4, 2, cx, FLOOR_BACK + 4, w)
         g.add_color_stop_rgba(0, 0.1, 0.12, 0.2, 0.42)
         g.add_color_stop_rgba(1, 0.1, 0.12, 0.2, 0.0)
@@ -215,6 +219,7 @@ def draw():
     _cabinet(c)
     _plants(c)
     B._chair(c)
+    B._chair(c, (440.0, 732.0))                         # the visitor's chair
     B._desk_and_laptop(c)
     _props(c)
     _rim_light(c)
