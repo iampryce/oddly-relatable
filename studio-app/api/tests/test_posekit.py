@@ -25,6 +25,21 @@ class PoseKitTests(unittest.TestCase):
         self.assertIn("hip", man["sit"])
         self.assertEqual(len(man["type"]["hands"]), 2)
 
+    def test_the_rebuilt_head_outline_is_even_with_no_doubled_arc(self):
+        from PIL import Image
+        import numpy as np
+        from oddstudio.code_engine.posekit import keyer
+        man = json.loads((CAST / "manifest.json").read_text())["poses"]
+        checked = 0
+        for n, p in man.items():
+            if "outline" not in p:
+                continue
+            prof = keyer.outline_profile(Image.open(CAST / p["file"]).convert("RGBA"), p["outline"], -140, -50)
+            med = float(np.median(prof))
+            self.assertLessEqual(max(abs(v - med) for v in prof) / med, 0.15, (n, prof))       # +-15 % of the median thickness
+            checked += 1
+        self.assertGreaterEqual(checked, 17)
+
     def test_the_bedroom_anchors_are_inside_the_scene_and_the_seat_is_where_the_hip_lands(self):
         from oddstudio.code_engine.posekit import bedroom, render
         back, front, a = bedroom.draw()

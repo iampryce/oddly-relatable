@@ -38,6 +38,7 @@ def build(cid: str):
     folder = CAST / cid
     raw = folder / "raw"
     man = {"id": cid, "poses": {}}
+    stand_fit = None
     for name, stem in POSES.items():
         src = raw / f"{stem}.png"
         if name == "walk_contact_a":
@@ -47,10 +48,15 @@ def build(cid: str):
         inf = keyer.info(rgba)
         if name in ("frustrated", "celebrate"):
             inf["head"] = {"cx": 446.0, "cy": 366.0, "d": 357.0}      # hands/arms touch the head: take the character's one head circle
+        fit = None
         if name != "lie":
-            rgba = keyer.strip_bun(rgba, inf["head"])                  # the kit draws the bun by head angle
+            rgba, fit = keyer.strip_bun(rgba, inf["head"], stand_fit)  # the kit draws the bun by head angle
+            if name == "stand":
+                stand_fit = fit
         rgba.save(folder / f"{name}.png")
         man["poses"][name] = {"file": f"{name}.png", "native_facing": NATIVE.get(name, "front"), **inf, **HAND_SET.get(name, {})}
+        if fit:
+            man["poses"][name]["outline"] = [round(v, 2) for v in fit]
         print(name, man["poses"][name]["head"], man["poses"][name]["floor_y"], man["poses"][name]["foot_centres"], flush=True)
     (folder / "manifest.json").write_text(json.dumps(man, indent=1))
 

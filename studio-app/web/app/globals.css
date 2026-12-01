@@ -320,3 +320,7 @@ video.wide { aspect-ratio: 16 / 9; } video.tall { max-height: 60vh; }
 .home-row-meta { font-size: 12.5px; line-height: 1.3; margin-top: 2px; }
 .home-row .btn { flex: none; }
 @media (max-width: 340px) { .home-row { flex-direction: column; align-items: flex-start; } }
+/* a confirm as a bottom sheet (the grid behind it does not move) */
+.bsheet-backdrop { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.5); display: flex; align-items: flex-end; justify-content: center; }
+.bsheet { width: 100%; max-width: 520px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px 16px 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); box-shadow: 0 -8px 30px rgba(0,0,0,.4); }
+@media (min-width: 761px) { .bsheet-backdrop { align-items: center; } .bsheet { border-radius: 16px; } }

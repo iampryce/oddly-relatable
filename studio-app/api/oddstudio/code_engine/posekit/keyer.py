@@ -85,48 +85,99 @@ def foot_centres(rgba: Image.Image, floor_y: int, band: int = 60) -> list:
     return out[:2] if len(out) > 2 else out
 
 
-def _fit_outline(a: np.ndarray, cx: float, cy: float, R: float):
-    """Fit a circle (centre, centre-line radius) and the stroke thickness to the head outline pixels of the clean top-right quadrant."""
+def _ring_points(a, cx, cy, R, a0, a1):
     H, W = a.shape[:2]
     yy, xx = np.mgrid[0:H, 0:W]
     dist = np.hypot(xx - cx, yy - cy)
     ang = np.degrees(np.arctan2(yy - cy, xx - cx))
     dark = (a[..., :3].sum(2) < 200) & (a[..., 3] > 127)
-    m = dark & (dist > R - 30) & (dist < R + 6) & (((ang > -85) & (ang < -15)) | ((ang > 120) & (ang < 195)) | (ang > 25) & (ang < 100) & False)
-    x, y = xx[m].astype(float), yy[m].astype(float)
-    A = np.c_[2 * x, 2 * y, np.ones(len(x))]
-    sol = np.linalg.lstsq(A, x ** 2 + y ** 2, rcond=None)[0]
-    fx, fy = sol[0], sol[1]
-    d = np.hypot(x - fx, y - fy)
-    lo, hi = np.percentile(d, 1), np.percentile(d, 99)
-    col = tuple(int(v) for v in np.median(a[m][:, :3], axis=0))
-    return fx, fy, (lo + hi) / 2, hi - lo + 1.0, col
+    m = dark & (dist > R - 30) & (dist < R + 8) & (ang > a0) & (ang < a1)
+    return xx[m].astype(float), yy[m].astype(float), m
 
 
-def strip_bun(rgba: Image.Image, head: dict) -> Image.Image:
+def _run_thickness(a, fx, fy, rc, degs):
+    """The outline's radial thickness (px) along rays from the fitted centre: the dark run that crosses the centre-line radius."""
+    dark = (a[..., :3].sum(2) < 200) & (a[..., 3] > 127)
+    ws = []
+    for deg in degs:
+        th = math.radians(deg)
+        run, best = 0, 0
+        for r in np.arange(rc - 24, rc + 24, 0.5):
+            x, y = int(fx + r * math.cos(th)), int(fy + r * math.sin(th))
+            if 0 <= y < dark.shape[0] and 0 <= x < dark.shape[1] and dark[y, x]:
+                run += 1
+            else:
+                best = max(best, run) if run and abs(r - rc) < 12 else best
+                run = 0
+        ws.append(best * 0.5)
+    return float(np.median([w for w in ws if w > 0] or [12.0]))
+
+
+def fit_outline(a: np.ndarray, cx: float, cy: float, R: float, rc: float | None = None, hint: tuple | None = None):
+    """Fit the head outline from the clean top sector (the arms never cross it): the circle (centre, centre-line radius) and the stroke
+    thickness. With a known radius `rc` (the character's own, from its standing pose) only the centre is fitted, which survives arms and
+    hands touching the head. Returns (fx, fy, rc, thickness, colour)."""
+    if hint is not None:                                        # the character's stand-pose circle: a good start even when the detected head is off
+        cx, cy = hint[0], hint[1]
+    x, y, m = _ring_points(a, cx, cy, R, -118, -32)
+    fx, fy = cx, cy
+    r_c = rc if rc is not None else R - 6
+    for _ in range(25):
+        d = np.hypot(x - fx, y - fy)
+        keep = np.abs(d - r_c) < 9
+        if keep.sum() < 20:
+            break
+        xk, yk, dk = x[keep], y[keep], d[keep]
+        if rc is None:                                          # free fit: algebraic circle on the kept points
+            A = np.c_[2 * xk, 2 * yk, np.ones(len(xk))]
+            sol = np.linalg.lstsq(A, xk ** 2 + yk ** 2, rcond=None)[0]
+            fx, fy = sol[0], sol[1]
+            r_c = float(np.mean(np.hypot(xk - fx, yk - fy)))
+        else:                                                   # fixed radius: move the centre so the points sit on it
+            g = ((dk - r_c)[:, None] * (np.c_[fx - xk, fy - yk] / dk[:, None])).mean(0)
+            fx, fy = fx - g[0], fy - g[1]
+    t = _run_thickness(a, fx, fy, r_c, range(-112, -38, 4))
+    col = tuple(int(v) for v in np.median(a[m][:, :3], axis=0)) if m.any() else (0, 0, 0)
+    return fx, fy, r_c, t, col
+
+
+def strip_bun(rgba: Image.Image, head: dict, outline: tuple | None = None):
     """Remove the baked hair bun (and its outline) so the KIT can draw it by head angle: erase what lies outside the head circle in the bun's
-    window above the head, whiten the brown that overlaps the head, then redraw the head outline across the window as an anti-aliased arc
-    of the circle FITTED to the clean outline (centre, radius, thickness measured), drawn at 4x and shrunk: it joins the original without a step."""
+    window above the head, whiten the brown that overlaps the head, then REPLACE the outline across the window with an anti-aliased arc of the
+    fitted circle (centre fitted on this pose, radius from the character's stand pose, thickness measured). Everything in the arc's band is
+    cleared first, so the new arc replaces the old outline instead of doubling it. Returns (image, (fx, fy, rc, t))."""
     a = np.array(rgba).copy()
     H, W = a.shape[:2]
     cx, cy, R = head["cx"], head["cy"], head["d"] / 2
-    fx, fy, rc, t, col = _fit_outline(a, cx, cy, R)
+    fx, fy, rc, t, col = fit_outline(a, cx, cy, R, rc=outline[2] if outline else None, hint=outline)
+    if outline:
+        t = outline[3]
     yy, xx = np.mgrid[0:H, 0:W]
     dist = np.hypot(xx - fx, yy - fy)
+    ang = np.degrees(np.arctan2(yy - fy, xx - fx))
     win = (xx > cx - 1.25 * R) & (xx < cx + 0.15 * R) & (yy > cy - 1.6 * R) & (yy < cy - 0.45 * R)
     brown = (a[..., 0].astype(int) - a[..., 2].astype(int) > 35)
     a[win & (dist > rc + t / 2 + 1.5)] = [0, 0, 0, 0]
     a[win & (dist <= rc + t / 2 + 1.5) & brown] = [255, 255, 255, 255]
+    band = (dist > rc - t / 2 - 6) & (dist < rc + t / 2 + 6) & (ang > -170) & (ang < -62)      # the old outline's pixels in the arc's span
+    a[band & (a[..., 3] > 0) & (a[..., :3].sum(2) < 400)] = [255, 255, 255, 255]
     img = Image.fromarray(a, "RGBA")
     S = 4
     box = (int(fx - rc - 24), int(fy - rc - 24), int(fx + rc + 24), int(fy + 0.1 * rc))
     lay = Image.new("RGBA", ((box[2] - box[0]) * S, (box[3] - box[1]) * S), (0, 0, 0, 0))
     ro = (rc + t / 2) * S
     ccx, ccy = (fx - box[0]) * S, (fy - box[1]) * S
-    ImageDraw.Draw(lay).arc((ccx - ro, ccy - ro, ccx + ro, ccy + ro), 200, 292, fill=col + (255,), width=int(round(t * S)))
+    ImageDraw.Draw(lay).arc((ccx - ro, ccy - ro, ccx + ro, ccy + ro), 190, 296, fill=col + (255,), width=int(round(t * S)))
     lay = lay.resize((box[2] - box[0], box[3] - box[1]), Image.LANCZOS)
     img.alpha_composite(lay, (box[0], box[1]))
-    return img
+    return img, (fx, fy, rc, t)
+
+
+def outline_profile(rgba: Image.Image, fit: tuple, a0: int = -150, a1: int = -40, step: int = 5) -> list:
+    """The head outline's thickness along the circle (radial dark run at each angle), for the test that the rebuilt outline is even."""
+    a = np.array(rgba)
+    fx, fy, rc, t = fit[:4]
+    return [round(_run_thickness(a, fx, fy, rc, [d]), 2) for d in range(a0, a1 + 1, step)]
 
 
 def _white_components(rgba: Image.Image, seeds):

@@ -150,7 +150,7 @@ def build_manifest(folder: Path, spec: dict | None = None, name: str = "") -> di
     typing pose, found in the image). A bun is removed from the images when it is the character's identity (the kit draws it by head angle)."""
     folder = Path(folder)
     identity = _identity(spec or {})
-    poses, stand_head = {}, None
+    poses, stand_head, stand_fit = {}, None, None
     for n in NAMES:
         src = folder / "raw" / f"{n}.png"
         if not src.is_file():
@@ -161,10 +161,15 @@ def build_manifest(folder: Path, spec: dict | None = None, name: str = "") -> di
             stand_head = inf["head"]
         if stand_head and n in ("frustrated", "celebrate", "jump"):
             inf["head"] = dict(stand_head)                     # arms touch the head: take the character's one head circle
+        fit = None
         if identity == "bun":
-            rgba = keyer.strip_bun(rgba, inf["head"])
+            rgba, fit = keyer.strip_bun(rgba, inf["head"], stand_fit)
+            if n == "stand":
+                stand_fit = fit                                 # the character's own head radius and outline thickness
         rgba.save(folder / f"{n}.png")
         entry = {"file": f"{n}.png", "native_facing": NATIVE[n], **inf}
+        if fit:
+            entry["outline"] = [round(v, 2) for v in fit]
         if n in ("sit", "type", "sit_edge"):
             hip = keyer.hip_point(rgba, inf["head"])
             if hip:
@@ -172,7 +177,9 @@ def build_manifest(folder: Path, spec: dict | None = None, name: str = "") -> di
             if n == "type" and hip:
                 entry["hands"] = keyer.hand_points(rgba, inf["head"], hip)
         poses[n] = entry
-    man = {"id": folder.parent.name if folder.name == "poses" else folder.name, "name": name, "identity": identity, "poses": poses}
+    man = {"id": folder.parent.name if folder.name == "poses" else folder.name, "name": name, "identity": identity,
+           "bun_colour": ((spec or {}).get("hair") or {}).get("colour", "#A0522D"), "poses": poses}
+    shutil.rmtree(folder / "preview", ignore_errors=True)           # the kit previews are drawn again from the new cut-outs
     (folder / "manifest.json").write_text(json.dumps(man, indent=1))
     return man
 
@@ -213,3 +220,53 @@ def adopt(folder: Path, source: Path, spec: dict | None = None, name: str = "") 
     for n, stem in V3_RAW.items():
         shutil.copyfile(source / "raw" / f"{stem}.png", folder / "raw" / f"{n}.png")
     return build_manifest(folder, spec, name)
+
+
+def preview(folder: Path, pose: str, expression: str = "calm"):
+    """The pose AS THE KIT RENDERS IT: the keyed cut-out with the v3 face (calm), the kit-drawn bun and the default head angle for that pose
+    (side view -> side, seated at a desk -> 3/4, front -> front), on a canvas of the cut-out's own size so the anchors still line up. This is
+    what the owner approves: a blank head is not a review. Cached in <folder>/preview/<pose>.png; needs pycairo."""
+    import io
+
+    import cairo
+
+    from .. import figure_v3
+    from . import rules
+    folder = Path(folder)
+    cache = folder / "preview" / f"{pose}.png"
+    if cache.is_file():
+        return Image.open(cache).convert("RGBA")
+    man = load_manifest(folder)
+    p = man["poses"][pose]
+    im = Image.open(folder / p["file"]).convert("RGBA")
+    h = p["head"]
+    nat = p.get("native_facing", "front")
+    facing = nat if nat in ("left", "right") else "front"
+    angle = rules.default_head(pose, facing, None)
+    f = (h["d"] / 2) / 74.0
+    size = int(h["d"] * 2.2)
+
+    def sprite(draw):
+        s = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
+        c = cairo.Context(s)
+        c.translate(size / 2, size / 2)
+        c.scale(f, f)
+        draw(c)
+        buf = io.BytesIO()
+        s.write_to_png(buf)
+        return Image.open(io.BytesIO(buf.getvalue())).convert("RGBA")
+    out = Image.new("RGBA", im.size, (0, 0, 0, 0))
+    pos = (round(h["cx"] - size / 2), round(h["cy"] - size / 2))
+    bun_on = man.get("identity") == "bun" and pose != "lie"
+    behind = bun_on and figure_v3.bun_spec(angle)[3]
+    if bun_on:
+        bs = sprite(lambda c: figure_v3.draw_bun(c, angle, man.get("bun_colour", "#A0522D")))
+        if behind:
+            out.alpha_composite(bs, pos)
+    out.alpha_composite(im)
+    if bun_on and not behind:
+        out.alpha_composite(bs, pos)
+    out.alpha_composite(sprite(lambda c: figure_v3.draw_face_features(c, expression, 1.0, angle=angle)), pos)
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    out.save(cache)
+    return out

@@ -22,6 +22,7 @@ export function PoseSheetPanel({savedId}: {savedId: number}) {
   const [v, setV] = useState<SheetView | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);      // 'make' or a pose name
   const [anchors, setAnchors] = useState(false);
+  const [raw, setRaw] = useState(false);
   const [err, setErr] = useState('');
   const base = `/explainer/characters/saved/${savedId}/posesheet`;
   const load = () => api(base).then(setV).catch(e => setErr(e.message));
@@ -50,20 +51,29 @@ export function PoseSheetPanel({savedId}: {savedId: number}) {
       <span className="row"><button className="btn sm primary" onClick={() => act('', {confirm_usd: v.price_usd})}>Yes, draw them · ${v.price_usd.toFixed(2)}</button>
         <button className="btn sm" onClick={() => setConfirming(null)}>Cancel</button></span></div> : null}
     {show ? <>
-      <label className="check small"><input type="checkbox" checked={anchors} onChange={e => setAnchors(e.target.checked)} />Show the anchors (head, floor, hip, hands)</label>
-      <div style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(104px, 1fr))', gap: 8}}>
+      <div className="row small" style={{gap: 16, flexWrap: 'wrap'}}>
+        <label className="check"><input type="checkbox" checked={anchors} onChange={e => setAnchors(e.target.checked)} />Show the anchors</label>
+        <label className="check"><input type="checkbox" checked={raw} onChange={e => setRaw(e.target.checked)} />Show raw cut-out</label>
+      </div>
+      <div className="small muted">{raw ? 'The plain cut-outs the kit starts from (blank heads).' : 'Each pose as the video will draw it: the v3 face (calm), the bun and the head angle for that pose.'}</div>
+      <div style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(92px, 1fr))', gap: 8}}>
         {v.poses.filter(p => v.images[p]).map(p => <figure key={p} style={{margin: 0, textAlign: 'center'}}>
           <div style={{position: 'relative', background: '#f2f2f2', borderRadius: 6, aspectRatio: '2 / 3'}}>
-            <img src={v.images[p]} alt={`${poseLabel(p)} pose`} style={{width: '100%', height: '100%', objectFit: 'contain', display: 'block'}} />
+            <img src={raw ? `${v.images[p]}?raw=1` : v.images[p]} alt={`${poseLabel(p)} pose`} style={{width: '100%', height: '100%', objectFit: 'contain', display: 'block'}} />
             {anchors ? <Overlay a={v.anchors[p]} /> : null}
           </div>
           <figcaption className="small muted">{poseLabel(p)}{(v.attempts[p] || 0) > 1 ? ` · try ${v.attempts[p]}` : ''}</figcaption>
-          {v.ready && !busy ? (confirming === p ? null : <button className="btn sm" onClick={() => setConfirming(p)}>{redoLabel(v, p)}</button>) : null}
-          {confirming === p ? <div className="alert small stack" style={{textAlign: 'left'}}><span>{redoConfirmText(v, p)}</span>
-            <span className="row"><button className="btn sm primary" onClick={() => act('/redo', {confirm_usd: v.redo_usd[p], pose: p})}>Yes · ${(v.redo_usd[p] || 0).toFixed(2)}</button>
-              <button className="btn sm" onClick={() => setConfirming(null)}>Cancel</button></span></div> : null}
+          {v.ready && !busy ? <button className="btn sm" onClick={() => setConfirming(p)}>{redoLabel(v, p)}</button> : null}
         </figure>)}
       </div></> : null}
+    {confirming && confirming !== 'make' ? <div className="bsheet-backdrop" onClick={() => setConfirming(null)}>
+      <div className="bsheet stack" role="dialog" aria-label={`Redo the ${poseLabel(confirming)} pose`} onClick={e => e.stopPropagation()}>
+        <b>Redo the {poseLabel(confirming)} pose?</b>
+        {v.images[confirming] ? <img src={v.images[confirming]} alt="" style={{height: 120, objectFit: 'contain', alignSelf: 'center'}} /> : null}
+        <span className="small">{redoConfirmText(v, confirming)}</span>
+        <span className="row"><button className="btn primary" onClick={() => act('/redo', {confirm_usd: v.redo_usd[confirming], pose: confirming})}>Yes, redo · ${(v.redo_usd[confirming] || 0).toFixed(2)}</button>
+          <button className="btn" onClick={() => setConfirming(null)}>Cancel</button></span>
+      </div></div> : null}
     {failed ? <div className="alert bad small">{failed}</div> : null}
     {err ? <div className="alert bad small">{err}</div> : null}
     <details><summary className="small muted">Details</summary>

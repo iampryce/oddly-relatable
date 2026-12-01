@@ -407,8 +407,50 @@ def posesheet_approve(cid: int, db: Session = Depends(get_db)):
 
 
 @router.get("/characters/saved/{cid}/posesheet/{pose}.png")
-def posesheet_image(cid: int, pose: str):
+def posesheet_image(cid: int, pose: str, raw: int = 0):
+    """A pose as the kit renders it (v3 face, kit-drawn bun, default head angle); ?raw=1 is the plain keyed cut-out."""
+    from .posekit import sheet
     f = _poses_dir(cid) / f"{pose}.png"
     if not re.fullmatch(r"[a-z_]+", pose) or not f.is_file():
         raise HTTPException(404, "no such pose")
-    return Response(f.read_bytes(), media_type="image/png", headers={"Cache-Control": "private, max-age=60"})
+    if raw:
+        return Response(f.read_bytes(), media_type="image/png", headers={"Cache-Control": "private, max-age=60"})
+    import io
+    buf = io.BytesIO()
+    sheet.preview(_poses_dir(cid), pose).save(buf, "PNG")
+    return Response(buf.getvalue(), media_type="image/png", headers={"Cache-Control": "private, max-age=60"})
+
+
+# ---------------------------------------------------------------- the kit's set library (pose-sheet renderer)
+class PickIn(BaseModel):
+    text: str = ""
+    set: str | None = None
+
+
+@router.get("/posekit/sets")
+def posekit_sets():
+    """The kit-drawn sets: id, label, tags, width (sets are wider than the frame; the camera follows) and the anchors a pose snaps to."""
+    from .posekit import sets
+    return [{**sets.describe(i), "preview": f"/api/explainer/posekit/sets/{i}.png"} for i in sets.ids()]
+
+
+@router.post("/posekit/sets/pick")
+def posekit_sets_pick(body: PickIn):
+    """The nearest kit set for a story: its own set id, or the best match to its words."""
+    from .posekit import sets
+    return sets.pick(body.text, body.set)
+
+
+@router.get("/posekit/sets/{set_id}.png")
+def posekit_set_preview(set_id: str):
+    import io
+    from PIL import Image
+    from .posekit import sets
+    if set_id not in sets.ids():
+        raise HTTPException(404, "no such set")
+    back, front, _ = sets.draw(set_id)
+    im = Image.alpha_composite(back, front).convert("RGB")
+    im = im.resize((540, round(540 * im.height / im.width)))
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return Response(buf.getvalue(), media_type="image/png", headers={"Cache-Control": "private, max-age=300"})

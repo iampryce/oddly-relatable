@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {overlayShapes, redoConfirmText, redoLabel, sheetButton, sheetConfirmText, sheetErrorText, sheetStatus, SheetView} from './posesheet.ts';
+import {overlayShapes, redoConfirmText, redoLabel, sheetButton, sheetConfirmText, sheetErrorText, sheetStatus} from './posesheet.ts';
+import type {SheetView} from './posesheet.ts';
 
 const V = (o: Partial<SheetView> = {}): SheetView => ({character: 1, name: 'Mia', pose_count: 18, poses: [], have: [], ready: false, price_usd: 0.711,
   per_pose: Array.from({length: 18}, (_, i) => ({pose: `p${i}`, refs: 2, usd: 0.0396})), redo_usd: {wave: 0.0396}, attempts: {wave: 1}, spent_usd: 0, cap_usd: 1.5,

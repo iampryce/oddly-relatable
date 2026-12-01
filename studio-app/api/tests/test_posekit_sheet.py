@@ -91,6 +91,23 @@ class PoseSheetApiTests(unittest.TestCase):
         self.assertLess(abs(hands[0][0] - 650) + abs(hands[0][1] - 662), 60)
         self.assertEqual(self.c.get(v["images"]["stand"]).status_code, 200)
 
+    def test_the_review_shows_each_pose_as_the_kit_renders_it_with_a_raw_toggle(self):
+        import io
+        import numpy as np
+        cid = self.saved()
+        v = self.make_all(cid)
+        kit = Image.open(io.BytesIO(self.c.get(v["images"]["stand"]).content)).convert("RGBA")
+        raw = Image.open(io.BytesIO(self.c.get(v["images"]["stand"] + "?raw=1").content)).convert("RGBA")
+        self.assertEqual(kit.size, raw.size)                                              # anchors still line up
+        h = v["anchors"]["stand"]["head"]
+        box = (int(h["cx"] - h["d"] / 2.2), int(h["cy"] - h["d"] / 3), int(h["cx"] + h["d"] / 2.2), int(h["cy"] + h["d"] / 4))
+        dark = lambda im: int((np.array(im.crop(box))[..., :3].sum(2) < 120).sum())
+        self.assertGreater(dark(kit), dark(raw) + 600)                                    # the v3 face (eyes, brows, mouth) is on the head
+        a = np.array(kit)
+        brown = (a[..., 0].astype(int) - a[..., 2].astype(int) > 35) & (a[..., 3] > 200)
+        self.assertGreater(int(brown.sum()), 3000)                                        # the kit-drawn bun
+        self.assertEqual(int(((np.array(raw)[..., 0].astype(int) - np.array(raw)[..., 2].astype(int) > 35) & (np.array(raw)[..., 3] > 200)).sum()), 0)   # no bun in the cut-out
+
     def test_approve_then_redo_one_pose_is_priced_counted_and_needs_a_new_approval(self):
         cid = self.saved()
         self.make_all(cid)

@@ -15,7 +15,7 @@ import cairo
 from PIL import Image, ImageDraw, ImageFilter
 
 from .. import figure_v3
-from . import bedroom, rules
+from . import bedroom, rules, sets
 
 CAST = Path(__file__).resolve().parent.parent / "cast"
 HEAD_D_SCENE = 226.0               # head diameter in scene pixels: the standing figure is ~52 % of the frame height
@@ -258,8 +258,10 @@ def render(story_path, out):
     story = json.loads(Path(story_path).read_text())
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    kit = Kit(story["character"], bedroom.draw())
+    set_id = sets.pick(" ".join(str(b.get("text", "")) for b in story["beats"]) + " " + story.get("title", ""), story.get("set"))["set"]
+    kit = Kit(story["character"], sets.draw(set_id))
     states, notes = plan(story, kit)
+    notes["set"] = set_id
     fps = story["fps"]
     blinks = story["blinks"]
     changes = sorted(story.get("face_changes", []), key=lambda c: c["t"])
