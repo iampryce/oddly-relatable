@@ -62,19 +62,28 @@ flow is kept (code and data) but shown on the Episodes page as "Legacy (narrated
 runs) and `test_audio_video_notes` (short window clip upload) failed once. Run alone, 3 of 3 passes on both origin/main and
 the new commits, and GitHub CI passed. Treated as load/timing flakes; if either fails in CI again, fix the test's timing.
 
-**Everyday library (built 2026-11-29, local commits on main, NOT pushed: waiting for the owner's visual review of
-`~/Downloads/explainer-review/`):** 17 actions (sit, stand_up, sleep, wake_up, use_phone, type_laptop, read, eat, drink, run, jump,
-point, wave, laugh, cry, celebrate, think; `code_engine/actions_everyday.py`), props (phone, laptop, book, mug, water_bottle, coin_stack,
-alarm_clock, sandwich) and furniture (chair, desk, bed with back/front draw layers) in `props.py`, sets bedroom/office/kitchen/street in
-`sets.py`. Rules (DECISIONS E-14..E-16): all registry data plus reusable code, no story-specific code; actions find objects by capability
-tag (drinkable, edible, readable, phone, typeable), so a new prop with the tag works with no other change (the water bottle commit touches
-only props.py); postures stand/sit/lie are checked by the compiler; a panel's `scene.items` place furniture and objects (`on` a desk, a
-chair `at` a desk); the compiler flags overlaps, `at` numbers outside 120-880 and steps that would walk off stage; prompt lists every
-registry entry and what works with what. Tests: `test_code_engine_everyday.py`, `test_code_engine_random.py` (10 stories built from the
-registries, the real compiler as the validity oracle), `test_explainer_ideas_api.py` (the three review ideas through the dashboard's API
-flow, one to the export); review fixtures in `tests/fixtures/ideas/` (test data only). Video 1 is pixel-identical (768/768, hand-keyed and
-JSON) to the pushed version. Known visual limits: seated legs are cartoon-splayed (knees out), `side` layout (2 panels max) makes characters
-small (prefer stack), sleep/wake transitions pass through an in-between pose.
+**Everyday library + layout rules + style lock (owner reviewed 2026-12-01, pushed in one app push; docs after):** 17 everyday actions
+(`actions_everyday.py`), props and furniture (chair, desk, bed, counter), sets bedroom/office/kitchen/street in `sets.py` (DECISIONS
+E-14..E-16: registry data plus reusable code, no story-specific code; the compiler checks postures, the prompt lists every registry
+entry). Layout rules, all generic: actors never overlap at any moment (`compiler.overlap_report`; start spots are spaced and other
+start spots are tried before the author gets a flag); each set lists the furniture it allows (`furniture_not_allowed`; street holds only
+a counter); feet are always on the floor: standing actors never end up on or in a desk or bed, nor on a prop lying on the floor
+(`actions.clear_x`, `compiler.floor_report`, `floor` flag; floor props get their own spacing `_clear_floor_x`; heaps are worked from
+beside); 9:16 allows at most 2 stacked panels (`layout.allow_more_panels` overrides) and **no `side` layout at all**; every panel
+without a camera is auto-framed on its actors, their hair and headwear (measured `HEAD_TOP`) and the furniture they use
+(`autoframe.py`), an explicit camera that crops is flagged (`crop`); end card = a solid dark band placed where it never covers a panel
+label (Video 1's JSON keeps the classic dimmed card with `end_card.style: "classic"`); skin: a human tone by default, non-human needs
+`non_human: true`, every face keeps 3:1 contrast with black and near-black or saturated-blue faces need `explicit_face_colour: true`;
+panel labels like "P1" are dropped. Action fixes: type_laptop needs a surface, cry (hand at the cheek), run (opposite arm swing, long
+stride), use_phone (eyes and head down), sandwich (round bites). Tests: `test_code_engine_everyday.py`, `test_code_engine_random.py`
+(20 random stories with independent overlap/floor/crop/face/label checks), `test_explainer_ideas_api.py`; review fixtures in
+`tests/fixtures/ideas/`. Video 1 is pixel-identical (768/768, hand-keyed and JSON; its JSON panels carry `camera: {zoom: 1}`). A saved
+ChatGPT prompt template in the dashboard overrides DEFAULT_TEMPLATE: re-save it to get the new wording.
+**Style lock (data):** `docs/STYLE-LOCK.md`, `code_engine/style_locks/stickman.json`, `style_lock.py`. Master = the owner's cap stickman
+(white shaded head, no blush, single-line torso, thin limbs, open hook hands, line feet); the code engine draws the whole body,
+WaveSpeed makes only the 8 expression heads per character. Enforced for `cutout_ai` now; `code_vector` follows once its body is
+redrawn in this style (not done; Video 1 stays as published). WaveSpeed art goes through the studio's own `wavespeed.py` with
+`art_guard.py` ($1 per character, price shown first) and `art_test.py`, run inside the api container.
 
 **Waiting on the owner:** the Pixabay licence link for the AtlasAudio "Inspirational" track (upload it in Music);
 running the flow with a new ChatGPT story.
