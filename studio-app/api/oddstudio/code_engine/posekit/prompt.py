@@ -112,7 +112,7 @@ def nearest(word, allowed, aliases=None):
     if aliases and k in aliases and aliases[k] in allowed:
         return aliases[k], "alias"
     pool = list(allowed) + list(aliases or {})
-    m = difflib.get_close_matches(k, pool, n=1, cutoff=0.6)
+    m = difflib.get_close_matches(k, pool, n=1, cutoff=0.72)             # 'typing' -> 'type', but 'moonwalk' is NOT 'walk'
     if m:
         hit = m[0]
         hit = aliases[hit] if aliases and hit in aliases and hit not in allowed else hit
