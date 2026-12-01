@@ -85,6 +85,15 @@ WaveSpeed makes only the 8 expression heads per character. Enforced for `cutout_
 redrawn in this style (not done; Video 1 stays as published). WaveSpeed art goes through the studio's own `wavespeed.py` with
 `art_guard.py` ($1 per character, price shown first) and `art_test.py`, run inside the api container.
 
+**UX rule (owner 2026-12-01): every screen of every studio follows `docs/UX-STANDARD.md`** (chat-first input, one step at a time, one
+plain status and one Continue button per item, no internal terms on screen, prices on buttons, clean lists with an Archive, menu =
+Home / Library / Archive / Settings, errors that say the fix, same components everywhere, mobile-friendly, screenshots to the owner
+BEFORE deploying any new or changed screen). Not yet applied: the new Home page and Explainer Shorts screens (next after the cap-stickman review).
+
+**Video 1 (owner 2026-12-01): no remake.** Its old files are reference only (`studio-work/_archive/video1-reference/`; the pixel-identical test story
+stays in `code_engine/stories/` with `"style_lock": null`). The first video is a brand-new story made through the dashboard once the
+cap-stickman style is approved.
+
 **Waiting on the owner:** the Pixabay licence link for the AtlasAudio "Inspirational" track (upload it in Music);
 running the flow with a new ChatGPT story.
 

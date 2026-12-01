@@ -17,7 +17,7 @@ The master is the owner's **cap stickman** (a WaveSpeed image), saved as
 | Face | this face style: expressive eyes with heavy lids or brows, a small simple mouth |
 | Torso | a **single thin black line**, no torso blob, **no clothes at all** |
 | Limbs | **thin black lines** of one even weight |
-| Hands | small **open hook hands**: a thin curved line, no fingers, not filled mittens |
+| Hands | small **normal hands** (a rounded palm with a thumb, white with a thin black outline) so characters can hold things (owner 2026-12-01; the master's hook hands cannot grip) |
 | Feet | simple **thin black line feet** |
 | Shadow | soft grey ground shadow |
 
@@ -36,9 +36,11 @@ colour** allowed on that item (black, white and dark hair browns are neutral).
 - A style names its lock (`styles.py`). `cutout_ai` -> `stickman` is enforced now: `compile_story` fills a character's fixed fields
   from the lock (a bare character is white, unclothed, black hands and feet) and flags anything that breaks it as `style_lock` (a
   coloured top, trousers, a skin tone, non-black hands or feet, a second accent colour, or a feature count outside 1-2).
-- **`code_vector` is meant to follow the lock too**, so every video matches (owner 2026-12-01). It waits for the code-drawn body in
-  this style (single-line torso, hook hands, line feet), which does not exist yet; switching the lock on before then would flag every
-  existing code_vector character. Video 1 stays as published.
+- **Both styles are locked** (owner 2026-12-01): `code_vector` and `cutout_ai` use the same code-drawn body (`body_style: "line"`,
+  `characters.draw_char_line`). `code_vector` draws the face in code; a character with `heads: "<manifest id>"` swaps in its WaveSpeed
+  expression heads (`heads.py`, `cast/<id>/manifest.json`, a smooth blend between expressions). A story can opt out with
+  `"style_lock": null`. Video 1 is NOT remade: its old files are kept as reference only (`studio-work/_archive/video1-reference/`, and
+  the pixel-identical test story in `code_engine/stories/`); the first video is a brand-new story made through the dashboard.
 - **Every art prompt** is built from the lock's own text (`style_lock.prompt`): the identity details, the expression, the style line and
   a negative list. The image model has no negative-prompt field, so the list is written into the prompt.
 
