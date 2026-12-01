@@ -2,6 +2,9 @@
 move(t0, t1, **vals) eases each value from its value at t0 to the new one at t1; set(t, **vals) jumps at t."""
 
 
+from bisect import bisect_left
+
+
 def ss(u):
     u = max(0.0, min(1.0, u))
     return u * u * (3 - 2 * u)
@@ -17,16 +20,16 @@ class Track:
 
     def __call__(self, t):
         k = self.k
-        if t <= k[0][0]:
+        i = bisect_left(k, (t,))          # first key at or after t (same result as scanning the sorted keys)
+        if i == 0:
             return k[0][1]
-        for i in range(1, len(k)):
-            if t <= k[i][0]:
-                t0, v0 = k[i - 1]
-                t1, v1 = k[i]
-                if t1 <= t0:
-                    return v1
-                return v0 + (v1 - v0) * ss((t - t0) / (t1 - t0))
-        return k[-1][1]
+        if i >= len(k):
+            return k[-1][1]
+        t0, v0 = k[i - 1]
+        t1, v1 = k[i]
+        if t1 <= t0:
+            return v1
+        return v0 + (v1 - v0) * ss((t - t0) / (t1 - t0))
 
     def add(self, t, v):
         self.k.append((t, v))

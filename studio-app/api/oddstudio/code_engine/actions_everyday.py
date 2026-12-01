@@ -13,7 +13,7 @@ sitting, by walking to it when standing), so a story needs only the one step. ty
 """
 from __future__ import annotations
 
-from .actions import (STAND_OFF, ActionError, FurnitureState, _face, _resolve_x, _walk, action, a_pick_up, carry_pose,
+from .actions import (STAGE_MAX, STAGE_MIN, STAND_OFF, ActionError, clear_x, FurnitureState, _face, _resolve_x, _walk, action, a_pick_up, carry_pose,
                       check_on_stage, hand_rest, hands_to, head_y, hip_y, hs_of, release_hands, shift_held, shoulder_y)
 from .draw import FLOOR
 from .props import PROPS, get_prop
@@ -101,6 +101,7 @@ def _grab(ctx, actor, t0, dur, emotion, cap: str, params: dict, name: str):
     actor.rig.move(tg, t0 + used, lean=0.0, px=0.0, py=0.4)
     o.holds.append([actor.id, tg, 1e9])
     o.home = None
+    o.on = None
     actor.held = o.id
     return o, used
 
@@ -136,7 +137,7 @@ def a_sit(ctx, actor, t0, dur, emotion, params):
     hs = hs_of(actor)
     walk_s = 0.5 * dur if abs(sx - actor.x) > 1 else 0.0
     if walk_s:
-        _walk(actor, t0, t0 + walk_s, sx, ctx)
+        _walk(actor, t0, t0 + walk_s, sx, ctx, inside_ok=True)
     ts = t0 + walk_s
     actor.rig.move(ts, t0 + dur, crouch=c, lean=0.0, px=0.0, py=0.3)
     shift_held(ctx, actor, ts, t0 + dur, 60 * hs * c)
@@ -146,15 +147,20 @@ def a_sit(ctx, actor, t0, dur, emotion, params):
     _face(actor, t0, t0 + min(0.5, dur), emotion)
 
 
-@action("stand_up", 1.0, 0.5, "Stand up from the seat.", postures=("sit",), needs="sitting")
+@action("stand_up", 1.0, 0.5, "Stand up from the seat (and step clear of a desk or bed: feet are always on the floor).",
+        postures=("sit",), needs="sitting")
 def a_stand_up(ctx, actor, t0, dur, emotion, params):
     c0, hs = actor.base_crouch, hs_of(actor)
-    actor.rig.move(t0, t0 + 0.45 * dur, lean=0.16, py=0.8)
-    actor.rig.move(t0 + 0.45 * dur, t0 + dur, crouch=0.0, lean=0.0, py=0.4)
-    shift_held(ctx, actor, t0 + 0.45 * dur, t0 + dur, -60 * hs * c0)
+    out_x = clear_x(ctx, actor.x)                          # a seat behind a desk or on a bed: step out beside it
+    rise = dur if out_x == actor.x else 0.6 * dur
+    actor.rig.move(t0, t0 + 0.45 * rise, lean=0.16, py=0.8)
+    actor.rig.move(t0 + 0.45 * rise, t0 + rise, crouch=0.0, lean=0.0, py=0.4)
+    shift_held(ctx, actor, t0 + 0.45 * rise, t0 + rise, -60 * hs * c0)
     actor.posture, actor.seat, actor.base_crouch = "stand", None, 0.0
     if not actor.held:
-        release_hands(actor, t0 + 0.45 * dur, t0 + dur)
+        release_hands(actor, t0 + 0.45 * rise, t0 + rise)
+    if out_x != actor.x:
+        _walk(actor, t0 + rise, t0 + dur, out_x, ctx)
     _face(actor, t0, t0 + min(0.5, dur), emotion)
 
 
@@ -176,7 +182,7 @@ def a_sleep(ctx, actor, t0, dur, emotion, params):
     if actor.posture == "stand":
         walk_s, sit_s, lie_s = 0.25 * dur, 0.2 * dur, 0.4 * dur
         if abs(sx - actor.x) > 1:
-            _walk(actor, t, t + walk_s, sx)
+            _walk(actor, t, t + walk_s, sx, ctx, inside_ok=True)
         t += walk_s
         actor.rig.move(t, t + sit_s, crouch=c, lean=0.0, px=0.0, py=0.3)
         t += sit_s
@@ -247,8 +253,9 @@ def a_use_phone(ctx, actor, t0, dur, emotion, params):
     x = actor.x
     t_up = ta + 0.25 * rem
     o.rig.move(ta, t_up, bx=x, by=sy + 52, br=0.0, bs=1.0)
-    actor.rig.move(ta, t_up, py=1.0, px=0.0, lean=0.0)
     _face(actor, ta, t_up, emotion)
+    # eyes and head go down to the screen: lids half closed, pupils at the bottom, the head dips and tilts toward it
+    actor.rig.move(ta, t_up, py=1.0, px=0.0, lean=0.0, eye=0.62, hdy=15, htilt=0.1)
     n = max(2, int(rem * 2.2))                  # the thumbs scroll: the phone dips a little each time
     step = (tb - 0.2 * rem - t_up) / n
     for i in range(n):
@@ -259,35 +266,57 @@ def a_use_phone(ctx, actor, t0, dur, emotion, params):
         o.rig.move(tb - 0.2 * rem, tb, bs=0.0)
     else:
         _return_to_hands(ctx, actor, o, tb - 0.2 * rem, tb)
-    actor.rig.move(tb - 0.2 * rem, tb, py=0.4)
+    actor.rig.move(tb - 0.2 * rem, tb, py=0.4, eye=1.0, hdy=0.0, htilt=0.0)
+    _face(actor, tb - 0.2 * rem, tb, emotion)
 
 
-@action("type_laptop", 3.5, 1.2, "Type on a laptop: eyes on the screen (it lights up), the hands tap the keys. The laptop must "
-        "be within reach (sit at the desk it is on, or stand next to it).", {"target": "object id (default: the nearest suitable one)"},
-        postures=("stand", "sit"), needs="empty hands; a suitable object within reach (on a desk beside the chair, or on the floor)",
+@action("type_laptop", 3.5, 1.2, "Type on a laptop that stands ON a surface (a desk or counter): sit at the desk, or stand "
+        "beside the desk / behind the counter. Eyes on the screen (it lights up), the hands tap the keys. A laptop on the floor "
+        "is flagged.", {"target": "object id (default: the nearest suitable one)"},
+        postures=("stand", "sit"), needs="empty hands; a laptop on a desk or counter (sit at the desk, or stand beside it)",
         uses="typeable")
 def a_type_laptop(ctx, actor, t0, dur, emotion, params):
     if actor.held:
         raise ActionError("type_laptop: the hands are full (put the object down first)")
     o = _find_object(ctx, actor, "typeable", params, "type_laptop")
+    f = ctx.furniture.get(o.on) if o.on else None
+    if f is None or "surface" not in get_prop(f.prop).anchors:
+        raise ActionError(f"type_laptop: the {o.prop} is not on a surface; put it 'on' a desk or counter (nobody types on a "
+                          f"laptop on the floor)")
     lx, ly = o.at(t0)[0], o.at(t0)[1]
-    if abs(lx - actor.x) > REACH:
-        raise ActionError(f"type_laptop: the {o.prop} is out of reach (sit at its desk, or walk_to it first)")
+    t_walk = 0.0
+    if actor.posture == "stand":                  # beside the desk (clear of it), or behind a counter, within arm's reach
+        if get_prop(f.prop).anchors.get("standing"):
+            side0 = 1.0 if lx >= f.x else -1.0
+            sx = max(STAGE_MIN, min(STAGE_MAX, lx - side0 * 95))
+        else:
+            sx = clear_x(ctx, lx, near=lx)
+            if sx == lx:
+                raise ActionError("type_laptop: no room to stand beside the desk (sit at it instead)")
+        if abs(sx - lx) > 150:
+            raise ActionError(f"type_laptop: standing, the {o.prop} is out of reach from beside the {f.prop}: put it at the "
+                              f"desk's left or right end, or sit at the desk")
+        if abs(sx - actor.x) > 1:
+            t_walk = min(1.0, 0.3 * dur)
+            _walk(actor, t0, t0 + t_walk, sx, ctx, inside_ok=True)
+    elif abs(lx - actor.x) > REACH:
+        raise ActionError(f"type_laptop: the {o.prop} is out of reach (sit at its desk)")
     side = 1.0 if lx >= actor.x else -1.0
     pr = get_prop(o.prop)
     key_y = ly + pr.h / 2 - 8                   # the keyboard is the bottom strip of the object
     half = pr.w * 0.28
-    k1 = t0 + 0.2 * dur
-    o.rig.move(t0, k1, bs=1.0)
-    actor.rig.move(t0, k1, px=0.9 * side, py=0.3, lean=0.05 * side)
-    hands_to(actor, t0, k1, (lx - half, key_y), (lx + half, key_y))
+    t1 = t0 + t_walk
+    k1 = t1 + 0.2 * (dur - t_walk)
+    o.rig.move(t1, k1, bs=1.0)
+    actor.rig.move(t1, k1, px=0.9 * side, py=0.5, lean=0.05 * side)
+    hands_to(actor, t1, k1, (lx - half, key_y), (lx + half, key_y))
     n = max(3, int(dur * 5))                    # alternate tapping
-    step = (dur * 0.7) / n
+    step = ((dur - t_walk) * 0.7) / n
     for i in range(n):
         a = k1 + i * step
         actor.rig.move(a, a + step / 2, hly=key_y - (6 if i % 2 == 0 else 0), hry=key_y - (0 if i % 2 == 0 else 6))
         actor.rig.move(a + step / 2, a + step, hly=key_y, hry=key_y)
-    _face(actor, t0, k1, emotion)
+    _face(actor, t1, k1, emotion)
     te = t0 + 0.92 * dur
     actor.rig.move(te, t0 + dur, px=0.0, lean=0.0)
     release_hands(actor, te, t0 + dur)
@@ -401,11 +430,12 @@ def a_run(ctx, actor, t0, dur, emotion, params):
         x = _resolve_x(ctx, tgt)
         if tgt in ctx.objects or tgt in ctx.piles or tgt in ctx.slots or tgt in ctx.furniture:
             x = x - STAND_OFF if x > actor.x else x + STAND_OFF
+    x = clear_x(ctx, x)                          # never on a desk or bed
     check_on_stage(x, "run")
     side = 1.0 if x >= actor.x else -1.0
     ramp = min(0.25, dur * 0.25)
     # like _walk (the x moves, a held object comes along) but leaning forward with the run channel on
-    actor.rig.move(t0, t0 + min(0.25, dur), px=side * 0.9, py=0.4, crouch=0.0, hw=0.0, lean=0.2 * side, run=1.0)
+    actor.rig.move(t0, t0 + min(0.25, dur), px=side * 0.9, py=0.4, crouch=0.0, hw=0.0, lean=0.26 * side, run=1.0)
     actor.rig.move(t0, t0 + dur, x=x)
     if actor.held:
         ctx.obj(actor.held).rig.move(t0, t0 + dur, bx=x + 50 * actor.carry_side)
@@ -513,12 +543,13 @@ def a_cry(ctx, actor, t0, dur, emotion, params):
     if not actor.held:
         hy, x = head_y(actor), actor.x
         t_a, t_b = t0 + 0.2 * dur, t0 + 0.6 * dur
-        _one_arm(actor, "r", t_a, t_a + 0.15 * dur, (x + 36, hy + 18))
+        # the cheek: low on the face (well under the eye) and at its outer edge; the hand dabs down the cheek, never up at the eye
+        _one_arm(actor, "r", t_a, t_a + 0.15 * dur, (x + 52, hy + 50))
         n2 = max(2, int((t_b - t_a) * 2.5))
         s2 = (t_b - t_a - 0.15 * dur) / n2
         for i in range(n2):
             a = t_a + 0.15 * dur + i * s2
-            actor.rig.move(a, a + s2, hrx=x + (30 if i % 2 else 44))
+            actor.rig.move(a, a + s2, hry=hy + (50 if i % 2 else 62), hrx=x + (50 if i % 2 else 56))
         release_hands(actor, t_b, t_b + 0.2 * dur)
     actor.rig.move(t0 + dur - 0.5, t0 + dur, tear=0.0, sh=0.0, hdy=0.0, mo=0.0, eye=0.45, mc=-0.5)
 

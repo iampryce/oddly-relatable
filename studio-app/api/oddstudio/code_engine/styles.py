@@ -8,9 +8,9 @@ Only a style whose status is "ready" can be rendered by the Explainer Short flow
 from __future__ import annotations
 
 STYLES = {
-    "code_vector": {"label": "Code-drawn vector", "status": "ready", "renderer": "code-engine", "cost": "$0",
+    "code_vector": {"label": "Code-drawn vector", "status": "ready", "lock": None, "renderer": "code-engine", "cost": "$0",
                     "note": "Vector characters and sets drawn and animated in code on the studio's CPU."},
-    "cutout_ai": {"label": "AI cut-out characters", "status": "planned", "renderer": "code-engine",
+    "cutout_ai": {"label": "AI cut-out characters", "status": "planned", "lock": "stickman", "renderer": "code-engine",
                   "cost": "image generation per character (shown first)",
                   "note": "ChatGPT-drawn character parts, animated by the code engine. Not built yet."},
     "ai_video": {"label": "AI video", "status": "engine_layer", "renderer": "engine layer (Pollo, Seedance)",
@@ -28,6 +28,11 @@ def check_style(style) -> list[dict]:
                  "message": f"style {style!r} is {STYLES[style]['status']}: the Explainer Short renderer draws "
                             f"'code_vector' only for now"}]
     return []
+
+
+def lock_for(style) -> str | None:
+    """The style lock (style_locks/<id>.json) every character of this style must follow, or None."""
+    return (STYLES.get(style) or {}).get("lock")
 
 
 def list_styles() -> list[dict]:

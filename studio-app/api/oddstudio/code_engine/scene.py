@@ -46,12 +46,17 @@ def panel_rects(layout: dict, n: int, W: int, H: int) -> list[tuple]:
     return [(0, edges[i], W, edges[i + 1] - edges[i]) for i in range(n)]
 
 
-def draw_label(c, text, w, h, position="top"):
+def label_box(c, text, w, h, position="top"):
+    """(x0, y0, width, height, text extents) of a panel label in panel coordinates (shared by drawing and the end card)."""
     c.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
     c.set_font_size(46)
     ext = c.text_extents(text)
     pw, ph_ = ext.width + 60, 74
-    x0, y0 = (w - pw) / 2, (36 if position != "bottom" else h - 36 - ph_)
+    return (w - pw) / 2, (36 if position != "bottom" else h - 36 - ph_), pw, ph_, ext
+
+
+def draw_label(c, text, w, h, position="top"):
+    x0, y0, pw, ph_, ext = label_box(c, text, w, h, position)
     c.new_sub_path()
     r = 18
     c.arc(x0 + pw - r, y0 + r, r, -math.pi / 2, 0)
@@ -107,7 +112,9 @@ def _scaled_bg(sid: str, s: float):
             _BG_CACHE.clear()
         surf = cairo.ImageSurface(cairo.FORMAT_RGB24, int(math.ceil(STAGE_W * s)), int(math.ceil(STAGE_H * s)))
         cc = cairo.Context(surf)
-        cc.scale(s, s)
+        # fill the whole surface (the last, partial pixel row and column included: left unpainted they are black and the
+        # pad extension would stretch that black into a dark band)
+        cc.scale(surf.get_width() / STAGE_W, surf.get_height() / STAGE_H)
         SETS[set_id(sid)]["draw"](cc)
         _BG_CACHE[key] = surf
     return _BG_CACHE[key]
@@ -204,12 +211,16 @@ def frame(scene: dict, t: float) -> cairo.ImageSurface:
         c.fill()
     if ec and t > ec["start"]:
         a = ss((t - ec["start"]) / ec.get("fade", 0.4))
-        c.set_source_rgba(0, 0, 0, ec.get("dim", 0.62) * a)
-        c.rectangle(0, 0, W, H)
-        c.fill()
         c.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
         lines = ec.get("lines", [])
         total = sum(ln["size"] + 34 for ln in lines) - 34 if lines else 0
+        if ec.get("band"):
+            _end_card_band(c, W, H, panels, rects, lines, total, a)
+            return s
+        # classic end card (Video 1, pixel-identical): the frame dims, the lines sit around the middle
+        c.set_source_rgba(0, 0, 0, ec.get("dim", 0.62) * a)
+        c.rectangle(0, 0, W, H)
+        c.fill()
         # first baseline: ec["y"] if given (Video 1 uses H/2 - 130), else the block of lines is centred
         y = ec["y"] if ec.get("y") is not None else H / 2 - total / 2 + (lines[0]["size"] if lines else 0) * 0.8
         for ln in lines:
@@ -220,6 +231,46 @@ def frame(scene: dict, t: float) -> cairo.ImageSurface:
             c.show_text(ln["text"])
             y += ln["size"] + 34
     return s
+
+
+END_BAND = "#0B0F14"      # the end card's solid dark band
+BAND_PAD = 46
+LABEL_CLEAR = 26
+
+
+def _end_card_band(c, W, H, panels, rects, lines, total, a):
+    """A solid dark band across the frame with high-contrast text, placed where it never covers a panel label: the free
+    vertical position nearest the middle."""
+    bh = total + 2 * BAND_PAD
+    keep = []                                       # y ranges (frame coordinates) the band must not cover: the panel labels
+    for p, (rx, ry, rw, rh) in zip(panels, rects):
+        lab = p.get("label")
+        if lab and lab.get("text"):
+            _x, y0, _w, ph_, _e = label_box(c, lab["text"], rw, rh, lab.get("position", "top"))
+            keep.append((ry + y0 - LABEL_CLEAR, ry + y0 + ph_ + LABEL_CLEAR))
+    def free(y):
+        return all(y + bh <= k0 or y >= k1 for k0, k1 in keep)
+    mid = (H - bh) / 2
+    y0 = mid
+    for d in range(0, int(H), 8):
+        for cand in (mid - d, mid + d):
+            if 0 <= cand <= H - bh and free(cand):
+                y0 = cand
+                break
+        else:
+            continue
+        break
+    c.set_source_rgba(*rgb(END_BAND), 0.96 * a)
+    c.rectangle(0, y0, W, bh)
+    c.fill()
+    y = y0 + BAND_PAD + (lines[0]["size"] if lines else 0) * 0.8
+    for ln in lines:
+        c.set_font_size(ln["size"])
+        e = c.text_extents(ln["text"])
+        c.move_to((W - e.width) / 2 - e.x_bearing, y)
+        c.set_source_rgba(*rgb(ln.get("colour", "#FFFFFF")), a)
+        c.show_text(ln["text"])
+        y += ln["size"] + 34
 
 
 def thumbnail(scene: dict, t: float, hook: str) -> cairo.ImageSurface:

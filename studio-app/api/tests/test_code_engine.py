@@ -126,7 +126,7 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(panel_rects({"type": "single"}, 1, 1080, 1920), [(0, 0, 1080, 1920)])
 
         def panel(i, sid):
-            return {"id": f"p{i}", "set": sid, "label": {"text": f"P{i}"} if i else None, "camera": {"x": 420},
+            return {"id": f"p{i}", "set": sid, "label": {"text": "TOP" if i == 1 else "BOTTOM"} if i else None, "camera": {"x": 420},
                     "actors": [{"id": "a", "spec": a_spec, "rig": Rig(x=420.0, **BODY0, **FACE0)},
                                {"id": "b", "spec": b_spec, "rig": Rig(x=620.0, **BODY0, **FACE0)}],
                     "objects": []}
@@ -213,7 +213,8 @@ class CompilerTests(unittest.TestCase):
         res = compile_story(st)
         kinds = {f["kind"] for f in res["flags"]}
         self.assertIsNone(res["scene"])
-        self.assertEqual(kinds, {"unknown_set", "unsupported_style", "new_action_needed", "unknown_emotion"})
+        # cutout_ai carries the stickman style lock, so this clothed cast is also off the lock (style_lock flags)
+        self.assertEqual(kinds - {"style_lock"}, {"unknown_set", "unsupported_style", "new_action_needed", "unknown_emotion"})
         self.assertTrue(any("new action needed: 'juggle'" in f["message"] for f in res["flags"]))
 
     def test_compact_two_panel_form_is_normalised(self):

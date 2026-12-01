@@ -534,21 +534,21 @@ def _image_drawer(path: str):
 
 
 SETS = {
-    "construction_sunset": {"type": "code", "draw": bg_sunset, "aliases": ["sunset-site", "B"], "floor_y": FS,
+    "construction_sunset": {"type": "code", "draw": bg_sunset, "aliases": ["sunset-site", "B"], "floor_y": FS, "furniture": ['chair', 'counter'],
                             "label": "Outdoor building site at golden hour (Video 1 final)", "tags": ["outdoor", "building"]},
-    "cosy_workshop": {"type": "code", "draw": bg_workshop, "aliases": ["workshop", "A"], "floor_y": FS,
+    "cosy_workshop": {"type": "code", "draw": bg_workshop, "aliases": ["workshop", "A"], "floor_y": FS, "furniture": ['chair', 'desk', 'counter'],
                       "label": "Cosy modern workshop at dusk", "tags": ["indoor", "workshop"]},
-    "modern_studio": {"type": "code", "draw": bg_studio, "aliases": ["studio", "C"], "floor_y": FS,
+    "modern_studio": {"type": "code", "draw": bg_studio, "aliases": ["studio", "C"], "floor_y": FS, "furniture": ['chair', 'desk'],
                       "label": "Modern studio backdrop", "tags": ["indoor", "studio"]},
-    "plain": {"type": "code", "draw": bg_plain, "aliases": ["P"], "floor_y": FS,
+    "plain": {"type": "code", "draw": bg_plain, "aliases": ["P"], "floor_y": FS, "furniture": ['chair', 'desk', 'bed', 'counter'],
               "label": "Plain beige wall and floor", "tags": ["indoor"]},
-    "bedroom": {"type": "code", "draw": bg_bedroom, "aliases": [], "floor_y": FS,
+    "bedroom": {"type": "code", "draw": bg_bedroom, "aliases": [], "floor_y": FS, "furniture": ['bed', 'chair', 'desk'],
                 "label": "Bedroom in the morning (window, curtains, wood floor)", "tags": ["indoor", "home", "bedroom"]},
-    "office": {"type": "code", "draw": bg_office, "aliases": [], "floor_y": FS,
+    "office": {"type": "code", "draw": bg_office, "aliases": [], "floor_y": FS, "furniture": ['chair', 'desk', 'counter'],
                "label": "Bright office (city window, wall clock, whiteboard)", "tags": ["indoor", "office"]},
-    "kitchen": {"type": "code", "draw": bg_kitchen, "aliases": [], "floor_y": FS,
+    "kitchen": {"type": "code", "draw": bg_kitchen, "aliases": [], "floor_y": FS, "furniture": ['chair', 'counter'],
                 "label": "Kitchen (tiled wall, cabinets, fridge, counter)", "tags": ["indoor", "home", "kitchen"]},
-    "street": {"type": "code", "draw": bg_street, "aliases": [], "floor_y": FS,
+    "street": {"type": "code", "draw": bg_street, "aliases": [], "floor_y": FS, "furniture": ['counter'],
                "label": "Sunny street (shops, lamp post, tree, pavement)", "tags": ["outdoor", "street"]},
 }
 
@@ -557,19 +557,26 @@ def _aliases() -> dict:
     return {a: k for k, v in SETS.items() for a in v.get("aliases", [])}
 
 
-def register_image_set(sid: str, path: str, label: str = "", floor_y: float = FS, tags=None) -> dict:
+def allowed_furniture(sid: str):
+    """The furniture props a set can hold (a list of prop ids), or None for no restriction (uploaded images may hold any).
+    A bed does not belong on a street and a desk not on a construction site: the compiler flags items the set refuses."""
+    return SETS[set_id(sid)].get("furniture")
+
+
+def register_image_set(sid: str, path: str, label: str = "", floor_y: float = FS, tags=None, furniture=None) -> dict:
     """Add (or replace) an uploaded-image set. floor_y: the floor line's y on the 1080x960 stage (default 840)."""
     if sid in SETS and SETS[sid]["type"] == "code":
         raise ValueError(f"{sid!r} is a built-in set")
     if not 200 <= float(floor_y) <= STAGE_H:
         raise ValueError("floor_y must be 200-960 (stage units)")
     SETS[sid] = {"type": "image", "draw": _image_drawer(path), "aliases": [], "floor_y": float(floor_y),
-                 "label": label or sid, "tags": list(tags or []), "file": path}
+                 "label": label or sid, "tags": list(tags or []), "file": path,
+                 "furniture": list(furniture) if furniture is not None else None}
     return SETS[sid]
 
 
 def load_image_sets(folder) -> int:
-    """Register every <id>.json in folder ({"label", "file" (PNG, relative to folder), "floor_y", "tags"})."""
+    """Register every <id>.json in folder ({"label", "file" (PNG, relative to folder), "floor_y", "tags", "furniture" (prop ids it may hold; omit = any)})."""
     import json
     from pathlib import Path
     n = 0
@@ -577,7 +584,8 @@ def load_image_sets(folder) -> int:
         d = json.loads(f.read_text())
         png = Path(folder) / d["file"]
         if png.is_file():
-            register_image_set(f.stem, str(png), d.get("label", ""), d.get("floor_y", FS), d.get("tags"))
+            register_image_set(f.stem, str(png), d.get("label", ""), d.get("floor_y", FS), d.get("tags"),
+                               d.get("furniture"))
             n += 1
     return n
 
@@ -599,7 +607,7 @@ def set_view(c, name: str) -> None:
 
 def list_sets() -> list[dict]:
     return [{"id": k, "type": v["type"], "label": v["label"], "aliases": v.get("aliases", []), "tags": v.get("tags", []),
-             "floor_y": v["floor_y"]} for k, v in SETS.items()]
+             "floor_y": v["floor_y"], "furniture": v.get("furniture")} for k, v in SETS.items()]
 
 
 def preview_png(name: str, out, width: int = 540) -> str:

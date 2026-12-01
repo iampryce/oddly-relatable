@@ -53,24 +53,30 @@ word, field...) is flagged and the video cannot be made until it is replaced, so
 
 STYLE: <<STYLES>>
 
-LAYOUT: "stack" (panels on top of each other, e.g. a comparison: the best choice for two characters), "single" (one scene)
-or "side" (exactly 2 panels side by side; each is narrow in a vertical video, so keep the action small).
-1 to 3 panels. Each panel: "id" (short, lower-case), "label" (short UPPER-CASE text, or null), "set", "cast" (the
-character ids in that panel), and, when people carry things or use furniture, a "scene".
+LAYOUT: "stack" (2 panels on top of each other, e.g. a comparison: the best choice for two characters) or "single" (one
+scene). Use 1 or 2 panels, never more, and never "side" (side by side is too narrow in a vertical video). Each panel: "id"
+(short, lower-case), "label" (short UPPER-CASE words that mean something on screen, like "SAVER", or null; never "P1" or the
+panel id), "set", "cast" (the character ids in that panel), and, when people carry things or use furniture, a "scene". Every
+panel is framed automatically so its characters fill it: do not add a "camera".
 
 SETS (per panel, or one default "set"): <<SETS>>
+Each set lists the furniture that belongs in it (a bed does not belong on a street, a desk not on a construction site): use
+only that furniture in the set's panel, or choose another set.
 
 PROPS: <<PROPS>>
 - Piles and slots use OBJECT props only. A pile: {"id", "prop", "count" (1-30), "at": "left" | "center" | "right"}.
   A slot group (where things are put): {"id", "prop", "cols", "rows" (cols x rows = 1-30), "at"}. Piles usually left,
   slots right. Hand tools (tape measure, spirit level) are never in piles: the measure actions bring them out.
 - Furniture and loose objects go in the scene's "items" (up to 12 per panel):
-  {"id" (short, unique), "prop", "at": "left" | "center" | "right"}. Furniture: a desk, a bed, a chair. A chair can sit
+  {"id" (short, unique), "prop", "at": "left" | "center" | "right"}. Furniture: a desk, a bed, a chair, a counter (a standing-height counter, workbench or market stall). A chair can sit
   beside a desk: {"id": "chair1", "prop": "chair", "at": "<the desk's id>"}. A bed is wide (about half the panel): give it
   "center". An object can stand on a desk: {"id": "laptop1", "prop": "laptop", "on": "<the desk's id>", "at": "left" |
   "center" | "right"}. Piles and slot groups can also sit on a desk with "on". Things must not overlap: a desk is about a
   third of the panel wide, a bed about half, a chair a tenth; a bed in the middle leaves room only at the far left and right,
-  so put piles and slot groups there ("at": "left" / "right") or on a desk. Actions that need furniture (sit, sleep) use the
+  so put piles and slot groups there ("at": "left" / "right") or on a desk. Nobody types on a laptop on the floor: put the laptop "on" a desk (the character sits at it or stands beside it) or a counter
+  (they stand behind it). Characters' feet are always on the floor: they stand beside a desk or bed, never on or in it, and
+  they only sit or lie on furniture with the sit and sleep actions. Each character needs their own space: never send two
+  characters to the same spot at the same time (different targets, or different beats). Actions that need furniture (sit, sleep) use the
   items; actions that use an object (use_phone, read, eat, drink, type_laptop, wake_up's alarm) find it among the items or
   piles by prop, or by "target": "<its id>"; the objects they use are picked up automatically.
 - "signature_prop": one object or hand tool id from the list (or null); never furniture.
@@ -89,7 +95,9 @@ EMOTIONS (only these; they set the face): <<EMOTIONS>>
 
 CHARACTERS: one spec per character, designed for this story, using only these fields and values:
 <<CHARACTER_SCHEMA>>
-Every colour field (skin_tone, hair.colour, headgear.colour, top.colour, bottom.colour, shoes.colour, hands.colour,
+skin_tone is a HUMAN skin tone: one of the tone names or a hex in that range (the default for every character). Use any other
+skin colour (green, blue, purple ...) only when the idea asks for a non-human character (an alien, a monster), and then
+add "non_human": true to that character. Every colour field (skin_tone, hair.colour, headgear.colour, top.colour, bottom.colour, shoes.colour, hands.colour,
 tie_colour) is "#RRGGBB" or one of the colour words listed. hands.colour is gloves or skin. Make the characters easy
 to tell apart (different hair, headgear, colours, body shapes).
 
@@ -144,7 +152,7 @@ def build_prompt(db: Session, idea: str) -> str:
             .replace("<<STYLES>>", "always " + ", ".join(f'"{s["id"]}"' for s in styles.list_styles() if s["status"] == "ready")
                      + " (" + "; ".join(f'"{s["id"]}" is not available yet' for s in styles.list_styles()
                                          if s["status"] != "ready") + ")")
-            .replace("<<SETS>>", ", ".join(f'"{s["id"]}" ({s["label"]})' for s in sets.list_sets()))
+            .replace("<<SETS>>", ", ".join(f'"{s["id"]}" ({s["label"]}; furniture: {", ".join(s["furniture"]) or "none" if s["furniture"] is not None else "any"})' for s in sets.list_sets()))
             .replace("<<PROPS>>", "objects: " + ", ".join(f'"{p.id}" ({p.label.lower()})' for p in props.PROPS.values()
                                                           if p.kind == "object")
                      + "; hand tools: " + ", ".join(f'"{p.id}" ({p.label.lower()})' for p in props.PROPS.values()

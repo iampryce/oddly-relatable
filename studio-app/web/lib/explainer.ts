@@ -28,6 +28,7 @@ export const FLAG_LABEL: Record<string, string> = {
   new_action_needed: 'New action needed', unknown_emotion: 'Unknown emotion', unknown_set: 'Unknown set',
   unsupported_style: 'Style not available', character: 'Character', unknown_prop: 'Unknown prop', schema: 'Story shape',
   timing: 'Timing', action_error: 'Step not possible', unknown_item: 'Scene item', layout: 'Layout',
+  overlap: 'Actors overlap', furniture_not_allowed: 'Furniture not in this set', floor: 'Feet not on the floor', crop: 'Cropped actor', style_lock: 'Off the style lock',
 };
 
 // The flow's steps and whether each is done, for the step list at the top of the page.

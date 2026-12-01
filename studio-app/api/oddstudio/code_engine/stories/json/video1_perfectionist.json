@@ -102,6 +102,9 @@
       "at": "right"
      }
     ]
+   },
+   "camera": {
+    "zoom": 1.0
    }
   },
   {
@@ -128,6 +131,9 @@
       "at": "right"
      }
     ]
+   },
+   "camera": {
+    "zoom": 1.0
    }
   }
  ],
@@ -459,7 +465,8 @@
    "perfection.",
    "Just start."
   ],
-  "seconds": 2
+  "seconds": 2,
+  "style": "classic"
  },
  "thumbnail": {
   "hook": "Perfect vs Done"

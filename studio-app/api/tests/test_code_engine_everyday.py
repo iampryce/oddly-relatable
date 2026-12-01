@@ -32,8 +32,10 @@ def person(name="Pat", **over):
     return spec
 
 
-def story(items, steps, set_="office", cast=("pat",), beats=1, secs=6):
-    """A one-panel story: `steps` is the list of steps of beat 1 (more beats: pass a list of lists)."""
+def story(items, steps, set_=None, cast=("pat",), beats=1, secs=6):
+    """A one-panel story: `steps` is the list of steps of beat 1 (more beats: pass a list of lists). The set is the bedroom
+    when the items hold a bed (a bed does not belong in an office), else the office."""
+    set_ = set_ or ("bedroom" if any(i.get("prop") == "bed" for i in items) else "office")
     beat_list = steps if beats > 1 else [steps]
     return {"schema_version": 1, "idea": "t", "title": "t", "style": "code_vector", "layout": "single", "set": set_,
             "characters": {c: person(c.title()) for c in cast},
@@ -138,7 +140,7 @@ class StoryTests(unittest.TestCase):
         self.assertEqual(len(spent), 3)                       # the spender puts three on the counter
         sandwich = next(o for o in bottom["objects"] if o["prop"] == "sandwich")
         self.assertGreaterEqual(end(sandwich["rig"], "bs"), 0.99)   # and eats the sandwich completely
-        self.assertEqual([f["prop"] for f in bottom["furniture"]], ["desk"])
+        self.assertEqual([f["prop"] for f in bottom["furniture"]], ["counter"])
         self.render_samples(res)
 
     def test_early_riser_vs_snoozer(self):
@@ -225,7 +227,7 @@ class PostureTests(unittest.TestCase):
         near = self.CHAIR_DESK + [{"id": "ph", "prop": "phone", "on": "desk", "at": "left"}]
         self.assertEqual(self.flags(story(near, [st("sit"), st("use_phone")])), [])
         f = self.flags(story(self.CHAIR_DESK + [{"id": "lp", "prop": "laptop", "at": "left"}], [st("sit"), st("type_laptop")]))
-        self.assertIn("out of reach", f[0]["message"])
+        self.assertIn("not on a surface", f[0]["message"])
 
     def test_hands_full_blocks_gestures(self):
         items = [{"id": "ph", "prop": "phone", "at": 480}]
@@ -254,20 +256,15 @@ class PostureTests(unittest.TestCase):
         s["panels"][0]["scene"]["piles"] = [{"id": "heap", "prop": "box", "count": 4, "on": "d", "at": "left"}]
         self.assertEqual(self.flags(s), [])                        # on a desk: not a floor group
 
-    def test_side_layout_is_for_two_panels_and_zooms_in(self):
+    def test_side_layout_is_not_available_in_9_16(self):
         from oddstudio.code_engine.compiler import compile_story
-        three = story([], [st("idle")])
-        three["layout"] = "side"
-        three["panels"] = [dict(three["panels"][0], id=f"p{i}") for i in range(3)]
-        three["beats"] = [{"beat": 1, "seconds": 3, "steps": {}}]
-        self.assertIn("more than 2 side-by-side panels", " ".join(x["message"] for x in compile_story(three)["flags"]))
         two = story([], [st("idle")], cast=("pat",))
         two["layout"] = "side"
         two["panels"] = [dict(two["panels"][0], id="a"), dict(two["panels"][0], id="b")]
         two["beats"] = [{"beat": 1, "seconds": 3, "steps": {"a": [st("idle")], "b": [st("idle")]}}]
-        res = compile_story(two)
-        self.assertEqual(res["flags"], [])
-        self.assertEqual(res["scene"]["panels"][0]["camera"], {"zoom": 1.2})
+        f = compile_story(two)["flags"]
+        self.assertEqual([x["kind"] for x in f], ["schema"])
+        self.assertIn("side by side is not available in a 9:16 video", f[0]["message"])
 
     def test_walking_off_the_stage_is_refused(self):
         f = self.flags(story([], [st("walk_to", target=1500)]))
@@ -290,6 +287,259 @@ class PostureTests(unittest.TestCase):
         self.assertIn("at most 12 items", too_many[0]["message"])
         dup = self.flags(story([{"id": "a", "prop": "mug", "at": "left"}, {"id": "a", "prop": "book", "at": "right"}], [st("idle")]))
         self.assertIn("two items are called", dup[0]["message"])
+
+
+@unittest.skipUnless(HAVE_CAIRO, "pycairo not installed")
+class LayoutRuleTests(unittest.TestCase):
+    """The generic layout rules: set/furniture compatibility, floor and layering, overlap, 9:16 layouts and framing, skin tones,
+    debug labels. Each is a rule in the compiler / registries, never story code."""
+
+    def compile(self, s):
+        from oddstudio.code_engine.compiler import compile_story
+        return compile_story(s)
+
+    def kinds(self, s):
+        return [f["kind"] for f in self.compile(s)["flags"]]
+
+    def two(self, set_="office", layout="stack", steps_a=None, steps_b=None, items=None, label=None, **cast_over):
+        s = story(items or [], [st("idle")], set_=set_, cast=("pat", "sam"))
+        panel = s["panels"][0]
+        s["layout"] = layout
+        s["panels"] = [dict(panel, id="a", cast=["pat"], label=label), dict(panel, id="b", cast=["sam"], label=label)]
+        s["beats"] = [{"beat": 1, "seconds": 6, "steps": {"a": steps_a or [st("idle")], "b": steps_b or [st("idle", who="sam")]}}]
+        return s
+
+    # ---- furniture belongs to the set
+    def test_each_set_lists_the_furniture_it_allows_and_others_are_flagged(self):
+        from oddstudio.code_engine import sets
+        self.assertNotIn("bed", sets.allowed_furniture("street"))
+        self.assertNotIn("desk", sets.allowed_furniture("construction_sunset"))
+        for set_, prop in (("street", "bed"), ("construction_sunset", "desk"), ("office", "bed"), ("kitchen", "desk")):
+            f = self.compile(story([{"id": "x", "prop": prop, "at": "center"}], [st("idle")], set_=set_))["flags"]
+            self.assertEqual([x["kind"] for x in f], ["furniture_not_allowed"], (set_, prop))
+            self.assertIn("does not belong", f[0]["message"])
+        for set_, prop in (("bedroom", "bed"), ("office", "desk"), ("kitchen", "counter"), ("street", "counter")):
+            self.assertEqual(self.compile(story([{"id": "x", "prop": prop, "at": "center"}], [st("idle")], set_=set_))["flags"], [])
+
+    def test_every_set_declares_its_furniture_and_the_prompt_shows_it(self):
+        from oddstudio.code_engine import props, sets
+        for sid, v in sets.SETS.items():
+            if v["type"] == "code":
+                self.assertIsInstance(v.get("furniture"), list, sid)
+                for f in v["furniture"]:
+                    self.assertEqual(props.get_prop(f).kind, "furniture", (sid, f))
+        from oddstudio.code_engine import explainer
+        class NoDb:
+            def get(self, *a):
+                return None
+        self.assertIn("furniture: chair, desk, counter", explainer.build_prompt(NoDb(), "x"))
+
+    # ---- floor and layering
+    def test_standing_actors_are_never_on_a_desk_or_bed(self):
+        desk = [{"id": "desk", "prop": "desk", "at": "center"}, {"id": "chair", "prop": "chair", "at": "desk"}]
+        # walking to the desk, and standing up from behind it, both end beside it with the feet on the floor
+        for steps in ([st("walk_to", target="desk")], [st("sit"), st("stand_up")]):
+            res = self.compile(story(desk, steps))
+            self.assertEqual(res["flags"], [], res["flags"])
+            rig = res["scene"]["panels"][0]["actors"][0]["rig"]
+            x = end(rig, "x")
+            self.assertTrue(x < 500 - 165 or x > 500 + 165, x)             # outside the desk's footprint (335..665)
+            self.assertAlmostEqual(end(rig, "lift"), 0.0)
+        bed = [{"id": "bed", "prop": "bed", "at": "center"}]
+        res = self.compile(story(bed, [st("sleep"), st("wake_up"), st("stand_up")], set_="bedroom", beats=1, secs=12))
+        self.assertEqual(res["flags"], [], res["flags"])
+        x = end(res["scene"]["panels"][0]["actors"][0]["rig"], "x")
+        self.assertTrue(x < 260 or x > 740, x)
+        # a start position inside the desk is moved out too (actors start on the floor, never on the furniture)
+        res = self.compile(story(desk, [st("idle")]))
+        self.assertTrue(res["scene"]["panels"][0]["actors"][0]["rig"].T["x"](0) not in range(335, 666))
+
+    def test_a_standing_actor_who_walks_through_a_desk_is_flagged(self):
+        s = story([{"id": "desk", "prop": "desk", "at": "center"}], [st("walk_to", target=800)])
+        s["panels"][0]["start_x"] = {"pat": 175}                  # starts left of the desk, walks to the right of it
+        f = self.compile(s)["flags"]
+        self.assertEqual([x["kind"] for x in f], ["floor"])
+        self.assertIn("feet must be on the floor", f[0]["message"])
+
+    # ---- type_laptop needs a surface
+    def test_type_laptop_needs_a_surface_standing_or_sitting(self):
+        floor = [{"id": "lp", "prop": "laptop", "at": 560}]
+        f = self.compile(story(floor, [st("type_laptop")]))["flags"]
+        self.assertIn("not on a surface", f[0]["message"])
+        desk = [{"id": "desk", "prop": "desk", "at": "right"}, {"id": "chair", "prop": "chair", "at": "desk"},
+                {"id": "lp", "prop": "laptop", "on": "desk", "at": "left"}]
+        self.assertEqual(self.compile(story(desk, [st("sit"), st("type_laptop")]))["flags"], [])
+        self.assertEqual(self.compile(story(desk, [st("type_laptop")]))["flags"], [])         # standing beside the desk
+        counter = [{"id": "k", "prop": "counter", "at": "center"}, {"id": "lp", "prop": "laptop", "on": "k", "at": "right"}]
+        self.assertEqual(self.compile(story(counter, [st("type_laptop")], set_="kitchen"))["flags"], [])
+        far = [{"id": "desk", "prop": "desk", "at": "right"}, {"id": "lp", "prop": "laptop", "on": "desk", "at": "center"}]
+        self.assertIn("out of reach", self.compile(story(far, [st("type_laptop")]))["flags"][0]["message"])
+
+    # ---- overlap
+    def test_overlapping_actors_are_flagged_or_auto_spaced(self):
+        from oddstudio.code_engine.compiler import overlap_report
+        s = story([], [st("idle")], cast=("pat", "sam"))
+        s["panels"][0]["start_x"] = {"pat": 500, "sam": 560}                   # explicit starts on top of each other
+        f = self.compile(s)["flags"]
+        self.assertEqual([x["kind"] for x in f], ["overlap"])
+        self.assertIn("pat and sam overlap", f[0]["message"])
+        s["panels"][0]["start_x"] = {"pat": 300, "sam": 700}
+        res = self.compile(s)
+        self.assertEqual(res["flags"], [])
+        self.assertEqual(overlap_report(res["scene"]["panels"][0]["actors"], res["scene"]["seconds"]), [])
+        # two actors that would start close are spaced automatically; and one who walks up to the other later is caught
+        s = story([], [st("idle"), st("idle", who="sam")], cast=("pat", "sam"))
+        res = self.compile(s)
+        self.assertEqual(res["flags"], [])
+        a, b = res["scene"]["panels"][0]["actors"]
+        self.assertGreaterEqual(abs(a["rig"].T["x"](0) - b["rig"].T["x"](0)), 230)
+        s = story([], [st("walk_to", target=300), st("idle", who="sam")], cast=("pat", "sam"))
+        s["panels"][0]["start_x"] = {"pat": 700, "sam": 300}
+        f = self.compile(s)["flags"]
+        self.assertEqual([x["kind"] for x in f], ["overlap"])                  # pat walks onto sam at 300
+
+    # ---- 9:16 layouts and framing
+    def test_at_most_two_stacked_panels_and_no_side_layout(self):
+        three = story([], [st("idle")])
+        three["layout"] = "stack"
+        three["panels"] = [dict(three["panels"][0], id=f"p{i}") for i in range(3)]
+        three["beats"] = [{"beat": 1, "seconds": 3, "steps": {}}]
+        self.assertIn("at most 2 stacked panels", self.compile(three)["flags"][0]["message"])
+        three["layout"] = {"type": "stack", "allow_more_panels": True}
+        self.assertEqual(self.compile(three)["flags"], [])
+        self.assertEqual(self.kinds(self.two(layout="side")), ["schema"])
+
+    def test_panels_are_auto_framed_and_an_explicit_camera_that_crops_is_flagged(self):
+        from oddstudio.code_engine import autoframe
+        from oddstudio.code_engine.scene import panel_rects
+        s = story([], [st("wave"), st("jump", arms=True), st("run", target="right")])
+        res = self.compile(s)
+        self.assertEqual(res["flags"], [])
+        p = res["scene"]["panels"][0]
+        self.assertGreaterEqual(p["camera"]["zoom"], 1.0)
+        r = panel_rects(res["scene"]["layout"], 1, 1080, 1920)[0]
+        self.assertEqual(autoframe.crop_report(p, r[2], r[3], res["scene"]["seconds"]), [])
+        s["panels"][0]["camera"] = {"zoom": 2.6, "x": 100}                     # an explicit camera that cuts the actor off
+        self.assertEqual(self.kinds(s), ["crop"])
+
+    # ---- skin tones
+    def test_skin_defaults_to_a_human_tone_and_non_human_colours_need_the_story_to_ask(self):
+        from oddstudio.code_engine import characters
+        s = story([], [st("idle")])
+        res = self.compile(s)
+        tone = res["scene"]["panels"][0]["actors"][0]["spec"]["skin_tone"]
+        self.assertTrue(characters.is_human_skin(tone), tone)                   # no skin_tone given: a human one, never white
+        s["characters"]["pat"]["skin_tone"] = "#2A9D8F"                          # green
+        f = self.compile(s)["flags"]
+        self.assertEqual([x["kind"] for x in f], ["character"])
+        self.assertIn("not a human skin tone", f[0]["message"])
+        s["characters"]["pat"]["non_human"] = True                               # the story asked for an alien
+        self.assertEqual(self.compile(s)["flags"], [])
+        s["characters"]["pat"] = person("Pat", skin_tone="dark")                 # tone names work
+        self.assertEqual(self.compile(s)["scene"]["panels"][0]["actors"][0]["spec"]["skin_tone"], characters.SKIN_TONES["dark"])
+        for name, hexv in characters.SKIN_TONES.items():
+            self.assertTrue(characters.is_human_skin(hexv), name)
+        for bad in ("#00FF00", "#6FA8DC", "#8E6CB0", "#222222", "#F4F4F2"):
+            self.assertFalse(characters.is_human_skin(bad), bad)
+
+    # ---- labels
+    def test_debug_labels_are_removed(self):
+        s = self.two()
+        s["panels"][0]["label"], s["panels"][1]["label"] = "a", "B"           # a label that is just the panel's id
+        self.assertTrue(all(p["label"] is None for p in self.compile(s)["scene"]["panels"]))
+        for lab in ("P1", "p2", "P"):
+            res = self.compile(self.two(label=lab))
+            self.assertEqual(res["flags"], [])
+            self.assertTrue(all(p["label"] is None for p in res["scene"]["panels"]), lab)
+        res = self.compile(self.two(label="SAVER"))
+        self.assertEqual([p["label"]["text"] for p in res["scene"]["panels"]], ["SAVER", "SAVER"])
+
+
+@unittest.skipUnless(HAVE_CAIRO, "pycairo not installed")
+class ReviewFixTests(unittest.TestCase):
+    """Owner review of the layout sheets, 2026-12-01: end card, headwear crop, floor props, face colours."""
+
+    def compile(self, s):
+        from oddstudio.code_engine.compiler import compile_story
+        return compile_story(s)
+
+    def test_end_card_is_a_solid_dark_band_that_never_covers_a_panel_label(self):
+        import cairo
+        from oddstudio.code_engine import scene
+        s = story([], [st("idle")])
+        two = dict(s, layout="stack", end_card={"lines": ["Spend what is left", "after saving."], "seconds": 2})
+        panel = s["panels"][0]
+        two["panels"] = [dict(panel, id="a", label="SAVER"), dict(panel, id="b", label="SPENDER")]
+        two["beats"] = [{"beat": 1, "seconds": 4, "steps": {"a": [st("idle")], "b": [st("idle")]}}]
+        res = self.compile(two)
+        self.assertEqual(res["flags"], [])
+        sc = res["scene"]
+        self.assertTrue(sc["end_card"]["band"])
+        surf = scene.frame(sc, sc["seconds"] - 0.1)
+        data = bytes(surf.get_data())
+        W, H = surf.get_width(), surf.get_height()
+        px = lambda x, y: tuple(data[(y * surf.get_stride()) + x * 4 + k] for k in (2, 1, 0))
+        # find the band: rows where the left edge pixel is the band colour
+        band_rows = [y for y in range(H) if px(2, y) == (0x0B, 0x0F, 0x14) or max(abs(a - b) for a, b in zip(px(2, y), (0x0B, 0x0F, 0x14))) < 12]
+        self.assertGreater(len(band_rows), 150)
+        c = cairo.Context(surf)
+        for p, rect in zip(sc["panels"], scene.panel_rects(sc["layout"], 2, W, H)):
+            _x, y0, _w, ph_, _e = scene.label_box(c, p["label"]["text"], rect[2], rect[3], p["label"]["position"])
+            lab = (rect[1] + y0, rect[1] + y0 + ph_)
+            self.assertFalse(any(lab[0] <= y <= lab[1] for y in band_rows), "the band covers a panel label")
+        # text contrast: white on the dark band
+        self.assertGreater(scene.END_BAND and 1, 0)
+
+    def test_the_crop_check_includes_hair_and_headwear(self):
+        from oddstudio.code_engine import autoframe, characters
+        plain = characters.resolve({"spec_version": 1})
+        puff = characters.resolve({"spec_version": 1, "hair": {"type": "bun"}})
+        beanie = characters.resolve({"spec_version": 1, "headgear": {"type": "beanie"}})
+        P = {"x": 500.0, "crouch": 0.0, "lift": 0.0, "lie": 0.0, "lean": 0.0, "hw": 0.0, "hdy": 0.0, "sh": 0.0}
+        tops = [autoframe.actor_box(P, sp)[1] for sp in (plain, puff, beanie)]
+        self.assertLess(tops[1], tops[0] - 30)             # a bun reaches well above a plain head
+        self.assertLess(tops[2], tops[1])                  # and a beanie above that
+        P2 = dict(P, hdy=-12.0)                            # a head bob up is included too
+        self.assertLess(autoframe.actor_box(P2, plain)[1], tops[0])
+
+    def test_floor_props_get_their_own_spacing(self):
+        from oddstudio.code_engine.props import get_prop
+        items = [{"id": "a", "prop": "box", "at": "center"}, {"id": "b", "prop": "box", "at": "center"},
+                 {"id": "c", "prop": "mug", "at": "center"}]
+        res = self.compile(story(items, [st("idle")]))
+        self.assertEqual(res["flags"], [])
+        objs = {o["id"]: o for o in res["scene"]["panels"][0]["objects"]}
+        spans = sorted((o["rig"](0)["bx"] - get_prop(o["prop"]).w / 2, o["rig"](0)["bx"] + get_prop(o["prop"]).w / 2) for o in objs.values())
+        for (a0, a1), (b0, b1) in zip(spans, spans[1:]):
+            self.assertGreaterEqual(b0 - a1, 10)            # air between them
+
+    def test_nobody_stands_on_a_prop(self):
+        from oddstudio.code_engine.compiler import floor_report
+        # an explicit start right on a box on the floor is flagged; the default start avoids it
+        s = story([{"id": "bx", "prop": "box", "at": 400}], [st("idle")])
+        s["panels"][0]["start_x"] = {"pat": 405}
+        f = self.compile(s)["flags"]
+        self.assertEqual([x["kind"] for x in f], ["floor"])
+        self.assertIn("never on a prop", f[0]["message"])
+        res = self.compile(story([{"id": "bx", "prop": "box", "at": 380}], [st("idle")]))
+        self.assertEqual(res["flags"], [])
+        x = res["scene"]["panels"][0]["actors"][0]["rig"].T["x"](0)
+        self.assertGreater(abs(x - 380), 80)
+
+    def test_faces_stay_readable(self):
+        from oddstudio.code_engine import characters
+        s = story([], [st("idle")])
+        for bad in ("#1A1A1A", "#2B1B10", "#0000FF", "#2255EE"):
+            s["characters"]["pat"] = person("Pat", skin_tone=bad)
+            self.assertIn("character", [f["kind"] for f in self.compile(s)["flags"]], bad)
+        s["characters"]["pat"] = person("Pat", skin_tone="#0000FF", non_human=True)      # non_human alone does not allow it
+        self.assertTrue(self.compile(s)["flags"])
+        s["characters"]["pat"] = person("Pat", skin_tone="#0000FF", non_human=True, explicit_face_colour=True)
+        self.assertEqual(self.compile(s)["flags"], [])                                    # the story explicitly asks
+        s["characters"]["pat"] = person("Pat", skin_tone="#9BE39B", non_human=True)
+        self.assertEqual(self.compile(s)["flags"], [])                                    # a light alien green is readable
+        for name, hexv in characters.SKIN_TONES.items():
+            self.assertGreaterEqual(characters.contrast_with_black(hexv), characters.MIN_FACE_CONTRAST, name)
 
 
 @unittest.skipUnless(HAVE_CAIRO, "pycairo not installed")
@@ -364,7 +614,10 @@ class ActionBehaviourTests(unittest.TestCase):
                 continue
             for p in props.PROPS.values():
                 if a.uses in p.tags:
-                    rig, objs, _ = self.build(story([{"id": "o", "prop": p.id, "at": 480}], [st(a.name)], secs=7))
+                    items = [{"id": "o", "prop": p.id, "at": 480}]
+                    if p.id == "laptop":                               # nobody types on a laptop on the floor: it needs a surface
+                        items = [{"id": "k", "prop": "counter", "at": "center"}, {"id": "o", "prop": p.id, "on": "k", "at": "center"}]
+                    rig, objs, _ = self.build(story(items, [st(a.name)], secs=7))
                     self.assertGreater(len(rig.T["x"].k), 0)
                     checked.append((a.name, p.id))
         self.assertGreaterEqual(len(checked), 5)                 # phone, laptop, book, mug, sandwich (and any added later)

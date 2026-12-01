@@ -32,14 +32,17 @@ from __future__ import annotations
 import copy
 import math
 import random
+import re
 
 from . import actions as A
-from .characters import check as check_character
+from .autoframe import auto_camera, crop_report
+from .characters import SKIN_TONES, check as check_character
 from .props import PROPS, get_prop
 from .rig import BODY0, FACE0, auto_blinks
 from .draw import FLOOR
-from .sets import SETS, set_id
-from .styles import check_style
+from .sets import SETS, allowed_furniture, set_id
+from . import style_lock
+from .styles import check_style, lock_for
 from .timeline import Rig
 
 STORY_SCHEMA_VERSION = 1
@@ -51,6 +54,7 @@ HOLDING_ACTIONS = {"pick_up", "carry", "place"}
 FURN_AT = {"left": 230.0, "center": 500.0, "centre": 500.0, "right": 770.0}   # where furniture and loose items go
 AT_MIN, AT_MAX = A.STAGE_MIN, A.STAGE_MAX    # a numeric "at" must be where a character can stand (nothing cropped)
 # size limits (a pasted story is untrusted input: keep compile and render time bounded)
+MAX_STACKED = 2            # panels stacked in a 9:16 video by default (more only with "allow_more_panels": true in the layout)
 LIMITS = {"panels": 4, "characters": 8, "beats": 40, "steps_per_beat": 30, "pile": 30, "slots": 30, "items": 12}
 
 
@@ -202,6 +206,231 @@ def _check_overlaps(st, scene_def: dict, where: str, flags: list):
                           g.get("id"))
 
 
+# ---------- layout rules (generic: they read the registries and the built timelines, never a story) ----------
+MAX_RESPACE = 12                           # other start positions tried when actors overlap or are cropped
+MIN_START_GAP = 230.0                      # where actors start: at least this far apart
+START_SPOTS = [200.0, 300.0, 400.0, 500.0, 600.0, 700.0, 800.0]
+BODY_HALF = 75.0                           # a standing or sitting actor's half width (head radius 74)
+LIE_HALF = 150.0                           # a lying actor is long
+SAMPLE_DT = 0.1
+
+
+def _check_set_furniture(p: dict, items: list, where: str, flags: list):
+    """A set lists the furniture it can hold (sets.py "furniture"): no bed on a street, no desk on a construction site."""
+    if not p.get("_set"):
+        return
+    allowed = allowed_furniture(p["_set"])
+    if allowed is None:
+        return
+    for it in items:
+        if isinstance(it, dict) and _is_kind(it.get("prop"), "furniture") and it["prop"] not in allowed:
+            _flag(flags, where, "furniture_not_allowed", f"the {it['prop']} {it.get('id')!r} does not belong in the "
+                  f"{p['_set']} set (it holds: {', '.join(allowed) or 'no furniture'}); choose another set or other furniture",
+                  it.get("prop"))
+
+
+FLOOR_GAP = 16.0                           # air between things standing on the floor
+
+
+def _group_spans(scene_def: dict) -> list:
+    """The floor footprints of a panel's piles and slot groups (x0, x1), as _check_overlaps measures them."""
+    out = []
+    for kind, dflt in (("piles", "left"), ("slots", "right")):
+        for g in scene_def.get(kind, []) or []:
+            if g.get("on") or g.get("prop", "block") not in PROPS:
+                continue
+            try:
+                p = get_prop(g.get("prop", "block"))
+                at = g.get("at", dflt)
+                cx = float((PILE_AT if kind == "piles" else SLOT_AT).get(at, at) if isinstance(at, str) else at)
+                n = min(5, int(g.get("count", 5) or 1)) if kind == "piles" else int(g.get("cols", 3) or 1)
+            except (TypeError, ValueError):
+                continue
+            half = n * (p.w + (6 if kind == "piles" else 2)) / 2
+            out.append((cx - half, cx + half))
+    return out
+
+
+def _clear_floor_x(x: float, w: float, taken: list) -> float:
+    """Floor props get their own spacing: x moved to the nearest spot where a prop of width w clears every taken span (other
+    floor props, furniture, piles and slot groups) by FLOOR_GAP, within the visible stage; x itself when nothing is in the way."""
+    def free(c):
+        return all(c + w / 2 + FLOOR_GAP <= a or c - w / 2 - FLOOR_GAP >= b for a, b in taken)
+    if free(x):
+        return x
+    for d in range(10, 700, 10):
+        for c in (x - d, x + d):
+            if AT_MIN <= c <= AT_MAX and free(c):
+                return float(c)
+    return x
+
+
+def _object_spans(st) -> list:
+    """Spans (x0, x1, id) of the objects lying on the floor at the start (not on a desk), for start positions to avoid."""
+    out = []
+    members = {oid for ids in st.piles.values() for oid in ids}      # a heap is worked from beside it, not avoided as a whole
+    for o in st.objects.values():
+        if o.id in members:
+            continue
+        v = o.rig(0.0)
+        pr = get_prop(o.prop)
+        if v["by"] + pr.h / 2 >= FLOOR - 6:
+            out.append((v["bx"] - pr.w / 2, v["bx"] + pr.w / 2, o.id))
+    return out
+
+
+def _start_xs(st, prefs: list, n: int) -> list:
+    """Starting x for n actors: their preferred spots when those are clear of desks and beds and at least MIN_START_GAP
+    apart, else the free stage spots furthest from the furniture and from each other."""
+    spans = [(x0 - BODY_HALF - 10, x1 + BODY_HALF + 10) for _f, x0, x1 in A.blocking_spans(st)]   # clear of the whole body
+    spans += [(x0 - 55, x1 + 55) for x0, x1, _o in _object_spans(st)]       # and not on any prop lying on the floor
+    def free(x, chosen, gap):
+        return (A.STAGE_MIN <= x <= A.STAGE_MAX and not any(a < x < b for a, b in spans)
+                and all(abs(x - o) >= gap for o in chosen))
+    def room(x, chosen):
+        return min([abs(x - o) for o in chosen] + [abs(x - f.x) - get_prop(f.prop).w / 2 for f in st.furniture.values()] + [1e9])
+    out = []
+    for k in range(n):
+        x = prefs[k] if k < len(prefs) else None
+        if x is None or not free(x, out, MIN_START_GAP):
+            cands = [c for c in START_SPOTS if free(c, out, MIN_START_GAP)] or [c for c in START_SPOTS if free(c, out, 0)] \
+                or START_SPOTS
+            x = max(cands, key=lambda c: room(c, out))
+        out.append(float(x))
+    return out
+
+
+def _start_candidates(natural: list, blocked: list | None = None) -> list:
+    """Other start positions for the actors (all combinations of the stage spots at least MIN_START_GAP apart), nearest to
+    the natural ones first, at most MAX_RESPACE of them."""
+    import itertools
+    n = len(natural)
+    combos = [c for c in itertools.permutations(START_SPOTS, n)
+              if all(abs(c[i] - c[j]) >= MIN_START_GAP for i in range(n) for j in range(i + 1, n))
+              and not any(a < x < b for x in c for a, b in (blocked or []))]
+    # most room between the actors first (a leader walking past a follower is the usual overlap), then nearest the natural ones
+    combos.sort(key=lambda c: (-min([abs(c[i] - c[j]) for i in range(n) for j in range(i + 1, n)] or [0]),
+                               sum(abs(c[i] - natural[i]) for i in range(n))))
+    return [list(c) for c in combos if list(c) != list(natural)][:MAX_RESPACE]
+
+
+def _half(P: dict) -> float:
+    return BODY_HALF + (LIE_HALF - BODY_HALF) * min(1.0, P.get("lie", 0.0))
+
+
+def _posture_at(log: list, t: float) -> str:
+    """The posture of an actor at t from the per-step log: 'stand' | 'sit' | 'lie', or 'moving' while it changes."""
+    cur = "stand"
+    for t0, t1, pre, post in log:
+        if t < t0:
+            break
+        if t < t1:
+            return pre if pre == post else "moving"
+        cur = post
+    return cur
+
+
+def overlap_report(actors: list, seconds: float, dt: float = SAMPLE_DT) -> list:
+    """[(t, a, b, gap, need)] where two actors of a panel are closer than their bodies allow, at any sampled moment."""
+    out = []
+    if len(actors) < 2:
+        return out
+    n = int(math.ceil(seconds / dt))
+    for i in range(n + 1):
+        t = min(seconds, i * dt)
+        P = [(a["id"], a["rig"].T["x"](t), a["rig"].T["lie"](t)) for a in actors]
+        for ai in range(len(P)):
+            for bi in range(ai + 1, len(P)):
+                need = _half({"lie": P[ai][2]}) + _half({"lie": P[bi][2]})
+                gap = abs(P[ai][1] - P[bi][1])
+                if gap < need - 1:
+                    out.append((round(t, 2), P[ai][0], P[bi][0], round(gap), round(need)))
+    return out
+
+
+def floor_report(out: dict, seconds: float, dt: float = SAMPLE_DT) -> list:
+    """[(t, actor, furniture id)] where a STANDING actor is inside a desk or bed's footprint (so would look planted on it).
+    Sitting and lying actors are on their furniture on purpose; a standing actor's feet are always on the floor."""
+    spans = []
+    for f in out["furniture"]:
+        a = get_prop(f["prop"]).anchors
+        if "lie" in a or ("surface" in a and not a.get("standing")):
+            half = get_prop(f["prop"]).w / 2
+            spans.append((f["id"], f["x"] - half, f["x"] + half))
+    bad = []
+    props_on_floor = []                            # (object, half width): things lying on the floor when not in someone's hands
+    for o in out["objects"]:
+        if o.get("pile"):
+            continue                               # a heap is worked from beside it (stand-off from the pile's own edge)
+        pr = get_prop(o["prop"])
+        props_on_floor.append((o, pr.w / 2, pr.h / 2))
+    if not spans and not props_on_floor:
+        return bad
+    n = int(math.ceil(seconds / dt))
+    for a in out["actors"]:
+        for i in range(n + 1):
+            t = min(seconds, i * dt)
+            if _posture_at(a["log"], t) != "stand":
+                continue
+            x = a["rig"].T["x"](t)
+            hit = next((fid for fid, x0, x1 in spans if x0 + 4 < x < x1 - 4), None)
+            if hit is None:                        # a prop on the floor: feet must never be on it
+                for o, hw_, hh_ in props_on_floor:
+                    if any(h[1] <= t <= h[2] for h in o["holds"]):
+                        continue
+                    v = o["rig"](t)
+                    if v["by"] + hh_ >= FLOOR - 6 and abs(x - v["bx"]) < hw_ + 14:
+                        hit = o["id"]
+                        break
+            if hit is not None:
+                bad.append((round(t, 2), a["id"], hit))
+    return bad
+
+
+def _check_panel_layout(out: dict, pi: int, seconds: float, layout: dict, n_panels: int, flags: list, frame: bool = True):
+    """Overlapping actors, standing on furniture, and framing (auto-frame the panel; flag an explicit camera that crops)."""
+    from .scene import panel_rects
+    where = f"panels[{pi}]"
+    ov = overlap_report(out["actors"], seconds)
+    if ov:
+        t, a, b, gap, need = ov[0]
+        _flag(flags, where, "overlap", f"{a} and {b} overlap at {t:g} s (their centres are {gap} apart, they need {need}): send "
+              f"them to different spots (other targets, or other beats) so each has their own space", f"{a},{b}")
+    fl = floor_report(out, seconds)
+    if fl:
+        t, a, fid = fl[0]
+        _flag(flags, where, "floor", f"{a} stands on or in the {fid} at {t:g} s: feet must be on the floor (stand beside it, never on a prop or "
+              f"furniture; sit or sleep on furniture only with those actions)", fid)
+    if not out["actors"] or not frame:
+        return
+    rect = panel_rects({"type": layout["type"]}, n_panels, 1080, 1920)[pi]
+    w, h = rect[2], rect[3]
+    floor_y = SETS[out["set"]]["floor_y"]
+    if out.get("camera") is None:
+        extras = []                                     # the furniture and the objects that get picked up: framed too
+        for f in out["furniture"]:
+            pr = get_prop(f["prop"])
+            extras.append((f["x"] - pr.w / 2, FLOOR - pr.h, f["x"] + pr.w / 2, FLOOR))
+        for o in out["objects"]:
+            if o["holds"]:
+                pr = get_prop(o["prop"])
+                for t_ in (0.0, seconds):
+                    v = o["rig"](t_)
+                    extras.append((v["bx"] - pr.w / 2, v["by"] - pr.h / 2, v["bx"] + pr.w / 2, v["by"] + pr.h / 2))
+        cam, ok = auto_camera(out["actors"], seconds, w, h, floor_y, extras=extras)
+        if ok:
+            out["camera"] = cam
+        else:
+            _flag(flags, where, "crop", "the actors cannot all be framed inside the panel (someone goes too close to the edge "
+                  "of the stage, or they move too far apart): keep them nearer the middle and closer together", None)
+    else:
+        bad = crop_report(out, w, h, seconds)
+        if bad:
+            t, a, over = bad[0]
+            _flag(flags, where + ".camera", "crop", f"the camera crops {a} at {t:g} s ({over:g} px outside the panel): remove "
+                  f"the camera (the panel is framed automatically) or zoom out", a)
+
+
 def _check_at_numbers(scene_def: dict, where: str, flags: list):
     """A numeric `at` outside the visible stage would put things (or the actor walking up to them) off screen."""
     groups = [("items", g) for g in scene_def.get("items", []) or []] + [
@@ -296,8 +525,10 @@ def _free_xs(furniture: dict, n: int) -> list:
     return out[:n]
 
 
-def compile_story(story: dict, set_override: str | None = None, fps: int = FPS) -> dict:
-    """-> {"story": normalised, "scene": scene dict (or None), "flags": [...], "plan": [...steps with times]}."""
+def compile_story(story: dict, set_override: str | None = None, fps: int = FPS, frame: bool = True) -> dict:
+    """-> {"story": normalised, "scene": scene dict (or None), "flags": [...], "plan": [...steps with times]}.
+    frame=False skips the (costlier) auto-framing and crop check; every other rule still runs (used by tools that compile
+    thousands of candidates, like the random-story test)."""
     flags: list[dict] = []
     s = normalise(story)
     if s.get("schema_version") != STORY_SCHEMA_VERSION:
@@ -310,9 +541,13 @@ def compile_story(story: dict, set_override: str | None = None, fps: int = FPS) 
         _flag(flags, "layout", "schema", f"layout {layout.get('type')!r} not supported (stack, side, single)")
     if layout.get("type") == "single" and len(s["panels"]) != 1:
         _flag(flags, "layout", "schema", "a single layout has exactly one panel")
-    if layout.get("type") == "side" and len(s["panels"]) > 2:
-        _flag(flags, "layout", "schema", "a vertical video is too narrow for more than 2 side-by-side panels "
-              "(use stack, or 2 panels)")
+    if layout.get("type") == "side":
+        _flag(flags, "layout", "schema", "side by side is not available in a 9:16 video (each panel would be 540 px wide and the "
+              "actors tiny): use \"stack\" (2 panels) or \"single\"")
+    if layout.get("type") == "stack" and len(s["panels"]) > MAX_STACKED and not layout.get("allow_more_panels"):
+        _flag(flags, "layout", "schema", f"at most {MAX_STACKED} stacked panels in a 9:16 video (each would be under "
+              f"{1920 // (MAX_STACKED + 1)} px tall and the actors too small); use {MAX_STACKED} panels, or set "
+              f"layout.allow_more_panels to true")
     # size limits (checked first; an oversized story is not compiled further)
     n_before = len(flags)
     if len(s.get("panels") or []) > LIMITS["panels"]:
@@ -338,13 +573,23 @@ def compile_story(story: dict, set_override: str | None = None, fps: int = FPS) 
         return {"story": s, "scene": None, "flags": flags, "plan": []}
     # characters
     specs = {}
-    for cid, spec in (s.get("characters") or {}).items():
+    tones = list(SKIN_TONES.values())
+    for ci, (cid, spec) in enumerate((s.get("characters") or {}).items()):
         if isinstance(spec, dict) and "saved" in spec:
             _flag(flags, f"characters.{cid}", "character", "saved character not filled in (the dashboard does this)")
             continue
-        full, cflags = check_character(spec, f"characters.{cid}")
+        lock = style_lock.load(lock_for(s.get("style"))) if lock_for(s.get("style")) else None
+        if lock and isinstance(spec, dict):
+            spec = style_lock.apply_defaults(spec, lock)         # a bare character gets the locked white head and body
+        elif isinstance(spec, dict) and not spec.get("skin_tone"):
+            # no skin tone given: a human one (never the white house head), spread over the palette by the character's order
+            spec = dict(spec, skin_tone=tones[(ci * 3 + 1) % len(tones)])
+        full, cflags = check_character(spec, f"characters.{cid}", strict_skin=lock is None)
         for f in cflags:
             _flag(flags, f["field"], "character", f["message"].split(": ", 1)[-1], f["value"])
+        if lock and full:
+            for f in style_lock.check(full, lock, f"characters.{cid}"):      # the style's own look is fixed
+                _flag(flags, f["field"], "style_lock", f["message"].split(": ", 1)[-1], f["value"])
         specs[cid] = full
     # panels
     if not s.get("panels"):
@@ -354,6 +599,9 @@ def compile_story(story: dict, set_override: str | None = None, fps: int = FPS) 
         _flag(flags, "panels", "schema", "panel ids must be unique")
     default_set = set_override or s.get("set") or "plain"
     for i, p in enumerate(s.get("panels", [])):
+        lab = p.get("label")
+        if isinstance(lab, str) and (re.fullmatch(r"[Pp]\d*", lab.strip()) or lab.strip().lower() == str(p.get("id", "")).lower()):
+            p["label"] = None          # a panel id ("P1", "top") is a debug name, never shown on screen
         sid = set_override or p.get("set") or default_set
         try:
             p["_set"] = set_id(sid)
@@ -404,11 +652,13 @@ def compile_story(story: dict, set_override: str | None = None, fps: int = FPS) 
     # ---------- build ----------
     plan = []
     panels_out = []
-    for pi, p in enumerate(s["panels"]):
+    def build_panel(pi, p, starts, flags, plan):
         pid = p["id"]
+        _check_set_furniture(p, (p.get("scene") or {}).get("items") or [], f"panels[{pi}].scene.items", flags)
         cast_specs = [specs[c] for c in p.get("cast", [])]
         scene_def = p.get("scene") or _infer_scene(p, beats, cast_specs)
         st = A.PanelState()
+        pile_members: set = set()                  # ids of the objects that start in a pile (people stand BESIDE a pile)
         z = 0
         where = f"panels[{pi}].scene"
         items = [it for it in (scene_def.get("items") or []) if isinstance(it, dict)]
@@ -438,7 +688,13 @@ def compile_story(story: dict, set_override: str | None = None, fps: int = FPS) 
                         _flag(flags, f"{where}.items", "unknown_item", f"{oid!r}: 'at' {at!r} is not left, center, right or a number", at)
                         continue
                     y = prop.rest_y
-                st.objects[oid] = A.ObjectState(oid, it["prop"], Rig(bx=x, by=y, br=0.0, bf=1.0, bs=prop.s0), z=1 + k)
+                    taken = ([(f_.x - get_prop(f_.prop).w / 2, f_.x + get_prop(f_.prop).w / 2) for f_ in st.furniture.values()]
+                             + _group_spans(scene_def)
+                             + [(o_.rig(0)["bx"] - get_prop(o_.prop).w / 2, o_.rig(0)["bx"] + get_prop(o_.prop).w / 2)
+                                for o_ in st.objects.values() if o_.on is None])
+                    x = _clear_floor_x(x, prop.w, taken)
+                st.objects[oid] = A.ObjectState(oid, it["prop"], Rig(bx=x, by=y, br=0.0, bf=1.0, bs=prop.s0), z=1 + k,
+                                                on=sf[0].id if sf else None)
         for pile in scene_def.get("piles", []):
             prop = pile.get("prop", "block")
             if prop not in PROPS or get_prop(prop).kind != "object":
@@ -452,8 +708,9 @@ def compile_story(story: dict, set_override: str | None = None, fps: int = FPS) 
             for k, (x, y, r) in enumerate(pos):
                 oid = f"{pile.get('id', 'pile')}{k}"
                 st.objects[oid] = A.ObjectState(oid, prop, Rig(bx=x, by=y, br=r, bf=1.0, bs=get_prop(prop).s0),
-                                                z=-(z + k), home=pile.get("id"))
+                                                z=-(z + k), home=pile.get("id"), on=sf[0].id if sf else None)
                 ids.append(oid)
+                pile_members.add(oid)
             z += len(pos)
             st.piles[pile.get("id", "pile")] = ids
         for grp in scene_def.get("slots", []):
@@ -468,20 +725,18 @@ def compile_story(story: dict, set_override: str | None = None, fps: int = FPS) 
         _check_at_numbers(scene_def, where, flags)
         if st.furniture or st.objects:
             _check_overlaps(st, scene_def, where, flags)
-        if layout.get("type") == "side" and not p.get("camera"):
-            # a side panel is half the frame wide: zoom 1.2 still shows the whole visible stage (nothing cropped); characters
-            # are small there, which is why the prompt prefers stack
-            p["camera"] = {"zoom": 1.2}
         # actors
         actors = {}
         pile_x = [st.obj(ids[0]).at(0)[0] for ids in st.piles.values() if ids]
         start0 = (max(pile_x) + 140) if pile_x else 380.0
-        free = _free_xs(st.furniture, len(p.get("cast", []))) if st.furniture else None
+        n_cast = len(p.get("cast", []))
+        prefs = _free_xs(st.furniture, n_cast) if st.furniture else [start0 + MIN_START_GAP * k for k in range(n_cast)]
+        free = starts if starts is not None else _start_xs(st, prefs, n_cast)
         for k, cid in enumerate(p.get("cast", [])):
             spec = specs[cid]
             face = {**A.face_for("calm"), **{kk: v for kk, v in spec.get("face", {}).items() if kk in FACE0}}
             face = {**FACE0, **face}
-            dflt = free[k] if free else start0 + 150 * k
+            dflt = free[k]
             x0 = float(p.get("start_x", {}).get(cid, dflt)) if isinstance(p.get("start_x"), dict) else dflt
             rig = Rig(x=x0, tool=0.0, bub=0.0, **BODY0, **face)
             actors[cid] = A.ActorState(cid, rig, x0, spec)
@@ -509,31 +764,66 @@ def compile_story(story: dict, set_override: str | None = None, fps: int = FPS) 
                 for (si, it), d in zip(items, durs):
                     dd = d * k
                     params = {kk: v for kk, v in it.items() if kk not in ("who", "action", "emotion", "detail", "seconds")}
+                    pre = actor.posture
                     try:
                         A.ACTIONS[it["action"]].fn(st, actor, cur, dd, it.get("emotion", "calm"), params)
                     except A.ActionError as e:
                         _flag(flags, f"beats[{bi}].{pid}[{si}]", "action_error", str(e), it["action"])
+                    actor.log.append((cur, cur + dd, pre, actor.posture))
                     plan.append({"panel": pid, "beat": b.get("beat", bi + 1), "who": cid, "action": it["action"],
                                  "emotion": it.get("emotion", "calm"), "start": round(cur, 2), "end": round(cur + dd, 2),
                                  "detail": it.get("detail", "")})
                     cur += dd
             t += b["_seconds"]
-        objs = [{"id": o.id, "prop": o.prop, "rig": o.rig, "z": o.z, "holds": [tuple(h) for h in o.holds]}
+        objs = [{"id": o.id, "prop": o.prop, "rig": o.rig, "z": o.z, "holds": [tuple(h) for h in o.holds],
+                 "pile": o.id in pile_members}
                 for o in st.objects.values()]
         label = p.get("label")
-        panels_out.append({"id": pid, "set": p["_set"], "camera": p.get("camera"),
+        return {"id": pid, "set": p["_set"], "camera": p.get("camera"),
                            "label": {"text": label, "position": p.get("label_position", "top")} if label else None,
-                           "actors": [{"id": cid, "spec": a.spec, "rig": a.rig,
+                           "actors": [{"id": cid, "spec": a.spec, "rig": a.rig, "log": a.log,
                                        "blinks": auto_blinks(total + ec_secs, seed=(pi * 31 + k * 7 + 3))}
                                       for k, (cid, a) in enumerate(actors.items())],
                            "objects": objs,
-                           "furniture": [{"id": f.id, "prop": f.prop, "x": f.x} for f in st.furniture.values()]})
+                           "furniture": [{"id": f.id, "prop": f.prop, "x": f.x} for f in st.furniture.values()]}
+
+    for pi, p in enumerate(s["panels"]):
+        # natural start positions first; when actors overlap (or one ends up on a desk or bed, or is cropped) at any moment,
+        # auto-space: try other start spots, closest to the natural ones first, and keep the first that is clean
+        best, tried = None, 0
+        starts_list = [None]
+        n_cast = len(p.get("cast", []))
+        for attempt in range(1 + MAX_RESPACE):
+            fl, pl = [], []
+            if attempt and (not starts_list[1:] or attempt >= len(starts_list)):
+                break
+            starts = starts_list[attempt]
+            out = build_panel(pi, p, starts, fl, pl)
+            if not fl:
+                _check_panel_layout(out, pi, total, layout, len(s["panels"]), fl, frame)
+            if best is None or len(fl) < len(best[1]):
+                best = (out, fl, pl)
+            if not fl or {f["kind"] for f in fl} - {"overlap", "floor", "crop", "layout"} or n_cast == 0:
+                break
+            if attempt == 0:
+                nat = [a_["rig"].T["x"](0) for a_ in out["actors"]]
+                blocked = ([(f_["x"] - get_prop(f_["prop"]).w / 2 - BODY_HALF - 10, f_["x"] + get_prop(f_["prop"]).w / 2 + BODY_HALF + 10)
+                            for f_ in out["furniture"] if "lie" in get_prop(f_["prop"]).anchors
+                            or ("surface" in get_prop(f_["prop"]).anchors and not get_prop(f_["prop"]).anchors.get("standing"))]
+                           + [(o_["rig"](0)["bx"] - get_prop(o_["prop"]).w / 2 - 55, o_["rig"](0)["bx"] + get_prop(o_["prop"]).w / 2 + 55)
+                              for o_ in out["objects"] if not o_.get("pile")
+                              and o_["rig"](0)["by"] + get_prop(o_["prop"]).h / 2 >= FLOOR - 6])
+                starts_list = [None] + _start_candidates(nat, blocked)
+        out, fl, pl = best
+        flags.extend(fl)
+        plan.extend(pl)
+        panels_out.append(out)
     if flags:
         return {"story": s, "scene": None, "flags": flags, "plan": plan}
     end_card = None
     if ec:
         lines = [str(x) for x in ec.get("lines", []) if str(x).strip()]
-        end_card = {"start": total, "fade": 0.4, "dim": 0.62,
+        end_card = {"start": total, "fade": 0.4, "dim": 0.62, "band": ec.get("style") != "classic",
                     "lines": [{"text": ln, "size": 104 if i == len(lines) - 1 and len(lines) > 1 else 78,
                                "colour": "#FFD24A" if i == len(lines) - 1 and len(lines) > 1 else "#FFFFFF"}
                               for i, ln in enumerate(lines)]}

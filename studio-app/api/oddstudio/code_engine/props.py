@@ -474,15 +474,36 @@ def draw_alarm_clock(c, x, y, r, f=1.0, s=0.0):
 SAND_W, SAND_H = 60, 44
 
 
+def _bites(s):
+    """The bite scoops (x, y, radius) taken so far at eaten-state s: three round bites from the right end, each a little
+    further in and a little higher or lower than the last (so the front is scalloped), each growing as s passes its third."""
+    hw = SAND_W / 2
+    out = []
+    for k, dy in enumerate((-9.0, 9.0, -3.0)):
+        u = min(1.0, max(0.0, (s - k * 0.34) / 0.3))
+        if u > 0:
+            out.append((hw + 10 - 19 * k, dy, 22 * (0.4 + 0.6 * u)))
+    return out
+
+
 def draw_sandwich(c, x, y, r, f=1.0, s=0.0):
-    """A sandwich (bread, lettuce, cheese, tomato); s = how much is eaten (0 whole .. 1 gone), the bite edge advancing from
-    the right."""
+    """A sandwich (bread, lettuce, cheese, tomato); s = how much is eaten (0 whole .. 1 gone). The bites are round scoops out of
+    the right end (the first at the top corner, the second below it, the third most of the rest), each with a dark edge."""
     _xf(c, x, y, r, f)
     if s >= 0.995:
         c.restore()
         return
-    if s > 0.01:
-        c.push_group()
+    bites = _bites(s) if s > 0.01 else []
+    if bites:                                                   # everything below is clipped to "not inside a bite"
+        c.save()
+        for bx, by, br in bites:                                # one clip per bite: clips intersect, so overlaps stay cut out
+            c.new_path()
+            c.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
+            c.rectangle(-200, -200, 400, 400)
+            c.new_sub_path()
+            c.arc(bx, by, br, 0, 2 * math.pi)
+            c.clip()
+        c.set_fill_rule(cairo.FILL_RULE_WINDING)
     _rr(c, -30, 6, 60, 14, 6)                                   # bottom slice
     fs(c, '#E3B76A', 3.5)
     c.move_to(-31, 2)                                           # wavy lettuce
@@ -504,17 +525,27 @@ def draw_sandwich(c, x, y, r, f=1.0, s=0.0):
         c.arc(sx, sy, 1.8, 0, 2 * math.pi)
         c.set_source_rgba(0.55, 0.38, 0.15, 0.9)
         c.fill()
-    if s > 0.01:
-        X = SAND_W / 2 + 10 - s * (SAND_W + 22)
-        c.set_operator(cairo.OPERATOR_CLEAR)
-        c.rectangle(X, -SAND_H / 2 - 6, 200, SAND_H + 14)
-        c.fill()
-        for yy in range(-26, 30, 14):
-            c.arc(X, yy, 11, 0, 2 * math.pi)
-            c.fill()
-        c.set_operator(cairo.OPERATOR_OVER)
-        c.pop_group_to_source()
-        c.paint()
+    if bites:                                                   # the dark edge of each bite
+        c.restore()                                             # (ends the "not inside a bite" clip)
+        for k, (bx, by, br) in enumerate(bites):
+            c.save()                                            # only on the sandwich, and not inside the other bites
+            c.new_path()
+            c.rectangle(-30.5, -23, 61, 43)
+            c.clip()
+            for j, (ox, oy, orad) in enumerate(bites):
+                if j != k:
+                    c.new_path()
+                    c.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
+                    c.rectangle(-200, -200, 400, 400)
+                    c.new_sub_path()
+                    c.arc(ox, oy, orad, 0, 2 * math.pi)
+                    c.clip()
+            c.new_path()
+            c.arc(bx, by, br, 0, 2 * math.pi)
+            c.set_source_rgb(0, 0, 0)
+            c.set_line_width(3.2)
+            c.stroke()
+            c.restore()
     c.restore()
 
 
@@ -558,6 +589,24 @@ def draw_desk_front(c, x):
         fs(c, '#6E6E6E', 2)
     _rr(c, x - DESK_W / 2, top, DESK_W, 18, 5)                  # top
     fs(c, WOOD, 4)
+
+
+COUNTER_W, COUNTER_TOP = 300, 168
+
+
+def draw_counter_front(c, x):
+    """A standing-height counter (a kitchen counter or workbench) drawn AFTER the actors: its front hides the legs of
+    whoever stands behind it, and its top is a surface things can sit on."""
+    top = FLOOR - COUNTER_TOP
+    _rr(c, x - COUNTER_W / 2 + 6, top + 14, COUNTER_W - 12, COUNTER_TOP - 14, 3)           # cabinet front
+    fs(c, '#B98B5C', 3.5)
+    for k in range(2):
+        _rr(c, x - COUNTER_W / 2 + 18 + k * 138, top + 28, 126, COUNTER_TOP - 52, 3)       # two doors
+        fs(c, '#C99A69', 2.5)
+        c.rectangle(x - COUNTER_W / 2 + 18 + k * 138 + (104 if k == 0 else 12), top + 44, 10, 28)
+        fs(c, '#6E6E6E', 2)
+    _rr(c, x - COUNTER_W / 2, top, COUNTER_W, 16, 5)                                        # top
+    fs(c, '#F1E7D6', 4)
 
 
 BED_HALF = 240
@@ -660,3 +709,7 @@ register(Prop("bed", "Bed", "furniture", 2 * BED_HALF, 160, draw_back=draw_bed_b
               tags=["furniture", "bedroom"]))
 register(Prop("water_bottle", "Water bottle", "object", BOTTLE_W, BOTTLE_H, draw=draw_water_bottle,
               grips=side_grips(BOTTLE_W), s0=1.0, tags=["everyday", "kitchen", "drinkable"]))
+register(Prop("counter", "Counter or workbench", "furniture", COUNTER_W, COUNTER_TOP, draw_front=draw_counter_front,
+              anchors={"surface": {"y": FLOOR - COUNTER_TOP, "half": COUNTER_W / 2,
+                                   "slots": {"left": -95.0, "center": 0.0, "right": 95.0}}, "standing": True},
+              tags=["furniture", "kitchen", "workshop"]))

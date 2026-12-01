@@ -6,7 +6,9 @@ Character spec, version 1 (what the ChatGPT story prompt asks for; every field o
   {"spec_version": 1, "name": "Sam the saver",
    "body":   {"width": 1.0, "height": 1.0},          # 0.6-1.6 and 0.85-1.15 (1 = average); or "slim|average|broad",
                                                      #   "short|average|tall"
-   "skin_tone": "#F1C9A5",                           # head colour (the house look is "#FFFFFF")
+   "skin_tone": "#F1C9A5",                           # head colour: a human tone (SKIN_TONES names or any hex in the human
+                                                     #   range); the house look "#FFFFFF" and non-human colours are only
+                                                     #   accepted in explainer stories with "non_human": true
    "hair":     {"type": "none|short|neat|messy|long|curly|bun", "colour": "#3A2A20"},
    "headgear": {"type": "none|hard_hat|cap|beanie", "colour": "#F5C518"},   # hair shows as tufts under headgear
    "top":      {"colour": "#6FA8DC", "neckline": "none|v"},
@@ -47,6 +49,16 @@ COLOURS = {
     "grey": "#9AA3AD", "gray": "#9AA3AD", "brown": "#6B4226", "dark brown": "#3A2A20", "tan": "#D9A066",
     "pink": "#E8899A", "purple": "#8E6CB0", "teal": "#2A9D8F", "beige": "#E6D3B3", "blonde": "#E8C872",
 }
+# Human skin tones (light to deep): the default palette for every explainer character. A non-human colour (green, blue,
+# purple ...) is only accepted when the character says "non_human": true, which the story prompt allows only when the
+# idea asks for it (an alien, a monster, a robot ...).
+SKIN_TONES = {
+    "fair": "#FBE0CC", "light": "#F1C9A5", "light medium": "#E8B58C", "medium": "#D9A066", "olive": "#C8956B",
+    "tan": "#C68642", "brown": "#A86B3C", "medium brown": "#8D5524", "dark": "#82502E",
+}
+# Readability (owner 2026-12-01): the eyes, brows and mouth are drawn in black, so a face must keep a minimum contrast with
+# black, and a near-black or saturated-blue face is refused unless the story explicitly asks for it ("explicit_face_colour").
+MIN_FACE_CONTRAST = 3.0
 HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
 TORSO_PX, SHOE_PX = 28, 19          # body width 1.0 / shoe size 1.0 in drawing units
 
@@ -84,6 +96,53 @@ def _colour(flags, field, v):
     return None
 
 
+def contrast_with_black(hex_colour: str) -> float:
+    """WCAG contrast ratio of a colour against black (1 = none, 21 = white)."""
+    def lin(c):
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = rgb(hex_colour)
+    return (0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b) + 0.05) / 0.05
+
+
+def is_saturated_blue(hex_colour: str) -> bool:
+    import colorsys
+    h, sat, v = colorsys.rgb_to_hsv(*rgb(hex_colour))
+    return 190 <= h * 360 <= 265 and sat >= 0.45 and v >= 0.2
+
+
+def is_human_skin(hex_colour: str) -> bool:
+    """True when the colour is within the human skin range: a warm hue (red to yellow-orange), moderate saturation, and
+    neither white nor near black. (White is the stick-man house look, not a human tone.)"""
+    import colorsys
+    r, g, b = rgb(hex_colour)
+    h, sat, v = colorsys.rgb_to_hsv(r, g, b)
+    return (h * 360 <= 45 or h * 360 >= 350) and 0.10 <= sat <= 0.75 and 0.15 <= v <= 1.0 and r >= g >= b - 0.02
+
+
+def _skin(flags, field, v, strict: bool, explicit: bool = False):
+    """A skin tone: a SKIN_TONES name or hex; in strict mode (explainer stories) the hex must be a human tone. Every face keeps
+    MIN_FACE_CONTRAST with black (readable eyes and mouth); near-black and saturated-blue faces need explicit_face_colour."""
+    if isinstance(v, str) and v.strip().lower() in SKIN_TONES:
+        return SKIN_TONES[v.strip().lower()]
+    col = _colour(flags, field, v)
+    if col is not None and not explicit:
+        c = contrast_with_black(col)
+        if c < MIN_FACE_CONTRAST:
+            _flag(flags, field, v, f"{field}: {v!r} is too dark for the eyes and mouth to read (contrast {c:.1f}:1 with black, "
+                  f"minimum {MIN_FACE_CONTRAST:g}:1); use a lighter tone, or set \"explicit_face_colour\": true when the story "
+                  f"really asks for it")
+            return None
+        if is_saturated_blue(col):
+            _flag(flags, field, v, f"{field}: {v!r} is a saturated blue face; use another colour, or set "
+                  f"\"explicit_face_colour\": true when the story really asks for it")
+            return None
+    if col is not None and strict and col != "#FFFFFF" and not is_human_skin(col):
+        _flag(flags, field, v, f"{field}: {v!r} is not a human skin tone; use one of: {', '.join(SKIN_TONES)} (or a hex in "
+              f"that range). Non-human colours are only allowed when the story asks for it (set \"non_human\": true)")
+        return None
+    return col
+
+
 def _number(flags, field, v, words, lo, hi):
     if isinstance(v, str) and v.strip().lower() in words:
         return words[v.strip().lower()]
@@ -110,7 +169,7 @@ def _SIGNATURE_PROPS() -> list:
     return [k for k, p in PROPS.items() if p.kind != "furniture"]
 
 
-def check(spec: dict, where: str = "character") -> tuple[dict | None, list[dict]]:
+def check(spec: dict, where: str = "character", strict_skin: bool = False) -> tuple[dict | None, list[dict]]:
     """A character spec (v1) -> (full spec, flags). Flags name every unsupported feature; nothing is guessed. The
     full spec is None when there are flags."""
     flags: list[dict] = []
@@ -120,7 +179,7 @@ def check(spec: dict, where: str = "character") -> tuple[dict | None, list[dict]
     v = spec.get("spec_version", SPEC_VERSION)
     if v != SPEC_VERSION:
         _flag(flags, f"{where}.spec_version", v, f"{where}: spec_version {v!r} not supported (this renderer reads {SPEC_VERSION})")
-    known = set(DEFAULT) | {"id", "notes", "description"}
+    known = set(DEFAULT) | {"id", "notes", "description", "non_human", "explicit_face_colour"}
     for k in spec:
         if k not in known:
             _flag(flags, f"{where}.{k}", spec[k], f"{where}: field {k!r} not supported (fields: {', '.join(sorted(DEFAULT))})")
@@ -128,7 +187,9 @@ def check(spec: dict, where: str = "character") -> tuple[dict | None, list[dict]
     p = f"{where}."
     full["body"]["width"] = _number(flags, p + "body.width", full["body"].get("width"), WIDTH_WORDS, 0.6, 1.6)
     full["body"]["height"] = _number(flags, p + "body.height", full["body"].get("height"), HEIGHT_WORDS, 0.85, 1.15)
-    full["skin_tone"] = _colour(flags, p + "skin_tone", full["skin_tone"])
+    full["skin_tone"] = _skin(flags, p + "skin_tone", full["skin_tone"], strict_skin and not spec.get("non_human"),
+                             bool(spec.get("explicit_face_colour")))
+    full["non_human"] = bool(spec.get("non_human"))
     full["hair"]["type"] = _choice(flags, p + "hair.type", full["hair"].get("type"), HAIR)
     full["hair"]["colour"] = _colour(flags, p + "hair.colour", full["hair"].get("colour"))
     full["headgear"]["type"] = _choice(flags, p + "headgear.type", full["headgear"].get("type"), HEADGEAR)
@@ -169,7 +230,9 @@ def resolve(spec: dict) -> dict:
 def schema() -> dict:
     """What a character spec may contain (shown to ChatGPT in the story prompt and in the cast editor)."""
     return {"spec_version": SPEC_VERSION, "body.width": "0.6-1.6 or " + "|".join(WIDTH_WORDS),
-            "body.height": "0.85-1.15 or " + "|".join(HEIGHT_WORDS), "skin_tone": "#RRGGBB",
+            "body.height": "0.85-1.15 or " + "|".join(HEIGHT_WORDS), "skin_tone": "|".join(SKIN_TONES) + " or a human-range #RRGGBB",
+            "non_human": "true only when the idea asks for a non-human character (then any readable skin colour)",
+            "explicit_face_colour": "true only when the story explicitly asks for a near-black or saturated-blue face",
             "hair.type": list(HAIR), "headgear.type": list(HEADGEAR), "top.neckline": list(NECKLINES),
             "bottom.type": list(BOTTOMS), "shoes.size": "0.7-1.4", "accessories": list(ACCESSORIES),
             "signature_prop": sorted(_SIGNATURE_PROPS()), "colours": "#RRGGBB or " + ", ".join(COLOURS)}
@@ -558,10 +621,10 @@ def draw_char(c, P, spec, t, held=None):
     sh = P['sh'] + math.sin(t * 1.9) * 1.2
     hipy = FLOOR - 132 * hs + cr * 60 * hs
     wk, ph = P['walk'], P['wph']
-    lf = (x - 20 - cr * 14 + math.sin(ph) * 18 * (1 + 0.9 * run) * wk,
-          FLOOR - 8 - max(0, math.cos(ph)) * 10 * (1 + 1.3 * run) * wk)
-    rf = (x + 20 + cr * 14 - math.sin(ph) * 18 * (1 + 0.9 * run) * wk,
-          FLOOR - 8 - max(0, -math.cos(ph)) * 10 * (1 + 1.3 * run) * wk)
+    lf = (x - 20 - cr * 14 + math.sin(ph) * 18 * (1 + 2.0 * run) * wk,      # running: a much longer stride, higher knees
+          FLOOR - 8 - max(0, math.cos(ph)) * 10 * (1 + 2.4 * run) * wk)
+    rf = (x + 20 + cr * 14 - math.sin(ph) * 18 * (1 + 2.0 * run) * wk,
+          FLOOR - 8 - max(0, -math.cos(ph)) * 10 * (1 + 2.4 * run) * wk)
     # shadow (stays on the floor; fainter when the figure jumps, none while lying in a bed)
     if lie < 0.3:
         c.save()
@@ -595,7 +658,8 @@ def draw_char(c, P, spec, t, held=None):
     neck = (x + math.sin(lean) * 105 * hs, hipy - math.cos(lean) * 105 * hs + sh)
     ls, rs = (neck[0] - 14, neck[1] + 8), (neck[0] + 14, neck[1] + 8)
     # hands
-    swing = math.sin(P['wph']) * 14 * (1 + 1.8 * run) * wk
+    # walking keeps v6's swing exactly (Video 1 stays pixel-identical); running swings each arm OPPOSITE to its own-side leg
+    swing = math.sin(P['wph']) * 14 * (1 + 3.0 * run) * wk * (1 - 2 * min(1.0, run))
     lrest = (ls[0] - 30 + swing, ls[1] + 148 * hs - 45 * run * hs)
     rrest = (rs[0] + 30 - swing, rs[1] + 148 * hs - 45 * run * hs)
     if held is not None:

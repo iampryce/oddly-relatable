@@ -124,7 +124,7 @@
     "items": [
      {
       "id": "counter",
-      "prop": "desk",
+      "prop": "counter",
       "at": "right"
      },
      {

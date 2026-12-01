@@ -57,6 +57,7 @@ class ObjectState:
     z: float = 0.0
     holds: list = field(default_factory=list)      # [actor_id, t0, t1]
     home: str | None = None                        # the pile or slot group it is in
+    on: str | None = None                          # the furniture id whose top it rests on (None: the floor, or moved)
 
     def at(self, t):
         v = self.rig(t)
@@ -75,6 +76,7 @@ class ActorState:
     posture: str = "stand"                         # "stand" | "sit" | "lie"
     seat: str | None = None                        # the furniture id they sit or lie on
     base_crouch: float = 0.0                       # the crouch of their resting posture (sitting = about 0.9)
+    log: list = field(default_factory=list)        # [(t0, t1, posture before, posture after)] per step (compiler checks)
 
 
 @dataclass
@@ -201,8 +203,43 @@ def check_on_stage(x: float, what: str = "walk"):
                           f"move the thing it goes to nearer the middle")
 
 
-def _walk(actor, t0, t1, x, ctx=None, look=None):
-    """Walk to x (the held object comes along)."""
+# Furniture an actor must never stand ON or IN: a desk (a standing figure would look planted on it) and a bed. A counter is
+# fine to stand behind (anchor "standing"), a chair is sat on.
+def blocking_spans(ctx) -> list:
+    out = []
+    for f in ctx.furniture.values():
+        a = get_prop(f.prop).anchors
+        if "lie" in a or ("surface" in a and not a.get("standing")):
+            half = get_prop(f.prop).w / 2
+            out.append((f, f.x - half, f.x + half))
+    return out
+
+
+STEP_OUT = 52.0         # how far past the end of a desk or bed a standing actor stops (their body half-width + a margin)
+
+
+def clear_x(ctx, x: float, near: float | None = None) -> float:
+    """x moved to the floor beside any desk or bed it falls inside (feet on the floor, never on the furniture): the exit
+    nearest `near` (default x) that is on the stage, else x unchanged (the compiler then flags it)."""
+    near = x if near is None else near
+    for _ in range(3):                                     # an exit may fall inside the next piece
+        for f, x0, x1 in blocking_spans(ctx):
+            if x0 + 4 < x < x1 - 4:
+                exits = [e for e in (x0 - STEP_OUT, x1 + STEP_OUT) if STAGE_MIN <= e <= STAGE_MAX]
+                if not exits:
+                    return x
+                x = min(exits, key=lambda e: abs(e - near))
+                break
+        else:
+            return x
+    return x
+
+
+def _walk(actor, t0, t1, x, ctx=None, look=None, inside_ok=False):
+    """Walk to x (the held object comes along). Standing actors never end up on a desk or bed (clear_x), except when the
+    action is to sit or lie there (inside_ok)."""
+    if ctx is not None and not inside_ok:
+        x = clear_x(ctx, x)
     if abs(x - actor.x) < 1:
         return
     check_on_stage(x)
@@ -283,6 +320,13 @@ def a_pick_up(ctx, actor, t0, dur, emotion, params):
     ox, oy, orr, of = o.at(t0)
     prop = get_prop(o.prop)
     stand, side = _stand_for(actor, ox)
+    cx_ = clear_x(ctx, stand, near=ox)
+    if cx_ != stand:                                       # the thing is on a desk: stand beside it, within arm's reach
+        if abs(cx_ - ox) > 150:
+            raise ActionError(f"pick_up: the {o.prop} is on the desk, out of reach from beside it (sit at the desk first, or "
+                              f"put it at the desk's left or right end)")
+        stand = cx_
+        side = 1.0 if ox >= stand else -1.0
     k = dur / 1.3
     tw, tg, tl = t0 + 0.7 * k, t0 + 1.0 * k, t0 + 1.3 * k
     _walk(actor, t0, tw, stand, ctx, look=side)
@@ -296,6 +340,7 @@ def a_pick_up(ctx, actor, t0, dur, emotion, params):
     _face(actor, t0, tg, emotion)
     o.holds.append([actor.id, tg, 1e9])
     o.home = None
+    o.on = None
     actor.held = oid
 
 

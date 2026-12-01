@@ -72,10 +72,6 @@
     "mia",
     "leo"
    ],
-   "camera": {
-    "zoom": 1.3,
-    "x": 500
-   },
    "scene": {
     "piles": [
      {
@@ -131,9 +127,8 @@
     "room": [
      {
       "who": "mia",
-      "action": "measure_tape",
+      "action": "think",
       "emotion": "unsure",
-      "times": 3,
       "seconds": 3
      },
      {
