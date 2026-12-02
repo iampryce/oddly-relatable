@@ -14,8 +14,10 @@ from PIL import Image, ImageDraw, ImageFont
 
 FONT = Path(__file__).resolve().parent.parent / "fonts" / "Poppins-Bold.ttf"
 ACCENT = (255, 214, 10)
-CAPTION_BOTTOM = 0.76                 # fraction of the frame height: the caption block ends here (the bottom 18 % is the platform UI zone)
-HOOK_TOP = 0.115                      # the hook bubble starts below the platform's top bar
+CAPTION_BOTTOM = 0.76                 # fraction of the frame height: the caption block never goes below this (the bottom 18 % is the platform UI zone)
+BAND_TOP = 0.105                      # the free band for text starts below the platform's top bar
+HOOK_TOP = 0.105                      # the hook bubble starts below the platform's top bar
+HOOK_BOTTOM = 0.18                    # ... and ends here (one line, the font shrinks to fit), so the caption can sit under it
 POP = (0.6, 1.15, 1.05, 1.0)
 
 
@@ -43,13 +45,12 @@ def _lines(draw, words, font, max_w):
     return lines
 
 
-def chunk_layer(size, words, emph, age, font_size=64):
-    """RGBA layer (frame size) holding the caption chunk with its pop-in applied. The emphasis word is in ACCENT."""
-    W, H = size
+def _block(words, emph, font_size, W):
+    """The caption block (RGBA) at a font size, wrapped to the frame width, and its size."""
     f = _font(font_size)
     probe = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
     colored = [(w, ACCENT if i == emph else (255, 255, 255)) for i, w in enumerate(words)]
-    lines = _lines(probe, colored, f, W - 120)
+    lines = _lines(probe, colored, f, W - 100)
     lh = int(font_size * 1.22)
     bw = max(int(sum(probe.textlength(w, font=f) for w, _ in ln) + probe.textlength(" ", font=f) * (len(ln) - 1)) for ln in lines) + 40
     bh = lh * len(lines) + 30
@@ -61,39 +62,57 @@ def chunk_layer(size, words, emph, age, font_size=64):
         tw = sum(d.textlength(w, font=f) for w, _ in ln) + sp * (len(ln) - 1)
         x = (bw - tw) / 2
         for w, col in ln:
-            d.text((x, y), w, font=f, fill=col, stroke_width=8, stroke_fill=(0, 0, 0))
+            d.text((x, y), w, font=f, fill=col, stroke_width=max(4, font_size // 8), stroke_fill=(0, 0, 0))
             x += d.textlength(w, font=f) + sp
         y += lh
+    return block
+
+
+def chunk_layer(size, words, emph, age, font_size=64, band=None):
+    """RGBA layer (frame size) holding the caption chunk with its pop-in applied. The emphasis word is in ACCENT. `band` = (top, bottom) in px: the
+    free band between the top bar and the highest character; the biggest font that fits the band is used and the block's bottom edge sits on the
+    band's bottom (just above the characters). Without a band the block's bottom edge is at 76 % of the frame height."""
+    W, H = size
+    if band is None:
+        block = _block(words, emph, font_size, W)
+        bottom = H * CAPTION_BOTTOM
+    else:
+        top, bottom = band
+        bottom = min(bottom, H * CAPTION_BOTTOM)
+        block = None
+        for fs in (font_size, 56, 48, 42, 38, 34):
+            if fs > font_size:
+                continue
+            b = _block(words, emph, fs, W)
+            if b.height * 1.1 <= bottom - top:                   # the pop-in overshoot (x1.15) still stays near the band
+                block = b
+                break
+        if block is None:
+            block = _block(words, emph, 34, W)
     s = _scale_for(age)
     if s != 1.0:
-        block = block.resize((max(1, round(bw * s)), max(1, round(bh * s))), Image.LANCZOS)
+        block = block.resize((max(1, round(block.width * s)), max(1, round(block.height * s))), Image.LANCZOS)
     layer = Image.new("RGBA", size, (0, 0, 0, 0))
-    layer.alpha_composite(block, (round((W - block.width) / 2), round(H * CAPTION_BOTTOM - block.height)))
+    layer.alpha_composite(block, (round((W - block.width) / 2), round(bottom - block.height)))
     return layer
 
 
 def hook_layer(size, text, age, total_frames):
-    """RGBA layer with the hook bubble: pops in over 4 frames, fades out over the last 4 frames of its time."""
+    """RGBA layer with the hook bubble: ONE line (the font shrinks to fit the frame), from 10.5 % of the height; pops in over 4 frames and fades out over
+    the last 4 frames of its time."""
     W, H = size
-    f = _font(46)
     probe = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
-    lines = _lines(probe, [(w, (20, 20, 28)) for w in str(text).split()], f, W - 200)[:3]
-    lh = 58
-    tw = max(int(sum(probe.textlength(w, font=f) for w, _ in ln) + probe.textlength(" ", font=f) * (len(ln) - 1)) for ln in lines)
-    bw, bh = tw + 70, lh * len(lines) + 40
+    fs = 42
+    while fs > 26 and probe.textlength(str(text), font=_font(fs)) > W - 170:
+        fs -= 2
+    f = _font(fs)
+    tw = int(probe.textlength(str(text), font=f))
+    bw, bh = tw + 56, int(fs * 1.25) + 28
     bub = Image.new("RGBA", (bw + 12, bh + 12), (0, 0, 0, 0))
     d = ImageDraw.Draw(bub)
-    d.rounded_rectangle((6, 10, bw + 6, bh + 10), radius=34, fill=(0, 0, 0, 90))                       # soft drop shadow
-    d.rounded_rectangle((6, 6, bw + 6, bh + 6), radius=34, fill=(255, 255, 255, 255), outline=(20, 20, 28, 255), width=6)
-    y = 6 + 20
-    sp = d.textlength(" ", font=f)
-    for ln in lines:
-        w_ln = sum(d.textlength(w, font=f) for w, _ in ln) + sp * (len(ln) - 1)
-        x = 6 + (bw - w_ln) / 2
-        for w, col in ln:
-            d.text((x, y), w, font=f, fill=col)
-            x += d.textlength(w, font=f) + sp
-        y += lh
+    d.rounded_rectangle((6, 9, bw + 6, bh + 9), radius=30, fill=(0, 0, 0, 90))                         # soft drop shadow
+    d.rounded_rectangle((6, 6, bw + 6, bh + 6), radius=30, fill=(255, 255, 255, 255), outline=(20, 20, 28, 255), width=5)
+    d.text((6 + 28, 6 + 14), str(text), font=f, fill=(20, 20, 28))
     s = _scale_for(age)
     if s != 1.0:
         bub = bub.resize((max(1, round(bub.width * s)), max(1, round(bub.height * s))), Image.LANCZOS)
@@ -106,11 +125,11 @@ def hook_layer(size, text, age, total_frames):
     return layer
 
 
-def overlay(img, cap, hook_age=None, hook_text=None, hook_frames=48):
+def overlay(img, cap, hook_age=None, hook_text=None, hook_frames=48, band=None):
     """Put the caption chunk (`cap` = {words, emph, age} or None) and the hook bubble on a finished frame (a PIL RGB image); returns the RGB image."""
     out = img.convert("RGBA")
     if hook_age is not None and hook_text:
         out = Image.alpha_composite(out, hook_layer(out.size, hook_text, hook_age, hook_frames))
     if cap:
-        out = Image.alpha_composite(out, chunk_layer(out.size, cap["words"], cap["emph"], cap["age"]))
+        out = Image.alpha_composite(out, chunk_layer(out.size, cap["words"], cap["emph"], cap["age"], band=band))
     return out.convert("RGB")

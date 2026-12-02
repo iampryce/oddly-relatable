@@ -168,7 +168,12 @@ class Kit:
         org = (org[0] - cam + st.get("dx", 0.0), org[1] + st.get("dy", 0.0))
         fr, bl = st.get("from"), st.get("blend", 1.0)
         org_face, e = org, 1.0
-        if fr and bl < 1.0:                                   # the 3-5 frame blend between two poses: crossfade, the face glides, a small hop
+        if fr and bl < 1.0 and st.get("hard"):                # a hard cut: the new pose at once, with a small hop (nothing see-through)
+            hop = -8.0 * math.sin(math.pi * bl)
+            org = (org[0], org[1] + hop)
+            org_face = org
+            fr = None
+        if fr and bl < 1.0:                                   # sit-down / stand-up: a 2-frame crossfade, the face glides, a small hop
             e = bl * bl * (3 - 2 * bl)
             fo = (fr["org"][0] - cam + st.get("dx", 0.0), fr["org"][1] + st.get("dy", 0.0))
             hn, ho = self.head_xy(name, flip, sc), self.head_xy(fr["pose"], fr["flip"], fr.get("scale", 1.0))
@@ -219,11 +224,11 @@ class Kit:
         box = (cam, 0, cam + self.vig.width, self.back.height)
         canvas = self.back.crop(box)
         for kit, st in [x for x in sts if x[1]["mode"] == "seat"]:
-            canvas = kit.draw_actor(canvas, st, cam)
+            canvas = _draw_alpha(kit, canvas, st, cam)
         if any(st["mode"] == "seat" and st.get("front", True) for _, st in sts):
             canvas = Image.alpha_composite(canvas, self.front.crop(box))
         for kit, st in sorted([x for x in sts if x[1]["mode"] != "seat"], key=lambda x: x[1]["org"][0]):
-            canvas = kit.draw_actor(canvas, st, cam)
+            canvas = _draw_alpha(kit, canvas, st, cam)
         out = Image.alpha_composite(canvas, self.vig).convert("RGB")
         return out
 
@@ -258,6 +263,7 @@ class Kit:
         """The whole-body boxes of a placed actor (a state of plan()): head, torso, legs (what other actors must not cross) and `full`, the pose's
         whole box with the arms (which may reach out, but not across another actor's body). Set pixels."""
         name, flip, sc, org = st["pose"], st["flip"], st.get("scale", 1.0), st["org"]
+        org = (org[0] + st.get("dx", 0.0), org[1])
         hx, hy = self.head_xy(name, flip, sc)
         R = HEAD_D_SCENE * sc / 2
         cx, cy = org[0] + hx, org[1] + hy
@@ -336,7 +342,9 @@ def plan(story, kit):
         else:
             pref = b.get("spot", A["stand_spot"][0])
             ysp, sc = A["stand_spot"][1], A["downstage_scale"]          # DOWNSTAGE: nearer the camera, a little bigger
-            if do == "jump" and notes["stand_spots"]:                  # a jump leaves from the spot he is standing on: no sideways teleport
+            if b.get("exact_spot"):                                     # chosen by the layout solver (plan_multi): the whole story's frame was checked with it
+                x, ov, moved = pref, 0.0, False
+            elif do == "jump" and notes["stand_spots"]:                # a jump leaves from the spot he is standing on: no sideways teleport
                 x, ov, moved = notes["stand_spots"][-1]["x"], 0.0, False
             else:
                 x, ov, moved = kit.stand_x(pose, flip, pref, ysp, sc, story.get("extra_obstacles"))
@@ -349,8 +357,9 @@ def plan(story, kit):
         trans = None
         if prev is not None and (prev["pose"] != pose or prev["flip"] != flip or prev["mode"] != mode_now or
                                  abs(prev["org"][0] - org[0]) + abs(prev["org"][1] - org[1]) > 6):
-            tn = acting.TRANSITION_FRAMES[1] if prev["mode"] != mode_now else acting.TRANSITION_FRAMES[0] + 1     # sit-down / stand-up: 5 frames, else 4
-            trans = ({"pose": prev["pose"], "flip": prev["flip"], "org": prev["org"], "scale": prev.get("scale", 1.0), "mode": prev["mode"]}, min(tn, max(1, n - 1)))
+            # EVERY pose change (on the floor, sit-down, stand-up) is a hard cut with a small hop: a cross-fade, even of 2 frames, shows a see-through double
+            trans = ({"pose": prev["pose"], "flip": prev["flip"], "org": prev["org"], "scale": prev.get("scale", 1.0), "mode": prev["mode"]},
+                     min(acting.HOP_FRAMES, max(1, n - 1)), True)
         for j in range(n):
             st = {"text": b.get("text"), "front": do == "sit" and seat.get("front", True), "pose": pose, "flip": flip, "mode": "seat" if do == "sit" else "floor", "org": org, "face": b["face"], "j": j, "n": n, "beat": bi,
                   "head": mids[j] if j < len(mids) else head, "jump": do == "jump", "scale": sc}
@@ -359,7 +368,7 @@ def plan(story, kit):
                 st["lift"] = 46 * math.sin(math.pi * (j + 0.5) / n)
                 st["dy"] -= st["lift"]
             if trans and j < trans[1]:
-                st["from"], st["blend"] = trans[0], (j + 1) / (trans[1] + 1)
+                st["from"], st["blend"], st["hard"] = trans[0], (j + 1) / (trans[1] + 1), trans[2]
             cxs = org[0] + hx
             st["cx"] = cxs
             st["shadow"] = (cxs + (70 if do == "sit" else 0), (A["floor_back"] if do == "sit" else A["stand_spot"][1]) + 6, 100)
@@ -421,6 +430,106 @@ def _hold_beats(story, name, first_dur, seated_poses=("sit", "type", "sit_edge")
     return out
 
 
+
+SPOT_GAP = 26.0                       # the air kept between two actors' boxes (more than the biggest idle / bit shift, so they never touch)
+FRAME_MARGIN = 20.0
+
+
+def _interval(kit, b, x, sc0, ysp):
+    """(left, right) in set px of the whole pose (arms included) of beat `b` when its actor stands at x (a seated beat ignores x: the seat decides)."""
+    pose = b["pose"]
+    nat = kit.man[pose].get("native_facing", "front")
+    facing = b.get("facing") or rules.default_facing(pose, nat, None, kit.anchors)
+    flip = kit.flip_for(pose, facing)
+    bb = kit.man[pose]["bbox"]
+    if b["do"] == "sit":
+        seat = kit.seat_by_id(b.get("seat"), pose)
+        org, sc = kit.origin_seat(pose, flip, seat["at"]), 1.0
+    else:
+        sc = sc0
+        org = kit.origin_floor(pose, flip, x, ysp, sc)
+    xa, xb = kit.pt(pose, (bb[0], 0), flip, sc)[0], kit.pt(pose, (bb[2], 0), flip, sc)[0]
+    return org[0] + min(xa, xb), org[0] + max(xa, xb)
+
+
+def solve_spots(story, kits, beats_by, walk_s):
+    """Where each character that ever stands, stands (the layout solver). Hard rules over EVERY beat of the story: the whole pose of each actor (arms
+    included) is inside the set and no two actors' boxes come within SPOT_GAP of each other (so they never overlap), and the union of all actors fits
+    the screen (so the camera can keep everybody in the frame, never cropped). Among the layouts that satisfy them, the one nearest to where each actor
+    would like to be (a sitter: by the seat; the others: the set's stand spot) that keeps heads and torsos off tall furniture. A walk beat is skipped
+    (the walker enters from the edge). Returns {actor: x} or None when no layout satisfies the rules."""
+    actors = story["actors"]
+    A = kits[actors[0]].anchors
+    sc0, ysp = A["downstage_scale"], A["stand_spot"][1]
+    set_w, screen_w = kits[actors[0]].back.width, kits[actors[0]].vig.width
+    T = len(story["beats"])
+    stands = [n for n in actors if any(b["do"] not in ("sit", "walk") for b in beats_by[n])]
+    if not stands:
+        return {}
+    sit_x = {}
+    for n in actors:
+        for b in beats_by[n]:
+            if b["do"] == "sit":
+                sit_x[n] = kits[n].seat_by_id(b.get("seat"), b["pose"])["at"][0]
+                break
+    pref = {n: sit_x.get(n, A["stand_spot"][0]) for n in stands}
+    cands = [float(x) for x in range(60, int(set_w) - 59, 20)]
+    cache = {}
+
+    def iv(n, t, x):
+        k = (n, t, x if beats_by[n][t]["do"] != "sit" else 0.0)
+        if k not in cache:
+            cache[k] = _interval(kits[n], beats_by[n][t], x, sc0, ysp)
+        return cache[k]
+
+    def furniture(n, x):
+        pen = 0.0
+        for b in beats_by[n]:
+            if b["do"] in ("sit", "walk"):
+                continue
+            flip = kits[n].flip_for(b["pose"], b.get("facing") or rules.default_facing(b["pose"], kits[n].man[b["pose"]].get("native_facing", "front"), None, A))
+            for bx in kits[n].boxes(b["pose"], flip, x, ysp, sc0):
+                for o in A["obstacles"].values():
+                    w, h = min(bx[2], o[2]) - max(bx[0], o[0]), min(bx[3], o[3]) - max(bx[1], o[1])
+                    if w > 0 and h > 0:
+                        pen += 1.0
+        return pen
+
+    def feasible(assign, need_union, gap):
+        for t in range(T):
+            if any(beats_by[n][t]["do"] == "walk" for n in actors):
+                continue
+            ivs = {n: iv(n, t, assign.get(n, 0.0)) for n in actors}
+            for n, (l, r) in ivs.items():
+                if l < 12 or r > set_w - 12:
+                    return False
+            for i, a in enumerate(actors):
+                for b in actors[i + 1:]:
+                    (la, ra), (lb, rb) = ivs[a], ivs[b]
+                    if not (ra + gap <= lb or rb + gap <= la):
+                        return False
+            if need_union and max(r for _, r in ivs.values()) - min(l for l, _ in ivs.values()) > screen_w - 2 * FRAME_MARGIN - 24:     # 24 px of headroom for the idle sway and the bits
+                return False
+        return True
+
+    import itertools
+    for need_union, gap in ((True, SPOT_GAP), (False, SPOT_GAP), (False, 4.0)):
+        best = None
+        for combo in itertools.product(*[sorted(cands, key=lambda x, n=n: abs(x - pref[n])) for n in stands]):
+            cost = sum(abs(x - pref[n]) for n, x in zip(stands, combo))
+            if best is not None and cost >= best[0]:
+                continue
+            assign = dict(zip(stands, combo))
+            if not feasible(assign, need_union, gap):
+                continue
+            cost += sum(150.0 * furniture(n, x) for n, x in assign.items())
+            if best is None or cost < best[0]:
+                best = (cost, assign)
+        if best:
+            return best[1]
+    return None
+
+
 def plan_multi(story, kits):
     """Per-actor state lists for a story with 2-3 actors: each actor is planned like a single-actor story (its beats + holds), standing spots are
     assigned one after another so no two actors overlap, and the camera follows whoever acts."""
@@ -453,8 +562,11 @@ def plan_multi(story, kits):
         seat = kits[actors[0]].seat_by_id(sid, "sit")
         extra[f"body_seat_{sid}"] = [seat["at"][0] - HEAD_D_SCENE * sc0 / 2 - gap, 300, seat["at"][0] + 260, 1100]
     placed = []
+    beats_by = {n: _hold_beats(story, n, walk_s) for n in actors}
+    solved = solve_spots(story, kits, beats_by, walk_s) if len(actors) > 1 else None
+    notes["layout"] = "solver" if solved is not None else "fallback"
     sits = {n: any(b.get("who", actors[0]) == n and b.get("pose") in ("sit", "type", "sit_edge") for b in story["beats"]) for n in actors}
-    for rank, name in enumerate(sorted(actors, key=lambda n: sits[n])):          # the one who never sits takes the spot nearest the seat: it stays in the frame with the sitter
+    for rank, name in enumerate([] if solved is not None else sorted(actors, key=lambda n: sits[n])):          # the one who never sits takes the spot nearest the seat: it stays in the frame with the sitter
         k = actors.index(name)
         kit = kits[name]
         pref = A["stand_spot"][0] + (0 if rank == 0 else (-1) ** rank * 300 * ((rank + 1) // 2))
@@ -464,18 +576,39 @@ def plan_multi(story, kits):
         # the new actor's BODY must stay clear of the placed actor's arm reach, and its ARMS clear of the placed actor's body
         extra = {**extra, f"reach_{k}": [x - reach[name] - gap, 300, x + reach[name] + gap, 1100], f"body_{k}": [x - body, 300, x + body, 1100]}
         placed.append(name)
+    if solved is not None:
+        for name in actors:
+            spots[name] = solved.get(name, A["stand_spot"][0])
     for name in actors:
         idx = actors.index(name)
         others = {k: v for k, v in extra.items() if not k.endswith(f"_{idx}")}
-        beats = _hold_beats(story, name, walk_s)
+        beats = beats_by[name]
         for b in beats:
             if b["do"] != "walk":
                 b.setdefault("spot", spots[name])
+                if solved is not None:
+                    b["exact_spot"] = True
         sa = {**story, "beats": beats, "extra_obstacles": others, "seconds": story["seconds"]}
         per[name], notes["actors"][name] = plan(sa, kits[name])
         notes["actors"][name]["spot"] = spots[name]
     n = min(len(v) for v in per.values())
-    return {k: v[:n] for k, v in per.items()}, notes
+    per = {k: v[:n] for k, v in per.items()}
+    if first.get("do") == "walk":                                 # a walker's path crosses a character already on the set: that character is not drawn until the walker is
+        walker = first.get("who", actors[0])                      # past (it fades in over 6 frames), so nobody ever overlaps another
+        wk = [i for i, st in enumerate(per[walker]) if st.get("walk")]
+        if wk:
+            n_w = wk[-1] + 1
+            L = min(kits[walker].state_boxes(per[walker][i])["full"][0] for i in wk)
+            R = max(kits[walker].state_boxes(per[walker][i])["full"][2] for i in wk)
+            for o in actors:
+                if o == walker:
+                    continue
+                b0 = kits[o].state_boxes(per[o][0])["full"]
+                if b0[2] > L - SPOT_GAP and b0[0] < R + SPOT_GAP:
+                    for i in range(min(n, n_w + 6)):
+                        per[o][i]["alpha"] = 0.0 if i < n_w else (i - n_w + 1) / 7.0
+                    notes.setdefault("fade_in", []).append(o)
+    return per, notes
 
 
 def _acting_layer(per, story, fps):
@@ -490,48 +623,85 @@ def _acting_layer(per, story, fps):
         return lambda i: next((per[o][min(i, len(per[o]) - 1)].get("cx") for o in actors if o != me), None)
     for name in actors:
         acting.apply_beat_acting(per[name], beats, fps, who=name if len(actors) > 1 else None, others_x=other_x(name) if len(actors) > 1 else None)
-    return acting.apply_reactions(per, beats, fps)
+    reactions = acting.apply_reactions(per, beats, fps)
+    acting.fill_still(per, fps)                                    # no pose is held still for much more than 3 s
+    return reactions
 
 
-def render_multi(story, out, kits, progress=None):
-    """Draw a multi-actor story: every actor's states, the camera following whoever acts, the caption chunks and the hook bubble."""
-    out = Path(out)
-    out.mkdir(parents=True, exist_ok=True)
+def scene_plan(story, kits):
+    """Everything about a multi-actor video before a single pixel is drawn: the states of every actor with the acting layer applied, and the camera.
+    The camera keeps every actor fully in the frame (it frames them together when they fit, follows the speaker otherwise, and is clamped so no actor's
+    box ever leaves the frame once the layout solver put them all on one screen). Returns (per, notes, cams)."""
     per, notes = plan_multi(story, kits)
     actors = story["actors"]
     n = len(per[actors[0]])
     beats = story["beats"]
-    fps, blinks = story["fps"], story["blinks"]
-    reactions = _acting_layer(per, story, fps)
-    notes["reactions"] = reactions
-    who_acts = []
+    fps = story["fps"]
+    notes["reactions"] = _acting_layer(per, story, fps)
+    screen_w, set_w = kits[actors[0]].vig.width, kits[actors[0]].back.width
+    who_acts = [beats[min(per[actors[0]][i]["beat"], len(beats) - 1)].get("who", actors[0]) for i in range(n)]
+    synth, ext = [], []
     for i in range(n):
-        bi = per[actors[0]][i]["beat"]
-        who_acts.append(beats[min(bi, len(beats) - 1)].get("who", actors[0]))
-    screen_w = kits[actors[0]].vig.width
-    synth = []
-    for i in range(n):
-        xs = [per[a][i].get("cx", per[a][i]["org"][0]) for a in actors]
+        boxes = [kits[a].state_boxes(per[a][i])["full"] for a in actors if per[a][i].get("alpha", 1.0) > 0.5]
+        L, R = min(b[0] for b in boxes), max(b[2] for b in boxes)
         me = per[who_acts[i]][i]
         cx = me.get("cx", me["org"][0])
-        if len(xs) > 1 and max(xs) - min(xs) <= 0.78 * screen_w:      # two or three characters that fit the frame are framed TOGETHER (the listener's reaction is seen)
-            cx = (max(xs) + min(xs)) / 2
+        fits = len(boxes) > 1 and R - L <= screen_w - 2 * 8
+        if fits:                                                       # everybody that fits the frame is framed together (the listener's reaction is seen); the frame sits
+            lo, hi = R + 8 - screen_w, L - 8                           # halfway between "centred" and "as far right as everybody still fits", which shows more of a desk
+            cx = min(max(0.5 * ((L + R) / 2 - 0.5 * screen_w + hi), lo), hi) + 0.5 * screen_w
         synth.append({"cx": cx, "walk": me.get("walk")})
-    follow_camera(synth, kits[actors[0]].back.width, screen_w, lead=0.5 if len(actors) > 1 else 0.42, fps=fps)
+        ext.append((L, R, fits))
+    follow_camera(synth, set_w, screen_w, lead=0.5 if len(actors) > 1 else 0.42, fps=fps)
+    for i, (L, R, fits) in enumerate(ext):                             # containment: nobody is ever cropped by the frame
+        if fits:
+            c = min(max(synth[i]["cam"], R + 8 - screen_w), L - 8)
+            synth[i]["cam"] = min(max(c, 0.0), set_w - screen_w)
+    return per, notes, [s["cam"] for s in synth]
+
+
+def _draw_alpha(kit, canvas, st, cam):
+    a = st.get("alpha", 1.0)
+    if a >= 1.0:
+        return kit.draw_actor(canvas, st, cam)
+    return canvas if a <= 0.0 else Image.blend(canvas, kit.draw_actor(canvas, st, cam), a)
+
+
+def caption_band(boxes_top: float, H: int, hook_active: bool) -> tuple:
+    """The free band for the caption: from the platform's top bar (10.5 % of the height; below the hook bubble while it shows) down to just above the
+    highest actor box (so it never covers a character), and never below the UI-safe line."""
+    top = H * (captions.HOOK_BOTTOM if hook_active else captions.BAND_TOP) + 6
+    bottom = min(boxes_top - 10, H * captions.CAPTION_BOTTOM)
+    return top, bottom
+
+
+def render_multi(story, out, kits, progress=None):
+    """Draw a multi-actor story: every actor's states, the camera keeping everybody in the frame, the caption chunks (clear of the characters) and the hook bubble."""
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    per, notes, cams = scene_plan(story, kits)
+    actors = story["actors"]
+    n = len(per[actors[0]])
+    beats = story["beats"]
+    fps, blinks = story["fps"], story["blinks"]
     caps = acting.caption_track(per[actors[0]], beats, fps)
     hooks = acting.hook_track(n, fps, story.get("hook"))
     notes["sfx"] = acting.sfx_events(per[actors[0]], beats, fps)
     base = kits[actors[0]]
+    H = base.back.height
+    top_of_actors = min(kits[a].state_boxes(per[a][i])["full"][1] for a in actors for i in range(n) if per[a][i].get("alpha", 1.0) > 0.5)
+    notes["caption_band"] = [round(top_of_actors, 1)]
     for i in range(n):
         sts = []
         for k, name in enumerate(actors):
             st = per[name][i]
-            st["cam"] = synth[i]["cam"]
+            st["cam"] = cams[i]
             st["expr"] = st["face"]
             st["blink"] = any(abs(i / fps - b - 0.25 * k) < 1.5 / fps for b in blinks)       # actors do not blink in lockstep
             sts.append((kits[name], st))
         img = base.draw_scene(sts)
-        img = captions.overlay(img, caps[i], hooks[i], story.get("hook"), round(acting.HOOK_SECONDS * fps))
+        band = caption_band(top_of_actors, H, hooks[i] is not None)
+        img = captions.overlay(img, caps[i], hooks[i], story.get("hook"), round(acting.HOOK_SECONDS * fps), band)
         img.save(out / f"{i + 1:04d}.png")
         if progress and i % 12 == 0:
             progress(i + 1, n)
@@ -557,6 +727,7 @@ def render_frames(story, out, kit=None, progress=None):
     caps = acting.caption_track(states, story["beats"], fps)
     hooks = acting.hook_track(len(states), fps, story.get("hook"))
     notes["sfx"] = acting.sfx_events(states, story["beats"], fps)
+    top_of_actors = min(kit.state_boxes(st)["full"][1] for st in states)
     for i, st in enumerate(states):
         t = i / fps
         expr = st["face"]
@@ -565,7 +736,8 @@ def render_frames(story, out, kit=None, progress=None):
                 expr = c["face"]
         st["expr"] = expr
         st["blink"] = any(abs(t - b) < 1.5 / fps for b in blinks)
-        img = captions.overlay(kit.draw(st), caps[i], hooks[i], story.get("hook"), round(acting.HOOK_SECONDS * fps))
+        img = captions.overlay(kit.draw(st), caps[i], hooks[i], story.get("hook"), round(acting.HOOK_SECONDS * fps),
+                               caption_band(top_of_actors, kit.back.height, hooks[i] is not None))
         img.save(out / f"{i + 1:04d}.png")
         if progress and i % 12 == 0:
             progress(i + 1, len(states))

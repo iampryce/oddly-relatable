@@ -14,6 +14,9 @@ The ACTING BITS are tiny deterministic motions made only of what the kit already
 moment, a small body shift): wince, eyebrow_raise, head_tilt, glance_away, phone_shake (reactions of a listener), sigh, fidget, nod (secondary
 actions). A listener's bit starts 3 to 6 frames after the speaker's emphasis moment (the frame the emphasis word pops in).
 
+A pose is never held still for more than about 3 seconds: when a pose would be held longer (a long beat, or while another character acts), fill_still adds a small bit
+(weight shift, nod, head tilt, fidget).
+
 Timing rules (compile.py applies them and says so in a note): a caption is read at about 3 words a second, so a beat is never shorter than its
 caption's reading time; a hold is at most 40 % of its beat; the first beat is at least 1.5 s and the last (the punchline) at least 2 s.
 """
@@ -24,7 +27,7 @@ import re
 
 WORDS_PER_SECOND = 3.0                 # reading speed that sets the caption chunks and the beat's minimum length
 REACTION_DELAY = (3, 6)                # frames after the emphasis moment
-TRANSITION_FRAMES = (3, 5)             # the blend between two poses (5 for sit-down / stand-up)
+HOP_FRAMES = 3                         # every pose change (floor, sit-down, stand-up): a hard cut with a small hop over this many frames (no see-through double)
 HOOK_SECONDS = 2.0
 POP_FRAMES = 4                         # caption chunk pop-in: a 4-frame scale bounce
 
@@ -32,7 +35,7 @@ POP_FRAMES = 4                         # caption chunk pop-in: a 4-frame scale b
 EYES = {"camera": (0.0, 0.0), "left": (-2.3, 0.0), "right": (2.3, 0.0), "up": (0.0, -2.1), "down": (0.0, 2.3)}      # gaze units (x 2.5 px)
 EYES_NAMES = list(EYES) + ["other", "away"]
 SECONDARY = {"sigh": "a slow breath out: the shoulders drop, the eyes tire", "fidget": "a small shift of weight and a glance around",
-             "nod": "two small nods"}
+             "nod": "two small nods", "weight_shift": "shifts the weight from one side to the other"}
 SFX = {"alarm": "an alarm clock beeping", "ding": "a bright notification ding", "thud": "something heavy dropping", "whoosh": "a fast movement",
        "pop": "a small pop (an idea, a reveal)", "buzz": "a phone buzzing", "sigh": "a tired breath", "tada": "a short win jingle"}
 REACTION_BITS = {"wince": "flinches back from what was said", "eyebrow_raise": "eyebrows shoot up (surprise, interest)",
@@ -127,7 +130,7 @@ def _env(i: int, n: int) -> float:
 
 def bit_frames(name: str, fps: int) -> int:
     return {"wince": round(0.55 * fps), "eyebrow_raise": round(0.6 * fps), "head_tilt": round(0.8 * fps), "glance_away": round(0.8 * fps),
-            "phone_shake": round(0.5 * fps), "sigh": round(1.0 * fps), "fidget": round(0.8 * fps), "nod": round(0.6 * fps)}[name]
+            "phone_shake": round(0.5 * fps), "sigh": round(1.0 * fps), "fidget": round(0.8 * fps), "nod": round(0.6 * fps), "weight_shift": round(1.0 * fps)}[name]
 
 
 def bit_pose(name: str, i: int, n: int, toward: int, yaw_toward: str) -> dict:
@@ -151,6 +154,8 @@ def bit_pose(name: str, i: int, n: int, toward: int, yaw_toward: str) -> dict:
         return {"dx": 3 * math.sin(2 * math.pi * i / max(1, n)), "gaze": (toward * 2.0 * math.sin(math.pi * i / max(1, n)), 0.0)}
     if name == "nod":
         return {"dy": 4 * abs(math.sin(2 * math.pi * i / max(1, n)))}
+    if name == "weight_shift":
+        return {"dx": toward * 8 * math.sin(math.pi * i / max(1, n - 1)) ** 2, "dy": 2 * e, "gaze": (toward * 0.8 * e, 0.0)}
     raise KeyError(name)
 
 
@@ -272,6 +277,7 @@ def apply_beat_acting(states: list, beats: list, fps: int, who: str | None = Non
             for k in range(n):
                 if start + k < z:
                     _apply(states[start + k], bit_pose(sec, k, n, toward, _facing_yaw(toward)))
+                    states[start + k]["bit"] = sec
 
 
 def apply_reactions(per: dict, beats: list, fps: int) -> list:
@@ -309,3 +315,49 @@ def apply_reactions(per: dict, beats: list, fps: int) -> list:
             out.append({"beat": bi, "speaker": speaker, "listener": who, "bit": bit, "intent": b.get("intent"), "emphasis_frame": a + ef,
                         "start_frame": start, "delay": delay, "frames": n})
     return out
+
+
+MAX_STILL_SECONDS = 3.0
+_STILL_BITS = {"sit": ("weight_shift", "nod", "head_tilt", "fidget"), "type": ("nod", "weight_shift", "head_tilt", "fidget"), "stand": ("weight_shift", "fidget", "head_tilt", "nod")}
+
+
+def moves(states: list, i: int) -> bool:
+    """Is something moving the pose at frame i: a pose change or blend, a bit, or a walk step?"""
+    s = states[i]
+    if s.get("bit") or s.get("from") or s.get("walk") or s.get("jump"):
+        return True
+    return i > 0 and (states[i - 1]["pose"] != s["pose"])
+
+
+def fill_still(per: dict, fps: int, max_s: float = MAX_STILL_SECONDS) -> list:
+    """No pose is held for more than about 3 seconds: whenever a character has stood still (same pose, no bit) for max_s, a small bit is added to
+    it (weight shift, nod, head tilt, fidget, chosen by its pose and varied), so a long beat, or the time a character waits while another acts, is
+    never a frozen pose with only the face changing. Frames inside a beat's `hold` are left still on purpose. Returns what was added."""
+    added = []
+    limit = round((max_s - 0.5) * fps)                     # leaves room for a hold (the last <= 0.5 s of a beat) before the 3 s is reached
+    for name, sts in per.items():
+        last, k = 0, 0
+        i = 0
+        while i < len(sts):
+            if moves(sts, i):
+                last = i
+            elif i - last >= limit and not sts[i].get("held"):
+                pose = sts[i]["pose"]
+                kind = "sit" if sts[i].get("mode") == "seat" and pose != "type" else ("type" if pose == "type" else "stand")
+                bit = _STILL_BITS[kind][k % 4]
+                n = min(bit_frames(bit, fps), len(sts) - i)
+                other = [o for o in per if o != name]
+                ox = per[other[0]][min(i, len(per[other[0]]) - 1)].get("cx") if other else None
+                toward = 1 if (ox is not None and ox > sts[i].get("cx", 0.0)) else -1
+                for j in range(n):
+                    if sts[i + j].get("held"):
+                        break
+                    _apply(sts[i + j], bit_pose(bit, j, n, toward, _facing_yaw(toward)))
+                    sts[i + j]["bit"] = bit
+                added.append({"actor": name, "frame": i, "bit": bit})
+                k += 1
+                last = i + n
+                i += n
+                continue
+            i += 1
+    return added

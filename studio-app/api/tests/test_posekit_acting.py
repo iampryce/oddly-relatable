@@ -63,7 +63,6 @@ class OverlayTests(unittest.TestCase):
             ys, xs = np.nonzero(a)
             sizes.append(xs.max() - xs.min())
             self.assertLessEqual(ys.max(), 0.76 * H + 2, age)                              # never inside the bottom 18 % UI zone
-            self.assertGreater(ys.min(), 0.50 * H, age)                                    # mid-lower, not the top
         self.assertLess(sizes[0], sizes[3])                                                # it grows in ...
         self.assertGreater(sizes[1], sizes[3])                                             # ... with a bounce past full size ...
         self.assertEqual(sizes[3], sizes[4])                                               # ... and is steady from frame 4
@@ -80,8 +79,8 @@ class OverlayTests(unittest.TestCase):
         k = round(acting.HOOK_SECONDS * FPS)
         a = np.array(captions.hook_layer((W, H), "WHY DO WE ALWAYS HIT SNOOZE?", 10, k))[..., 3]
         ys, _ = np.nonzero(a > 0)
-        self.assertGreaterEqual(ys.min(), 0.11 * H - 4)
-        self.assertLess(ys.max(), 0.40 * H)
+        self.assertGreaterEqual(ys.min(), 0.105 * H - 4)                                  # below the platform's top bar
+        self.assertLess(ys.max(), 0.19 * H)                                                # one line: it leaves room for the caption under it
         faded = np.array(captions.hook_layer((W, H), "WHY DO WE ALWAYS HIT SNOOZE?", k - 1, k))[..., 3]
         self.assertLess(int(faded.max()), int(a.max()))                                    # the last frames fade out
         self.assertEqual(acting.hook_track(100, FPS, "x")[k - 1], k - 1)
@@ -172,7 +171,7 @@ class MotionTests(unittest.TestCase):
         render.follow_camera(still, 1080, 720, fps=FPS)
         self.assertLess(max(s["cam"] for s in still) - min(s["cam"] for s in still), 0.5)   # a standing actor's tiny moves do not shake the frame
 
-    def test_a_pose_change_blends_over_three_to_five_frames_and_a_sit_down_takes_five(self):
+    def test_every_pose_change_is_a_hard_cut_with_a_small_hop_and_never_a_see_through_cross_fade(self):
         from oddstudio.code_engine.posekit import bedroom, render
         kit = render.Kit("stick-v3", bedroom.draw())
         story = {"title": "t", "character": "stick-v3", "set": "bedroom", "fps": FPS, "seconds": 6.0,
@@ -180,16 +179,14 @@ class MotionTests(unittest.TestCase):
                  "beats": [{"do": "stand", "pose": "stand", "dur": 2.0, "face": "calm"}, {"do": "sit", "pose": "sit", "dur": 2.0, "face": "calm"},
                            {"do": "stand", "pose": "point", "dur": "rest", "face": "calm"}]}
         states, _ = render.plan(story, kit)
-        for beat, want in ((1, 5), (2, 5)):                                                 # stand -> sit and sit -> stand are mode changes: 5 frames
+        for beat in (1, 2):                                                                  # stand -> sit and sit -> stand: a hard cut + hop, no cross-fade
             frames = [s for s in states if s["beat"] == beat and s.get("from")]
-            self.assertEqual(len(frames), want, beat)
-            self.assertEqual([round(s["blend"], 2) for s in frames], sorted(round(s["blend"], 2) for s in frames))
-            self.assertTrue(0 < frames[0]["blend"] < frames[-1]["blend"] < 1)
+            self.assertTrue(1 <= len(frames) <= 3 and all(s["hard"] for s in frames), (beat, len(frames)))
         story["beats"][1:] = [{"do": "stand", "pose": "point", "dur": 2.0, "face": "calm"}, {"do": "stand", "pose": "wave", "dur": "rest", "face": "calm"}]
         states, _ = render.plan(story, kit)
-        for beat in (1, 2):                                                                  # a pose change on the floor: 4 frames (within 3..5)
-            k = len([s for s in states if s["beat"] == beat and s.get("from")])
-            self.assertTrue(3 <= k <= 5, (beat, k))
+        for beat in (1, 2):                                                                  # a pose change on the floor: a hard cut + hop (no cross-fade, so no see-through double)
+            fr = [s for s in states if s["beat"] == beat and s.get("from")]
+            self.assertTrue(1 <= len(fr) <= 3 and all(s["hard"] for s in fr), (beat, len(fr)))
         self.assertFalse(any(s.get("from") for s in states if s["beat"] == 0))               # nothing blends into the very first frame
 
     def test_the_face_draws_gaze_and_raised_brows(self):
@@ -204,6 +201,97 @@ class MotionTests(unittest.TestCase):
         self.assertLess(float(ys1.min()), float(ys0.min()) - 2)                              # the brows went up
         x0, x1 = dark(base)[1], dark(look)[1]
         self.assertNotEqual(int(x0.sum()), int(x1.sum()))                                    # the pupils moved
+
+
+@unittest.skipUnless(HAVE, "pycairo and PIL needed")
+class SceneTests(unittest.TestCase):
+    """The sample story (two characters, six beats, reactions, a stand-up at the end) planned exactly as the renderer does."""
+    STORY = Path(__file__).resolve().parent.parent / "oddstudio" / "code_engine" / "posekit" / "stories" / "snooze_acting.json"
+    CAST = Path(__file__).resolve().parent.parent / "oddstudio" / "code_engine" / "cast" / "stick-v3"
+
+    @classmethod
+    def setUpClass(cls):
+        from oddstudio.code_engine.posekit import compile as C, render, sets
+        man = json.loads((cls.CAST / "manifest.json").read_text())
+        story = json.loads(cls.STORY.read_text())
+        cls.render = render
+        cls.comp = C.compile_story(story, {"Mia": man, "Bo": man}, FPS)
+        assert not cls.comp["flags"], cls.comp["flags"]
+        cls.ks = cls.comp["kit_story"]
+        layers = sets.draw(cls.ks["set"])
+        cls.kits = {n: render.Kit("stick-v3", layers) for n in cls.ks["actors"]}
+        cls.per, cls.notes, cls.cams = render.scene_plan(cls.ks, cls.kits)
+        cls.n = len(cls.per["Mia"])
+
+    def boxes(self, i):
+        return {a: self.kits[a].state_boxes(self.per[a][i])["full"] for a in self.per}
+
+    def test_every_frame_both_actors_are_fully_inside_the_frame_and_never_overlap(self):
+        W = self.kits["Mia"].vig.width
+        self.assertEqual(self.notes["layout"], "solver")
+        for i in range(self.n):
+            bx = self.boxes(i)
+            for a, b in bx.items():
+                self.assertGreaterEqual(b[0] - self.cams[i], 0.0, (i, a, b, self.cams[i]))                 # not cropped on the left ...
+                self.assertLessEqual(b[2] - self.cams[i], W, (i, a, b, self.cams[i]))                      # ... or the right
+            (a0, a1, a2, a3), (b0, b1, b2, b3) = bx["Mia"], bx["Bo"]
+            w, h = min(a2, b2) - max(a0, b0), min(a3, b3) - max(a1, b1)
+            inter = max(0.0, w) * max(0.0, h)
+            small = min((a2 - a0) * (a3 - a1), (b2 - b0) * (b3 - b1))
+            self.assertLess(inter / small, 0.15, (i, bx))                                                  # overlap under 15 % (in fact none)
+
+    def test_no_pose_is_held_still_for_more_than_about_three_seconds(self):
+        from oddstudio.code_engine.posekit import acting
+        for name, sts in self.per.items():
+            run = longest = 0
+            for i in range(len(sts)):
+                run = 0 if acting.moves(sts, i) else run + 1
+                longest = max(longest, run)
+            self.assertLessEqual(longest / FPS, 3.2, (name, longest / FPS))
+        self.assertTrue(any(s.get("bit") for s in self.per["Mia"]))                                          # the bits were added, not just the face changing
+
+    def test_the_caption_never_covers_a_character_and_stays_in_the_safe_zone(self):
+        from oddstudio.code_engine.posekit import acting, captions
+        import numpy as np
+        W, H = self.kits["Mia"].vig.width, self.kits["Mia"].back.height
+        caps = acting.caption_track(self.per["Mia"], self.ks["beats"], FPS)
+        hooks = acting.hook_track(self.n, FPS, self.ks.get("hook"))
+        top = min(b[1] for i in range(self.n) for b in self.boxes(i).values())
+        checked = 0
+        for i in range(self.n):
+            if not caps[i]:
+                continue
+            band = self.render.caption_band(top, H, hooks[i] is not None)
+            a = np.array(captions.chunk_layer((W, H), caps[i]["words"], caps[i]["emph"], caps[i]["age"], band=band))[..., 3] > 0
+            ys, xs = np.nonzero(a)
+            self.assertLessEqual(ys.max(), 0.76 * H + 1, i)                                                 # inside the platform safe zone
+            self.assertGreaterEqual(ys.min(), 0.10 * H - 8, i)
+            for b in self.boxes(i).values():                                                                # clear of every actor's box (arms and all)
+                bx = (b[0] - self.cams[i], b[1], b[2] - self.cams[i], b[3])
+                w, h = min(xs.max(), bx[2]) - max(xs.min(), bx[0]), min(ys.max(), bx[3]) - max(ys.min(), bx[1])
+                self.assertFalse(w > 0 and h > 0, (i, (xs.min(), ys.min(), xs.max(), ys.max()), bx))
+            if hooks[i] is not None and caps[i]["age"] >= 4:                                                  # under the hook bubble while it shows (once popped in)
+                self.assertGreaterEqual(ys.min(), captions.HOOK_BOTTOM * H - 12, i)
+            checked += 1
+        self.assertGreater(checked, self.n // 2)
+
+    def test_a_walk_in_never_walks_through_the_character_on_the_set(self):
+        from oddstudio.code_engine.posekit import compile as C, sets
+        man = json.loads((self.CAST / "manifest.json").read_text())
+        story = json.loads(self.STORY.read_text())
+        story["beats"][0] = {"character": "Mia", "pose": "walk", "emotion": "tired", "text": "6:30 AM. ALARM.", "emphasis": "ALARM", "seconds": 2.6}
+        comp = C.compile_story(story, {"Mia": man, "Bo": man}, FPS)
+        self.assertFalse(comp["flags"], comp["flags"])
+        ks = comp["kit_story"]
+        kits = {n: self.render.Kit("stick-v3", sets.draw(ks["set"])) for n in ks["actors"]}
+        per, notes, cams = self.render.scene_plan(ks, kits)
+        for i in range(len(per["Mia"])):
+            if per["Mia"][i].get("alpha", 1.0) < 0.5 or per["Bo"][i].get("alpha", 1.0) < 0.5:
+                continue                                                                                    # a character that is not on screen yet cannot overlap anyone
+            a, b = kits["Mia"].state_boxes(per["Mia"][i])["full"], kits["Bo"].state_boxes(per["Bo"][i])["full"]
+            w, h = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+            small = min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
+            self.assertLess(max(0.0, w) * max(0.0, h) / small, 0.15, i)
 
 
 class SfxTests(unittest.TestCase):
