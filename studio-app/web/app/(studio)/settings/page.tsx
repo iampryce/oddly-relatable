@@ -11,6 +11,7 @@ import {ErrorBox} from '@/components/ui';
 import {stagingSummary} from '@/lib/setStaging';
 import {gpuLine, sessionLine, allInPerClip} from '@/lib/gpuView';
 import {usd} from '@/lib/stickPipeline';
+import {ChannelsPanel} from '@/components/ChannelsPanel';
 
 // Capabilities come from the server's provider registry (capabilities.py): which providers exist, what they need,
 // whether they are integrated, configured and VERIFIED by a real worker test. Nothing here is assumed.
@@ -304,6 +305,7 @@ function CodexCard({reload}: {reload: () => unknown}) {
   return (
     <div className="card stack" id="codex">
       <h2>Codex (ChatGPT plan)</h2>
+      <p className="small" style={{color: 'var(--warn)'}}><b>Not used by the Explainer path.</b> The story box works by copying a prompt into ChatGPT and pasting its answer back; nothing here powers it.</p>
       <p className="muted small">Images and text through your ChatGPT subscription: $0 per call (plan allowance), no API credits.
         Turn on device code login in ChatGPT &gt; Settings &gt; Security first.</p>
       <ErrorBox error={error} />
@@ -350,7 +352,8 @@ function StudioStyleCard({value}: {value: any}) {
   const chosen = (cfg?.options || []).find((o: any) => ref && ref.kind === o.kind && ref.id === o.id);
   return (
     <div className="card stack" id="studio-style" style={{gridColumn: '1 / -1'}}>
-      <h2>Studio style (stick pipeline)</h2>
+      <h2>Studio style (stick pipeline) <span className="badge">archived</span></h2>
+      <p className="small" style={{color: 'var(--warn)'}}><b>Not used by the Explainer path.</b> Pose sheets are drawn from the standard pose prompt (no props, mitten hands) and the stickman style lock, not from this master prompt.</p>
       <ErrorBox error={s.error || act.error} />
       <div><label htmlFor="stick-style">Studio style: the master prompt every new character master starts from (the character&apos;s own lines are added after it)</label>
         <textarea id="stick-style" style={{minHeight: 220}} value={s.v.style_prompt} onChange={e => s.set('style_prompt', e.target.value)} /></div>
@@ -393,6 +396,41 @@ function StudioStyleCard({value}: {value: any}) {
     </div>);
 }
 
+
+// WaveSpeed: the one key the pose sheets use, and the free balance check.
+function WaveSpeedCard({set, source, reload}: {set: boolean; source?: string; reload: () => unknown}) {
+  const [val, setVal] = useState('');
+  const [bal, setBal] = useState('');
+  const {busy, error, run} = useAction(reload);
+  const save = (v: string | null) => run('ws', async () => { await api('/settings/credentials', {method: 'PUT', body: {values: {wavespeed_api_key: v}}}); setVal(''); });
+  return <section className="card stack" id="wavespeed">
+    <h2 style={{margin: 0}}>WaveSpeed <span className={`badge ${set ? 'good' : ''}`}>{set ? `key set (${source})` : 'key not set'}</span></h2>
+    <p className="muted small" style={{margin: 0}}>Draws the pose sheets (blank-face poses, no props, mitten hands). The key is encrypted on the server and never shown again.</p>
+    <ErrorBox error={error} />
+    <div className="row"><input type="password" autoComplete="off" aria-label="WaveSpeed API key" value={val} placeholder={set ? '•••••••• (enter to replace)' : 'WaveSpeed API key'} onChange={e => setVal(e.target.value)} />
+      <button className="btn" disabled={!!busy || !val} onClick={() => save(val)}>Save</button></div>
+    <div className="row small"><button className="btn sm" onClick={() => api('/stick/balance').then(r => setBal(`Balance: ${usd(r.usd)}`), e => setBal(e.message))}>Check balance (free)</button>{bal && <span>{bal}</span>}</div>
+  </section>;
+}
+
+function MusicCard() {
+  const d = useApi<any>('/explainer/music');
+  const n = d.data?.tracks?.length;
+  return <section className="card stack" id="music">
+    <h2 style={{margin: 0}}>Music library</h2>
+    <p className="muted small" style={{margin: 0}}>{n == null ? '…' : `${n} track${n === 1 ? '' : 's'}`}. Each track keeps its licence page and the platforms it is allowed on; the studio picks by the story's mood.</p>
+    <div className="row"><Link className="btn sm" href="/explainer/library?tab=music">Open the music library</Link></div>
+  </section>;
+}
+
+function CostsCard() {
+  return <section className="card stack" id="costs">
+    <h2 style={{margin: 0}}>Costs</h2>
+    <p className="small" style={{margin: 0}}>A character's pose sheet is drawn once: <b>$0.71</b> for all 18 poses; one redo or extra pose is <b>$0.04</b>.</p>
+    <p className="small" style={{margin: 0}}>Limit per character: <b>$1.50</b>, every redo counted. Nothing is sent until you confirm the price on the button; videos themselves cost $0.</p>
+  </section>;
+}
+
 function AdvancedCard() {
   return (
     <details className="card advanced" id="advanced">
@@ -416,9 +454,17 @@ export default function Settings() {
   return (
     <>
       <h1>Settings</h1>
-      <p className="sub">Providers by production capability. A provider counts as verified only after a real job on the worker succeeds ({verified} verified).</p>
+      <p className="sub">Channels, the WaveSpeed key, the music library and costs. Everything from the older pipelines is under Legacy at the bottom.</p>
       {notice && <div className="card"><span className="badge">{notice}</span></div>}
-      <AdvancedCard />
+      <div className="stack">
+        <ChannelsPanel />
+        <WaveSpeedCard set={!!data.credentials?.wavespeed_api_key?.set} source={data.credentials?.wavespeed_api_key?.source} reload={reload} />
+        <MusicCard />
+        <CostsCard />
+        <details className="card advanced" id="legacy">
+          <summary><strong>Legacy</strong> <span className="muted small">Story pipeline, voices, lip sync, GPU, old sets, Codex, YouTube publishing and the other pipelines. Hidden, nothing deleted.</span></summary>
+          <p className="muted small">Providers by production capability. A provider counts as verified only after a real job on the worker succeeds ({verified} verified). None of this is used by the Explainer path.</p>
+          <AdvancedCard />
       <div className="grid cols-2">
         <Credentials creds={data.credentials || {}} reload={reload} />
         <CodexCard reload={reload} />
@@ -507,7 +553,6 @@ export default function Settings() {
           <div className="grid cols-2">
             <div><label htmlFor="prod-set">Default set</label><select id="prod-set" value={v.environment} onChange={e => set('environment', e.target.value)}>{data.environments.map((x: string) => <option key={x}>{x}</option>)}</select></div>
             <div><label htmlFor="prod-max">Maximum length (seconds)</label><input id="prod-max" type="number" min={10} max={180} value={v.max_seconds} onChange={e => set('max_seconds', Number(e.target.value))} /></div>
-            <div><label htmlFor="prod-end">End card text</label><input id="prod-end" value={v.end_card} onChange={e => set('end_card', e.target.value)} /></div>
             <div><label htmlFor="prod-dialogue">Dialogue on screen (new episodes)</label>
               <select id="prod-dialogue" value={v.dialogue_display || 'none'} onChange={e => set('dialogue_display', e.target.value)}>
                 <option value="none">None (the audio carries the dialogue)</option><option value="captions">Captions</option><option value="bubbles">Speech bubbles</option></select></div>
@@ -524,6 +569,8 @@ export default function Settings() {
             Approve face expressions automatically</label>
             <p className="muted small">Face expressions are drawn by code on a character&apos;s approved neutral (only the brows, eyelids and mouth change), so the character cannot drift. On: they are approved as they are made. The neutral drawing itself always needs your approval.</p></div>
         </>)}</Section>
+      </div>
+        </details>
       </div>
     </>);
 }

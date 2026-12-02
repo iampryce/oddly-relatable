@@ -1,7 +1,6 @@
 'use client';
 // Channel profiles: one per studio to start (Stick Man Studio posts to Mister Archibald). A video's end card and caption use ONLY its own
 // channel's handles, so these fields are the single source for them.
-import Link from 'next/link';
 import {useEffect, useState} from 'react';
 import {api} from '@/lib/api';
 import {Channel, channelHandles} from '@/lib/channels';
@@ -32,15 +31,15 @@ function ChannelForm({c, onSaved}: {c: Channel; onSaved: () => void}) {
   </section>;
 }
 
-export default function ChannelsPage() {
+export function ChannelsPanel() {
   const [list, setList] = useState<Channel[] | null>(null);
   const [error, setError] = useState('');
   const load = () => api('/explainer/channels').then(setList).catch(e => setError(e.message));
   useEffect(() => { load(); }, []);
-  return <>
-    <div className="spread"><h1>Channels</h1><Link className="btn sm" href="/settings">Settings</Link></div>
-    <p className="sub">Each video belongs to one channel, chosen when it is made. Its end card and caption show only that channel's handles, and it can only ever post to that channel's own accounts.</p>
+  return <section className="stack" id="channels">
+    <h2 style={{margin: 0}}>Channels</h2>
+    <p className="sub" style={{margin: 0}}>Each video belongs to one channel, chosen when it is made. Its end card and caption show only that channel's handles, and it can only ever post to that channel's own accounts.</p>
     <ErrorBox error={error} />
-    <div className="stack">{list === null ? <p className="muted small">Loading…</p> : list.map(c => <ChannelForm key={c.id} c={c} onSaved={load} />)}</div>
-  </>;
+    {list === null ? <p className="muted small">Loading…</p> : list.map(c => <ChannelForm key={c.id} c={c} onSaved={load} />)}
+  </section>;
 }

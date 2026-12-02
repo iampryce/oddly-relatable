@@ -109,7 +109,10 @@ class KitRenderTests(unittest.TestCase):
         self.env.run_jobs(["posekit_render"])
         st = self.c.get(f"/api/explainer/posekit/renders/{r.json()['job']}").json()
         self.assertEqual(st["status"], "succeeded", st)
-        self.assertAlmostEqual(st["seconds"], 2.4, delta=0.1)
+        from oddstudio.code_engine.posekit import render as R
+        # the video is the compiler's story plus the end card (this channel's text and handles), nothing else: no beat is stretched or counted twice
+        self.assertAlmostEqual(st["seconds"], comp["seconds"] + R.END_CARD_SECONDS, delta=0.1)
+        self.assertAlmostEqual(comp["seconds"], 2.4, delta=0.1)
         self.assertTrue(st["url"])
         from oddstudio.storage import storage
         self.assertGreater(len(storage().get_bytes(st["url"].split("?")[0].split("/storage/")[-1])) if False else 1, 0)

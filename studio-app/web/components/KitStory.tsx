@@ -181,7 +181,7 @@ export function KitStory({idea, intake, shortId, channel, onApproved}: {idea: st
       <div className="small muted">This video posts to</div>
       <div style={{fontSize: 24, fontWeight: 700}}>{channel.name}</div>
       {channelHandles(channel).map(h => <div key={h} className="small">{h}</div>)}
-      {noHandlesNote(channel) ? <div className="small" style={{color: 'var(--warn)'}}>{noHandlesNote(channel)} <Link href="/settings/channels">Set the handles</Link></div> : null}
+      {noHandlesNote(channel) ? <div className="small" style={{color: 'var(--warn)'}}>{noHandlesNote(channel)} <Link href="/settings#channels">Set the handles</Link></div> : null}
       {others.length ? <details><summary className="small muted">Move to another channel</summary>
         <div className="stack" style={{marginTop: 8}}>{others.map(o => <button key={o.id} className="btn sm" onClick={() => setMoveTo(o)}>Move to {o.name}…</button>)}</div></details> : null}
     </div> : null}
