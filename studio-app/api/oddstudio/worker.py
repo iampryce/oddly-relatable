@@ -11,7 +11,7 @@ import sys
 
 from .config import get_settings
 from .db import new_session
-from .queue import QUEUE_KEY, recover, redis_client
+from .queue import QUEUE_KEY, QUEUE_NAMES, queue_key, recover, redis_client
 from .tasks import run_job
 
 log = logging.getLogger("oddstudio.worker")
@@ -23,7 +23,12 @@ def _graceful(*_):
     _stop = True
 
 
-def main() -> int:
+def main(argv=None) -> int:
+    import argparse
+    ap = argparse.ArgumentParser(prog="oddstudio.worker")
+    ap.add_argument("--queue", default="default", choices=sorted(QUEUE_NAMES), help="which queue this worker serves (blender: the Blender director renders)")
+    args = ap.parse_args(argv)
+    qkey = QUEUE_NAMES[args.queue]
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     s = get_settings()
     r = redis_client()
@@ -33,14 +38,14 @@ def main() -> int:
         if s.env == "production":
             log.error("REDIS_URL is not set; the production worker needs the queue")
             return 2
-        return poll_database()
+        return poll_database(qkey)
     with new_session() as db:
-        n = recover(db)
+        n = recover(db, qkey)
     from .gpu import start_sweeper
     start_sweeper(log=log.info)          # idle shutdown, lifetime, cap and orphan pods (self-hosted GPU)
-    log.info("worker started (env=%s, storage=%s); re-announced %d queued job(s)", s.env, s.storage_backend, n)
+    log.info("worker started (queue=%s, env=%s, storage=%s); re-announced %d queued job(s)", args.queue, s.env, s.storage_backend, n)
     while not _stop:
-        item = r.brpop(QUEUE_KEY, timeout=5)
+        item = r.brpop(qkey, timeout=5)
         if not item:
             continue
         job_id = int(item[1])
@@ -52,18 +57,18 @@ def main() -> int:
     return 0
 
 
-def poll_database() -> int:
+def poll_database(qkey: str = QUEUE_KEY) -> int:
     """Development only (no Redis): pick up queued jobs straight from the database every two seconds."""
     import time
     from .models import Job
     log.warning("REDIS_URL is not set: development mode, polling the database for queued jobs")
     with new_session() as db:
-        recover(db)
+        recover(db, qkey)
     from .gpu import start_sweeper
     start_sweeper(log=log.info)
     while not _stop:
         with new_session() as db:
-            ids = [j.id for j in db.query(Job).filter_by(status="queued").order_by(Job.id).limit(10)]
+            ids = [j.id for j in db.query(Job).filter_by(status="queued").order_by(Job.id).limit(50) if queue_key(j.kind) == qkey][:10]
         for job_id in ids:
             with new_session() as db:
                 job = run_job(db, job_id)
