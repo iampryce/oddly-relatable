@@ -532,7 +532,8 @@ class KitRenderTests(unittest.TestCase):
         b0, b1 = comp["kit_story"]["beats"][:2]
         self.assertEqual((b0["emphasis"], b0["sfx"], b0["eyes"], b0["intent"]), ("FIVE", "alarm", "other", "pleading"))
         self.assertAlmostEqual(b0["hold"], 0.4 * b0["dur"], places=2)
-        self.assertNotIn("secondary", b0)
+        self.assertEqual(b0["secondary"], "weight_shift")                                              # 'dance' was dropped; the studio adds the body action that fits a calm beat
+        self.assertIn("a body action (weight shift) was added", notes)
         self.assertNotIn("emphasis", b1)
         self.assertEqual(comp["kit_story"]["hook"], "ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT")
 

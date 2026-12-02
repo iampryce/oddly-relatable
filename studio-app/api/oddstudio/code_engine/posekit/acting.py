@@ -395,7 +395,7 @@ def fill_still(per: dict, fps: int, max_s: float = MAX_STILL_SECONDS) -> list:
     return added
 
 
-def apply_pose_bits(per: dict, kits: dict, gap: float = 26.0, union_max: float = 656.0) -> list:
+def apply_pose_bits(per: dict, kits: dict, gap: float = 30.0, union_max: float = 656.0) -> list:
     """Body poses for the bits: where a bit has a body pose (POSE_FOR) and the character's sheet has it, the frames of the bit show that pose
     (a hard cut with a small hop in and out); otherwise the bit stays face and body shift only (the fallback). Only characters standing on the floor
     change pose (a seated one has no such pose). Returns [{actor, bit, pose, start, end}]."""

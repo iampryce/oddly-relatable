@@ -431,7 +431,7 @@ def _hold_beats(story, name, first_dur, seated_poses=("sit", "type", "sit_edge")
 
 
 
-SPOT_GAP = 26.0                       # the air kept between two actors' boxes (more than the biggest idle / bit shift, so they never touch)
+SPOT_GAP = 30.0                       # the air kept between two actors' boxes (more than the biggest idle / bit shift, so they never touch)
 FRAME_MARGIN = 20.0
 
 
