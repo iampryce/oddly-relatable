@@ -1,5 +1,5 @@
 'use client';
-// Home (owner's UX standard, docs/UX-STANDARD.md): one chat-style input. An idea starts an Explainer Short at its story step; an
+// Home (owner's UX standard, docs/UX-STANDARD.md): one chat-style input. An idea starts an Explainer at its story step; an
 // attached recording starts a Remake Audio episode. Below it only the recent active videos, each with one plain status and
 // one Continue button. Old and empty items are hidden, never deleted.
 import Link from 'next/link';
@@ -48,7 +48,7 @@ function Row({item}: {item: HomeItem}) {
     </div>);
 }
 
-// The one input. Two paths, picked by the chips (or by what you do): an idea -> Explainer (its story step); a video or audio file -> Remake from video.
+// The one input. Two paths, picked by the chips (or by what you do): an idea -> Explainer (its story step); a video or audio file -> Voiced Skit (input: Remake from video). Names are locked in DECISIONS E-20.
 function Make() {
   const router = useRouter();
   const pick = useRef<HTMLInputElement>(null);
@@ -116,6 +116,7 @@ function Make() {
           style={{fontSize: 18, width: '100%'}} placeholder="Type an idea, e.g. people who save vs people who spend"
           onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && ready && !busy) make(); }} />
           : <div className="stack small">
+            <div className="muted">Voiced Skit · input: <b>Remake from video</b>. A Voiced Skit is a voiced video with lip-sync; starting it from a story idea is planned after the Explainer is finished.</div>
             {file ? <div className="spread"><span><b>{file.name}</b> <span className="muted">{(file.size / 1048576).toFixed(1)} MB</span></span>
               <button className="btn sm" onClick={() => { setFile(null); setRights(false); }}>Remove</button></div>
               : <button className="btn" onClick={() => pick.current?.click()}>Choose a video or audio file</button>}
@@ -135,7 +136,7 @@ function Make() {
           </div>}
         <div className="spread">
           <div role="radiogroup" aria-label="What to make" className="row" style={{gap: 8}}>
-            {([['explainer', 'Explainer'], ['remake', 'Remake from video']] as const).map(([v, l]) => (
+            {([['explainer', 'Explainer'], ['remake', 'Voiced Skit']] as const).map(([v, l]) => (
               <button key={v} type="button" role="radio" aria-checked={path === v} className={`btn sm${path === v ? ' primary' : ''}`} style={{borderRadius: 999}} onClick={() => choose(v)}>{l}</button>))}
           </div>
           <button className="btn primary" disabled={!ready || !!busy} onClick={make}>{busy ? 'Starting…' : path === 'remake' ? (notes && est?.configured ? `Generate · about ${money(est.usd)}` : 'Generate') : 'Make it'}</button>

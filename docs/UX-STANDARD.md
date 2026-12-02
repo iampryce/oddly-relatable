@@ -1,6 +1,6 @@
 # UX standard (owner, 2026-12-01)
 
-The rules every screen of the studio follows: Explainer Shorts, Remake Audio and any later studio (Cinematic, Kids). A new screen is
+The rules every screen of the studio follows: Explainer, Voiced Skit and any later studio (Cinematic, Kids). A new screen is
 not done until it passes this list.
 
 1. **Chat-first.** Every studio and flow starts with one input, "What do you want to make?". The idea text or an attached file decides the
@@ -22,8 +22,8 @@ not done until it passes this list.
 ## Home page (first application)
 
 - One chat-style input, "What's your next video about?" with a **Make it** button, and "Attach a recording instead (Remake Audio)".
-- Typing an idea creates a new Explainer Short with the idea filled in and goes straight to its story step; attaching a recording
+- Typing an idea creates a new Explainer with the idea filled in and goes straight to its story step; attaching a recording
   starts a Remake Audio episode.
 - Below it: the last 6 recent videos with a plain status and a Continue button.
-- The narrated-short flow is removed from the UI (routes redirect Home); its data stays in the database. Empty/old items are hidden, never deleted. Menu: Home, Library, Settings. Home has two paths (chips): Explainer, Remake from video.
+- The narrated-short flow is removed from the UI (routes redirect Home); its data stays in the database. Empty/old items are hidden, never deleted. Menu: Home, Library, Settings. Home has two paths (chips): Explainer, Voiced Skit (input: Remake from video). Names locked in DECISIONS E-20.
 - Menu: Home, Library (characters, sets, music), Archive, Settings (Chat lives inside Library or Settings).

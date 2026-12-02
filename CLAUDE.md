@@ -16,9 +16,9 @@ Updated 2026-11-28. Longer detail lives in the docs linked in section 5; this fi
 - One dashboard with a studio switcher and a shared core. Three studios:
   1. **Stick Man Studio** (active), 2. **Cinematic Studio** (locked), 3. **Kids Stories Studio** (locked).
 - The other two stay locked until Stick Man Studio passes these gates:
-  (1) one finished 30 s Explainer Short approved; (2) one finished Remake Audio short approved;
+  (1) one finished 30 s Explainer approved; (2) one finished Voiced Skit approved;
   (3) animation engine chosen with real costs known; (4) licences checked and a variety guard in place.
-- Stick Man Studio has two paths: **Explainer Shorts** (narrated, with action acting) and **Remake Audio** (talking,
+- Stick Man Studio has two paths: **Explainer** (silent: music, captions, acting) and **Voiced Skit** (voiced, lip-sync; Remake from video is one of its inputs) (talking,
   lip-sync). Both use the code-drawn sets and locked character masters.
 - Goal: solve acting, lip-sync and character drift. Do not start the next studio before that is achieved.
 
@@ -40,7 +40,7 @@ named in ODD_ENGINES_ENABLED), Kling 2.6 (existing fal route, wrapped), Pollo Wa
 no key, terms unknown), fal stub. Migration **0018** (asset provenance + parent link, no pose dimension) is applied in
 production. Studio switcher live. `categories.py` reconciled with `capabilities.py` (test).
 
-**Explainer Shorts = CODE ENGINE (DECISIONS E-1..E-13), idea-driven:** idea -> ChatGPT prompt (dashboard, Copy) ->
+**Explainer = CODE ENGINE (DECISIONS E-1..E-13), idea-driven:** idea -> ChatGPT prompt (dashboard, Copy) ->
 story JSON with NEW character specs and a style per short -> compile (plain code, no paid call; unknown things are
 FLAGGED, never guessed) -> stills -> render ($0, worker job `code_render`) -> Try music -> approve -> export (job
 `explainer_export`: -15 LUFS mix, thumbnail, caption). Package `studio-app/api/oddstudio/code_engine/`: characters.py
@@ -49,7 +49,7 @@ actions.py (action registry + emotions), compiler.py (story schema v1), scene.py
 ready; cutout_ai planned; ai_video = engine layer), music.py (licence rules), routes.py + explainer.py (API),
 stories/video1_perfectionist.py (hand-keyed v6 port = pixel regression: 768/768 frames identical to render_set.py B),
 stories/json/video1_perfectionist.json (Video 1 as story JSON). Migration **0019** (explainer_shorts, saved_characters,
-music_tracks, music_usage). Dashboard: Explainer Shorts (top bar), /explainer/[id] flow, /explainer/library (sets,
+music_tracks, music_usage). Dashboard: Explainer (top bar), /explainer/[id] flow, /explainer/library (sets,
 characters, music, prompt template). Poppins Bold in the image; weekly maintenance cron runs with --apply.
 **Owner tests everything in the dashboard** (no CLI-only features; each milestone report lists the clicks and a
 non-Video-1 test idea). Plan: `studio-work/stick-man/explainer-shorts/video1-perfectionist/code-engine/BUILD_PLAN.md`.
@@ -88,7 +88,7 @@ redrawn in this style (not done; Video 1 stays as published). WaveSpeed art goes
 **UX rule (owner 2026-12-01): every screen of every studio follows `docs/UX-STANDARD.md`** (chat-first input, one step at a time, one
 plain status and one Continue button per item, no internal terms on screen, prices on buttons, clean lists with an Archive, menu =
 Home / Library / Archive / Settings, errors that say the fix, same components everywhere, mobile-friendly, screenshots to the owner
-BEFORE deploying any new or changed screen). Not yet applied: the new Home page and Explainer Shorts screens (next after the cap-stickman review).
+BEFORE deploying any new or changed screen). Not yet applied: the new Home page and Explainer screens (next after the cap-stickman review).
 
 **Video 1 (owner 2026-12-01): no remake.** Its old files are reference only (`studio-work/_archive/video1-reference/`; the pixel-identical test story
 stays in `code_engine/stories/` with `"style_lock": null`). The first video is a brand-new story made through the dashboard once the

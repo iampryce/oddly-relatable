@@ -1,5 +1,5 @@
 'use client';
-// Explainer Shorts (code engine): every short starts from an idea. ChatGPT designs the story, the characters and the
+// Explainers (code engine): every short starts from an idea. ChatGPT designs the story, the characters and the
 // style for it; the code engine renders it for $0. The library (sets, characters, music, the ChatGPT prompt template)
 // is one click away.
 import Link from 'next/link';
@@ -23,7 +23,7 @@ export default function ExplainerList() {
   };
   return (
     <>
-      <div className="spread"><h1>Explainer Shorts</h1><Link className="btn" href="/explainer/library">Library: sets, characters, music, prompt</Link></div>
+      <div className="spread"><h1>Explainers</h1><Link className="btn" href="/explainer/library">Library: sets, characters, music, prompt</Link></div>
       <p className="sub">Type an idea. The dashboard writes the ChatGPT prompt; ChatGPT designs the story, the characters and the style;
         the code engine renders it on the studio's computer for $0.</p>
       <div className="card stack">

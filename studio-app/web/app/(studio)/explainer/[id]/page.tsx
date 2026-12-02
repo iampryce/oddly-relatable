@@ -1,5 +1,5 @@
 'use client';
-// One Explainer Short: the idea, then the pose-sheet renderer (one path: copy the prompt, paste the answer, cast, music, preview, approve).
+// One Explainer: the idea, then the pose-sheet renderer (one path: copy the prompt, paste the answer, cast, music, preview, approve).
 // The older story-review / cast / stills / render steps are no longer shown; their data stays on the short, nothing is deleted.
 import Link from 'next/link';
 import {useParams, useSearchParams} from 'next/navigation';
@@ -18,10 +18,10 @@ export default function ExplainerShortPage() {
   const load = useCallback(async () => { const v = await api<Short>(`/explainer/shorts/${id}`); setS(v); return v; }, [id]);
   useEffect(() => { load().then(v => setIdea(v.idea)).catch(e => setError(e.message)); }, [load]);
   if (!s) return <>
-    <div className="spread"><h1>Explainer short</h1><Link href="/explainer" className="btn sm">All shorts</Link></div>
+    <div className="spread"><h1>Explainer</h1><Link href="/explainer" className="btn sm">All Explainers</Link></div>
     <ErrorBox error={error} />{error ? <p className="muted">This short could not be opened. Go back to the list and open it again, or start a new one.</p> : <p className="muted">Loading…</p>}</>;
   return <>
-    <div className="spread"><h1>{s.title}</h1><Link href="/explainer" className="btn sm">All shorts</Link></div>
+    <div className="spread"><h1>{s.title}</h1><Link href="/explainer" className="btn sm">All Explainers</Link></div>
     <p className="sub"><span className="badge">{STATUS_LABEL[s.status] || s.status}</span>{s.seconds ? <> · {fmtSeconds(s.seconds)}</> : null}</p>
     <ErrorBox error={error} />
     <div className="stack">

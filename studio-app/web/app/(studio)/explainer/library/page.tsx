@@ -1,5 +1,5 @@
 'use client';
-// The Explainer Shorts library: Sets (drawn sets and uploaded backgrounds, each with a preview), Characters (name + one look line,
+// The Explainer library: Sets (drawn sets and uploaded backgrounds, each with a preview), Characters (name + one look line,
 // pose sheet made once with the price shown, review, approve; archived ones are hidden, not deleted), Music (manual upload with the
 // licence rules) and the ChatGPT prompt template.
 import Link from 'next/link';
@@ -22,7 +22,7 @@ function Library() {
   const [tab, setTab] = useState<string>(q.get('tab') || 'characters');
   return (
     <>
-      <div className="spread"><h1>Library</h1><span className="row small"><Link className="btn sm" href="/explainer">All shorts</Link></span></div>
+      <div className="spread"><h1>Library</h1><span className="row small"><Link className="btn sm" href="/explainer">All Explainers</Link></span></div>
       <div className="tabs">{TABS.map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}</div>
       {tab === 'sets' ? <Sets /> : tab === 'characters' ? <Characters /> : <Music />}
     </>

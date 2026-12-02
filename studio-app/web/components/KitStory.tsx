@@ -190,7 +190,7 @@ export function KitStory({idea, intake, shortId, channel, onApproved}: {idea: st
         <div style={{marginTop: 8}}><a className="btn sm" href={render!.url!} download={render!.file_name || undefined}>Download the video</a></div></div>
         : <div className="row"><button className="btn primary" onClick={approve}>Approve</button>
           <button className="btn" onClick={() => setRedoing(!redoing)}>Redo</button>
-          <span className="small muted">Approve saves it to All shorts. Redo asks ChatGPT for a changed story.</span></div>}
+          <span className="small muted">Approve saves it to All Explainers. Redo asks ChatGPT for a changed story.</span></div>}
       {approvedAt ? <div className="row"><button className="btn sm" onClick={() => setRedoing(!redoing)}>Redo it anyway</button></div> : null}
       {redoing ? <div className="stack"><label className="field small"><b>What should change?</b>
         <textarea value={change} onChange={e => setChange(e.target.value)} placeholder="e.g. make the ending funnier, Mia sits earlier" style={{minHeight: 70}} /></label>

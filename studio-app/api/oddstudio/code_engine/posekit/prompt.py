@@ -60,7 +60,8 @@ ACTING (all of these are optional; use them, they make the video feel alive):
   characters then react silently (wince, raised eyebrows, head tilt, glance away, phone shake): do not write their reactions yourself.
 - "hold": 0.3 to 0.8 seconds the final pose stays perfectly still at the end of the beat so the beat lands (never more than 40 % of the beat).
 - "eyes": where the character looks: {", ".join(acting.EYES_NAMES)} ("other" = at the other character).
-- "secondary": one small extra action late in the beat: {", ".join(acting.SECONDARY)}.
+- "secondary": one small BODY action late in the beat: {", ".join(acting.SECONDARY)}. Every beat should move the body (a different pose, or a secondary); if you leave it out
+  and the pose does not change, the studio adds one that fits the emotion.
 - "sfx": a sound effect for the beat, at most 3 in the whole video, chosen from:
 {sfx}
 - TIMING: "seconds" is at least the caption's words divided by 3, plus 0.2; the first beat at least 1.5 seconds; the last beat (the punchline) 2 to 3.5 seconds.

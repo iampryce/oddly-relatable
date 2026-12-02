@@ -35,7 +35,9 @@ POP_FRAMES = 4                         # caption chunk pop-in: a 4-frame scale b
 EYES = {"camera": (0.0, 0.0), "left": (-2.3, 0.0), "right": (2.3, 0.0), "up": (0.0, -2.1), "down": (0.0, 2.3)}      # gaze units (x 2.5 px)
 EYES_NAMES = list(EYES) + ["other", "away"]
 SECONDARY = {"sigh": "a slow breath out: the shoulders drop, the eyes tire", "fidget": "a small shift of weight and a glance around",
-             "nod": "two small nods", "weight_shift": "shifts the weight from one side to the other"}
+             "nod": "two small nods", "weight_shift": "shifts the weight from one side to the other",
+             "lean_in": "leans toward the other character (pressing a point, anger, interest)", "recoil": "jerks back (surprise, disgust)",
+             "bounce": "a small excited bounce (joy, relief)"}
 SFX = {"alarm": "an alarm clock beeping", "ding": "a bright notification ding", "thud": "something heavy dropping", "whoosh": "a fast movement",
        "pop": "a small pop (an idea, a reveal)", "buzz": "a phone buzzing", "sigh": "a tired breath", "tada": "a short win jingle"}
 REACTION_BITS = {"wince": "flinches back from what was said", "eyebrow_raise": "eyebrows shoot up (surprise, interest)",
@@ -115,6 +117,22 @@ def emphasis_frame(text: str, seconds: float, fps: int, emphasis: str | None) ->
     return None
 
 
+def beat_chunks(b: dict, span_frames: int, fps: int) -> list:
+    """The caption chunks of a beat over `span_frames` frames, honouring the beat's `lead` (seconds before its text starts: the first beat of a story with
+    a hook waits for the hook bubble to leave, since the hook and the caption cannot both fit above the characters)."""
+    lead = round(float(b.get("lead") or 0.0) * fps)
+    ch = chunks(b.get("text", ""), max(1, span_frames - lead) / fps, fps, b.get("emphasis"))
+    return [dict(c, start_f=c["start_f"] + lead, end_f=c["end_f"] + lead) for c in ch]
+
+
+def beat_emphasis_frame(b: dict, span_frames: int, fps: int):
+    """Frames from the beat's start to the chunk that pops in its emphasis word (None without one), lead included."""
+    for c in beat_chunks(b, span_frames, fps):
+        if c["emph"] is not None:
+            return c["start_f"]
+    return None
+
+
 def min_beat_seconds(text: str) -> float:
     """A beat lasts at least as long as its caption takes to read (about 3 words a second, and not under 0.8 s)."""
     return max(0.8, round(reading_seconds(text) + 0.2, 2)) if _words(text) else 0.8
@@ -130,7 +148,8 @@ def _env(i: int, n: int) -> float:
 
 def bit_frames(name: str, fps: int) -> int:
     return {"wince": round(0.55 * fps), "eyebrow_raise": round(0.6 * fps), "head_tilt": round(0.8 * fps), "glance_away": round(0.8 * fps),
-            "phone_shake": round(0.5 * fps), "sigh": round(1.0 * fps), "fidget": round(0.8 * fps), "nod": round(0.6 * fps), "weight_shift": round(1.0 * fps)}[name]
+            "phone_shake": round(0.5 * fps), "sigh": round(1.0 * fps), "fidget": round(0.8 * fps), "nod": round(0.6 * fps), "weight_shift": round(1.0 * fps),
+            "lean_in": round(0.8 * fps), "recoil": round(0.5 * fps), "bounce": round(0.6 * fps)}[name]
 
 
 def bit_pose(name: str, i: int, n: int, toward: int, yaw_toward: str) -> dict:
@@ -154,6 +173,12 @@ def bit_pose(name: str, i: int, n: int, toward: int, yaw_toward: str) -> dict:
         return {"dx": 3 * math.sin(2 * math.pi * i / max(1, n)), "gaze": (toward * 2.0 * math.sin(math.pi * i / max(1, n)), 0.0)}
     if name == "nod":
         return {"dy": 4 * abs(math.sin(2 * math.pi * i / max(1, n)))}
+    if name == "lean_in":
+        return {"dx": toward * 14 * e, "dy": 5 * e, "head": yaw_toward if e > 0.3 else None, "brow": 3 * e}
+    if name == "recoil":
+        return {"dx": -toward * 16 * e, "dy": -3 * e, "brow": 8 * e, "head": away if e > 0.4 else None}
+    if name == "bounce":
+        return {"dy": -11 * abs(math.sin(2 * math.pi * i / max(1, n))), "brow": 4 * e}
     if name == "weight_shift":
         return {"dx": toward * 8 * math.sin(math.pi * i / max(1, n - 1)) ** 2, "dy": 2 * e, "gaze": (toward * 0.8 * e, 0.0)}
     raise KeyError(name)
@@ -195,7 +220,7 @@ def caption_track(states: list, beats: list, fps: int) -> list:
     out = [None] * len(states)
     for bi, (a, z) in beat_spans(states).items():
         b = beats[min(bi, len(beats) - 1)]
-        for c in chunks(b.get("text", ""), (z - a) / fps, fps, b.get("emphasis")):
+        for c in beat_chunks(b, z - a, fps):
             for f in range(a + c["start_f"], min(z, a + c["end_f"])):
                 out[f] = {"words": c["words"], "emph": c["emph"], "age": f - (a + c["start_f"])}
     return out
@@ -216,7 +241,7 @@ def sfx_events(states: list, beats: list, fps: int) -> list:
         b = beats[min(bi, len(beats) - 1)]
         if not b.get("sfx"):
             continue
-        ef = emphasis_frame(b.get("text", ""), (z - a) / fps, fps, b.get("emphasis"))
+        ef = beat_emphasis_frame(b, z - a, fps)
         ev.append({"name": b["sfx"], "t": round((a + (ef or 0)) / fps, 3), "beat": bi})
     return sorted(ev, key=lambda e: e["t"])
 
@@ -294,7 +319,7 @@ def apply_reactions(per: dict, beats: list, fps: int) -> list:
         speaker = b.get("who", actors[0])
         if speaker not in per or not b.get("text") or z - a < 6:
             continue
-        ef = emphasis_frame(b.get("text", ""), (z - a) / fps, fps, b.get("emphasis"))
+        ef = beat_emphasis_frame(b, z - a, fps)
         if ef is None:
             ef = min(round(0.4 * (z - a)), z - a - 1)
         delay = REACTION_DELAY[0] + (bi % (REACTION_DELAY[1] - REACTION_DELAY[0] + 1))
@@ -317,6 +342,13 @@ def apply_reactions(per: dict, beats: list, fps: int) -> list:
     return out
 
 
+BODY_BITS = ("weight_shift", "lean_in", "recoil", "bounce", "fidget", "sigh", "nod")      # bits that move the body (not only the face)
+# the face-only fallback of a bit has a BODY POSE when the character's sheet has it (the extra acting poses; the 18 standard poses already hold think, sigh and shrug)
+POSE_FOR = {"head_tilt": "think", "wince": "flinch", "recoil": "flinch", "sigh": "sigh", "lean_in": "lean_forward", "shrug": "shrug", "glance_away": None,
+            "eyebrow_raise": None, "phone_shake": None, "fidget": None, "nod": None, "weight_shift": None, "bounce": None}
+BIT_POSES = sorted({p for p in POSE_FOR.values() if p} | {"facepalm", "arms_crossed", "reach", "slump"})
+EMOTION_BODY = {"angry": "lean_in", "frustrated": "lean_in", "surprised": "recoil", "happy": "bounce", "proud": "bounce", "sad": "sigh", "tired": "sigh",
+                "unsure": "weight_shift", "calm": "weight_shift"}
 MAX_STILL_SECONDS = 3.0
 _STILL_BITS = {"sit": ("weight_shift", "nod", "head_tilt", "fidget"), "type": ("nod", "weight_shift", "head_tilt", "fidget"), "stand": ("weight_shift", "fidget", "head_tilt", "nod")}
 
@@ -361,3 +393,93 @@ def fill_still(per: dict, fps: int, max_s: float = MAX_STILL_SECONDS) -> list:
                 continue
             i += 1
     return added
+
+
+def apply_pose_bits(per: dict, kits: dict, gap: float = 26.0, union_max: float = 656.0) -> list:
+    """Body poses for the bits: where a bit has a body pose (POSE_FOR) and the character's sheet has it, the frames of the bit show that pose
+    (a hard cut with a small hop in and out); otherwise the bit stays face and body shift only (the fallback). Only characters standing on the floor
+    change pose (a seated one has no such pose). Returns [{actor, bit, pose, start, end}]."""
+    from . import rules
+    out = []
+    for name, sts in per.items():
+        kit = kits[name]
+        A = kit.anchors
+        i = 0
+        while i < len(sts):
+            bit = sts[i].get("bit")
+            pose = POSE_FOR.get(bit) if bit else None
+            st0 = sts[i]
+            if not pose or pose not in kit.man or st0.get("mode") != "floor" or st0.get("walk") or st0.get("jump") or pose == st0["pose"]:
+                i += 1
+                continue
+            j = i
+            while j < len(sts) and sts[j].get("bit") == bit and sts[j]["pose"] == st0["pose"] and sts[j].get("beat") == st0.get("beat"):
+                j += 1
+            nat = kit.man[pose].get("native_facing", "front")
+            flip = kit.flip_for(pose, rules.default_facing(pose, nat, None, A))
+            sc = st0.get("scale", 1.0)
+            y_floor = A["stand_spot"][1]
+            ok = True                                          # the body pose must keep the layout rules at every frame: inside the set, clear of the others, still one screen
+            for k in range(i, j):
+                trial = dict(sts[k], pose=pose, flip=flip, org=kit.origin_floor(pose, flip, sts[k]["cx"], y_floor, sc))
+                bx = kit.state_boxes(trial)["full"]
+                others = [kits[o].state_boxes(per[o][k])["full"] for o in per if o != name and per[o][k].get("alpha", 1.0) > 0.5]
+                if bx[0] < 12 or bx[2] > kit.back.width - 12:
+                    ok = False
+                for ob in others:
+                    if not (bx[2] + gap <= ob[0] or ob[2] + gap <= bx[0]):
+                        ok = False
+                    if max(bx[2], ob[2]) - min(bx[0], ob[0]) > union_max:
+                        ok = False
+            if not ok:
+                i = j
+                continue
+            base = {"pose": st0["pose"], "flip": st0["flip"], "org": st0["org"], "scale": sc, "mode": "floor"}
+            for k in range(i, j):
+                s = sts[k]
+                s["pose"], s["flip"] = pose, flip
+                s["org"] = kit.origin_floor(pose, flip, s["cx"], y_floor, sc)
+                if k - i < 3:
+                    s["from"], s["blend"], s["hard"] = base, (k - i + 1) / 4.0, True
+            if j < len(sts) and sts[j]["pose"] == base["pose"] and not sts[j].get("from"):
+                for k in range(j, min(j + 3, len(sts))):
+                    if sts[k]["pose"] == base["pose"]:
+                        sts[k]["from"], sts[k]["blend"], sts[k]["hard"] = {"pose": pose, "flip": flip, "org": sts[j - 1]["org"], "scale": sc, "mode": "floor"}, (k - j + 1) / 4.0, True
+            out.append({"actor": name, "bit": bit, "pose": pose, "start": i, "end": j})
+            i = j
+    return out
+
+
+ZOOM_PUNCH = 1.06                      # the punch-in on an emphasis word
+ZOOM_PUSH = 1.04                       # the slow push on a hold longer than 2 s
+PUSH_AFTER_FRAMES = 48
+
+
+def zoom_track(per: dict, beats: list, fps: int) -> list:
+    """Per frame the zoom factor (>= 1): a PUNCH-IN on every emphasis word (up over 3 frames, back over 7) and a SLOW PUSH while the picture has been
+    still for more than 2 seconds (up to ZOOM_PUSH over the rest of the stillness, released in 6 frames when something moves). The renderer caps it so
+    nobody is ever cropped."""
+    ref = per[next(iter(per))]
+    n = len(ref)
+    z = [1.0] * n
+    for bi, (a, e) in beat_spans(ref).items():
+        b = beats[min(bi, len(beats) - 1)]
+        ef = beat_emphasis_frame(b, e - a, fps) if b.get("emphasis") else None
+        if ef is None:
+            continue
+        for k in range(10):
+            f = a + ef + k
+            if f < n:
+                p = (k + 1) / 3.0 if k < 3 else max(0.0, 1.0 - (k - 2) / 7.0)
+                p = min(1.0, p)
+                z[f] = max(z[f], 1.0 + (ZOOM_PUNCH - 1.0) * (1 - (1 - p) ** 2))
+    still = 0
+    for i in range(n):
+        if any(moves(sts, i) for sts in per.values()):
+            still = 0
+        else:
+            still += 1
+        if still > PUSH_AFTER_FRAMES:
+            p = min(1.0, (still - PUSH_AFTER_FRAMES) / (3.0 * fps))
+            z[i] = max(z[i], 1.0 + (ZOOM_PUSH - 1.0) * p * p * (3 - 2 * p))
+    return z

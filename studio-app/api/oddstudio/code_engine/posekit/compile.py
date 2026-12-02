@@ -269,7 +269,13 @@ def compile_kit_story(story: dict, manifests, fps: int = 24, choices: dict | Non
         if dur < floor - 1e-6:
             notes.append(f"beat {bi + 1}: lengthened from {dur:g} to {min(6.0, floor):g} s ({'so the caption can be read' if floor == acting.min_beat_seconds(text) else 'timing rule'})")
             dur = min(6.0, floor)
+        if bi == 0 and story.get("hook") and text:                              # the hook bubble shows for the first 2 s: the first caption starts after it
+            kb["lead"] = acting.HOOK_SECONDS
+            if dur < acting.HOOK_SECONDS + min(floor, acting.min_beat_seconds(text)) - 1e-6:
+                notes.append(f"beat 1: lengthened to {min(6.0, acting.HOOK_SECONDS + acting.min_beat_seconds(text)):g} s so its caption can start after the hook bubble")
+                dur = min(6.0, acting.HOOK_SECONDS + acting.min_beat_seconds(text))
         kb["dur"] = round(dur, 3)
+        kb["src"] = bi
         _acting_fields(kb, b, bi, text, flags, notes)
         for k in ("facing", "look"):
             if b.get(k):
@@ -302,6 +308,14 @@ def compile_kit_story(story: dict, manifests, fps: int = 24, choices: dict | Non
             kb["dur"] = round(max(0.5, kb["dur"] - 0.5), 3)
             notes.append(f"beat {bi + 1}: a short sit-down was added before typing")
         kit_beats.append(kb)
+    prev_pose = {}                                                          # every beat has a visible BODY action (a pose change, a step, or a body bit), not only a face change
+    for kb in kit_beats:
+        who, pose = kb.get("who"), kb.get("pose")
+        moved = kb["do"] in ("walk", "jump") or (who in prev_pose and prev_pose[who] != pose)
+        if not moved and not kb.get("secondary") and "src" in kb:
+            kb["secondary"] = acting.EMOTION_BODY.get(kb["face"], "weight_shift")
+            notes.append(f"beat {kb['src'] + 1}: a body action ({kb['secondary'].replace('_', ' ')}) was added: the pose does not change here")
+        prev_pose[who] = pose
     seconds = round(sum(b["dur"] for b in kit_beats), 3)
     if kit_beats:
         kit_beats[-1]["dur"] = "rest"

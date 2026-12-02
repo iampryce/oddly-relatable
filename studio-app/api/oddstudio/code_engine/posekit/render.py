@@ -449,7 +449,8 @@ def _interval(kit, b, x, sc0, ysp):
         sc = sc0
         org = kit.origin_floor(pose, flip, x, ysp, sc)
     xa, xb = kit.pt(pose, (bb[0], 0), flip, sc)[0], kit.pt(pose, (bb[2], 0), flip, sc)[0]
-    return org[0] + min(xa, xb), org[0] + max(xa, xb)
+    lo, hi = org[0] + min(xa, xb), org[0] + max(xa, xb)
+    return lo, hi
 
 
 def solve_spots(story, kits, beats_by, walk_s):
@@ -611,7 +612,7 @@ def plan_multi(story, kits):
     return per, notes
 
 
-def _acting_layer(per, story, fps):
+def _acting_layer(per, story, fps, kits=None):
     """The acting layer on per-actor state lists (acting.py): idle life, the beats' eyes and secondary actions, then the silent listener reactions.
     Returns the reactions as data (for the notes and the tests)."""
     beats = story["beats"]
@@ -625,6 +626,9 @@ def _acting_layer(per, story, fps):
         acting.apply_beat_acting(per[name], beats, fps, who=name if len(actors) > 1 else None, others_x=other_x(name) if len(actors) > 1 else None)
     reactions = acting.apply_reactions(per, beats, fps)
     acting.fill_still(per, fps)                                    # no pose is held still for much more than 3 s
+    if kits:
+        story.setdefault("_pose_bits", [])
+        story["_pose_bits"] = acting.apply_pose_bits(per, kits)    # a bit with a body pose (and a sheet that has it) shows that pose; else it stays a face/body-shift bit
     return reactions
 
 
@@ -637,7 +641,8 @@ def scene_plan(story, kits):
     n = len(per[actors[0]])
     beats = story["beats"]
     fps = story["fps"]
-    notes["reactions"] = _acting_layer(per, story, fps)
+    notes["reactions"] = _acting_layer(per, story, fps, kits)
+    notes["pose_bits"] = story.get("_pose_bits", [])
     screen_w, set_w = kits[actors[0]].vig.width, kits[actors[0]].back.width
     who_acts = [beats[min(per[actors[0]][i]["beat"], len(beats) - 1)].get("who", actors[0]) for i in range(n)]
     synth, ext = [], []
@@ -660,11 +665,55 @@ def scene_plan(story, kits):
     return per, notes, [s["cam"] for s in synth]
 
 
+
+ZOOM_FOCUS_Y = 700.0                   # the zoom pivots at this height (between the heads and the feet): heads and feet move the least
+
+
+def zoom_image(img, s, fx, fy=ZOOM_FOCUS_Y):
+    """Zoom a finished scene picture by s about (fx, fy) (the picture keeps its size)."""
+    if s <= 1.0005:
+        return img
+    W, H = img.size
+    box = (fx - fx / s, fy - fy / s, fx + (W - fx) / s, fy + (H - fy) / s)
+    return img.resize((W, H), Image.BICUBIC, box=box)
+
+
+def safe_zoom(L, R, top, bottom, W, H, fx, fy=ZOOM_FOCUS_Y, cap=acting.ZOOM_PUNCH):
+    """The biggest zoom that keeps every actor box (screen px: x from L to R, y from top to bottom) inside the frame and the feet out of the bottom 18 %."""
+    s = cap
+    if L < fx:
+        s = min(s, fx / max(1e-6, fx - L))
+    if R > fx:
+        s = min(s, (W - fx) / max(1e-6, R - fx))
+    if top < fy:
+        s = min(s, fy / max(1e-6, fy - top))
+    if bottom > fy:
+        s = min(s, (H * 0.84 - fy) / max(1e-6, bottom - fy))
+    return max(1.0, s * 0.995)
+
+
+def zoomed_top(top, H=1280):
+    """Where the highest actor box ends up at the biggest zoom (the caption band is computed from this)."""
+    return ZOOM_FOCUS_Y + (top - ZOOM_FOCUS_Y) * acting.ZOOM_PUNCH
+
+
 def _draw_alpha(kit, canvas, st, cam):
     a = st.get("alpha", 1.0)
     if a >= 1.0:
         return kit.draw_actor(canvas, st, cam)
     return canvas if a <= 0.0 else Image.blend(canvas, kit.draw_actor(canvas, st, cam), a)
+
+
+def beat_tops(per, kits, beats, actors):
+    """{beat: the highest actor box top (zoomed) during that beat}: the caption of a beat is placed under this, so it is as large as the free room allows."""
+    from collections import defaultdict
+    best = defaultdict(lambda: 1e9)
+    ref = per[actors[0]]
+    for i, st in enumerate(ref):
+        for a in actors:
+            if per[a][i].get("alpha", 1.0) > 0.5:
+                best[st["beat"]] = min(best[st["beat"]], kits[a].state_boxes(per[a][i])["full"][1])
+    return {b: zoomed_top(v) for b, v in best.items()}
 
 
 def caption_band(boxes_top: float, H: int, hook_active: bool) -> tuple:
@@ -689,8 +738,11 @@ def render_multi(story, out, kits, progress=None):
     notes["sfx"] = acting.sfx_events(per[actors[0]], beats, fps)
     base = kits[actors[0]]
     H = base.back.height
-    top_of_actors = min(kits[a].state_boxes(per[a][i])["full"][1] for a in actors for i in range(n) if per[a][i].get("alpha", 1.0) > 0.5)
-    notes["caption_band"] = [round(top_of_actors, 1)]
+    tops = beat_tops(per, kits, beats, actors)
+    notes["caption_band"] = {int(k): round(v, 1) for k, v in tops.items()}
+    zooms = acting.zoom_track(per, beats, fps)
+    W = base.vig.width
+    notes["zoom_max"] = 1.0
     for i in range(n):
         sts = []
         for k, name in enumerate(actors):
@@ -700,7 +752,12 @@ def render_multi(story, out, kits, progress=None):
             st["blink"] = any(abs(i / fps - b - 0.25 * k) < 1.5 / fps for b in blinks)       # actors do not blink in lockstep
             sts.append((kits[name], st))
         img = base.draw_scene(sts)
-        band = caption_band(top_of_actors, H, hooks[i] is not None)
+        vis = [kits[a].state_boxes(per[a][i])["full"] for a in actors if per[a][i].get("alpha", 1.0) > 0.5]
+        L, R = min(b[0] for b in vis) - cams[i], max(b[2] for b in vis) - cams[i]
+        zs = min(zooms[i], safe_zoom(L, R, min(b[1] for b in vis), max(b[3] for b in vis), W, H, (L + R) / 2))
+        notes["zoom_max"] = max(notes["zoom_max"], zs)
+        img = zoom_image(img, zs, (L + R) / 2)                       # punch-in on emphasis words, slow push on stillness (capped so nobody is cropped)
+        band = caption_band(tops[per[actors[0]][i]["beat"]], H, hooks[i] is not None)
         img = captions.overlay(img, caps[i], hooks[i], story.get("hook"), round(acting.HOOK_SECONDS * fps), band)
         img.save(out / f"{i + 1:04d}.png")
         if progress and i % 12 == 0:
@@ -723,11 +780,13 @@ def render_frames(story, out, kit=None, progress=None):
     fps = story["fps"]
     blinks = story["blinks"]
     changes = sorted(story.get("face_changes", []), key=lambda c: c["t"])
-    notes["reactions"] = _acting_layer({"main": states}, story, fps)
+    notes["reactions"] = _acting_layer({"main": states}, story, fps, {"main": kit})
+    notes["pose_bits"] = story.get("_pose_bits", [])
     caps = acting.caption_track(states, story["beats"], fps)
     hooks = acting.hook_track(len(states), fps, story.get("hook"))
     notes["sfx"] = acting.sfx_events(states, story["beats"], fps)
-    top_of_actors = min(kit.state_boxes(st)["full"][1] for st in states)
+    top_of_actors = zoomed_top(min(kit.state_boxes(st)["full"][1] for st in states))
+    zooms = acting.zoom_track({"main": states}, story["beats"], fps)
     for i, st in enumerate(states):
         t = i / fps
         expr = st["face"]
@@ -736,7 +795,12 @@ def render_frames(story, out, kit=None, progress=None):
                 expr = c["face"]
         st["expr"] = expr
         st["blink"] = any(abs(t - b) < 1.5 / fps for b in blinks)
-        img = captions.overlay(kit.draw(st), caps[i], hooks[i], story.get("hook"), round(acting.HOOK_SECONDS * fps),
+        bx = kit.state_boxes(st)["full"]
+        W = kit.vig.width
+        cx0 = st.get("cam", 0.0)
+        L, R = bx[0] - cx0, bx[2] - cx0
+        zs = min(zooms[i], safe_zoom(L, R, bx[1], bx[3], W, kit.back.height, (L + R) / 2))
+        img = captions.overlay(zoom_image(kit.draw(st), zs, (L + R) / 2), caps[i], hooks[i], story.get("hook"), round(acting.HOOK_SECONDS * fps),
                                caption_band(top_of_actors, kit.back.height, hooks[i] is not None))
         img.save(out / f"{i + 1:04d}.png")
         if progress and i % 12 == 0:

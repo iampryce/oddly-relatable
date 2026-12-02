@@ -1,4 +1,4 @@
-// The pose-sheet renderer inside an Explainer Short: ONE copy (the prompt built from the character's approved poses) and ONE paste (ChatGPT's answer,
+// The pose-sheet renderer inside an Explainer: ONE copy (the prompt built from the character's approved poses) and ONE paste (ChatGPT's answer,
 // checked on the spot). What the screen says at each step, in plain words (owner's UX standard: one status, one main button).
 export type KitCharacter = {id: number; name: string; poses: string[]; pose_count?: number; identity: string | null};
 export type KitFlag = {where: string; message: string};
@@ -38,7 +38,7 @@ export function pickTrack(tracks: MusicTrack[], mood: string | null | undefined,
   return ordered.find(t => !skip.includes(t.id)) ?? ordered[0] ?? null;
 }
 
-export const APPROVED_NOTE = 'Approved and saved to All shorts. Nothing is posted automatically: posting to YouTube, TikTok and Facebook is not connected yet, so download the video and post it by hand.';
+export const APPROVED_NOTE = 'Approved and saved to All Explainers. Nothing is posted automatically: posting to YouTube, TikTok and Facebook is not connected yet, so download the video and post it by hand.';
 
 // The one status line under the paste box.
 export function checkStatus(c: KitCheck | null): string {

@@ -8,9 +8,9 @@ export type HomeItem = {
 
 const DAY = 86400000;
 export const RECENT = 6;
-export const KIND_LABEL: Record<HomeItem['kind'], string> = {explainer: 'Explainer', remake: 'Remake from video'};
+export const KIND_LABEL: Record<HomeItem['kind'], string> = {explainer: 'Explainer', remake: 'Voiced Skit'};
 
-// An Explainer Short's plain status (the list API gives its status word).
+// An Explainer's plain status (the list API gives its status word).
 export function explainerStatus(status: string): {tone: Tone; text: string} {
   switch (status) {
     case 'idea': return {tone: 'warn', text: 'Waiting for you: paste the story from ChatGPT'};

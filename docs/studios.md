@@ -42,7 +42,7 @@ cast and sets in `_shared/` can be used by any of them.
 
 | Path | What it is | Both paths use |
 |---|---|---|
-| **Explainer Shorts** | Narrated, scene per sentence, characters act the sentence out (hammering, measuring, stacking). The "New short" wizard. | Code-drawn sets plus locked new-style character masters |
+| **Explainer** | Silent video with music, captions and acting; scene per sentence, characters act the sentence out (hammering, measuring, stacking). The "New short" wizard. | Code-drawn sets plus locked new-style character masters |
 | **Remake Audio** | Take an existing audio track, characters talk to it, lip-sync. Episode 15 is this type. | Code-drawn sets plus locked new-style character masters |
 
 ### 2.2 Locked studios
@@ -52,7 +52,7 @@ below are met for Stick Man Studio.
 
 ## 3. Unlock gates
 
-1. One finished 30 s Explainer Short, approved by the owner.
+1. One finished 30 s Explainer, approved by the owner.
 2. One finished Remake Audio short, approved by the owner.
 3. Animation engine chosen, with real costs known (see the engine shootout in section 6).
 4. Licences checked for every tool in use, and a variety guard in place (YouTube penalises repetitive mass-produced

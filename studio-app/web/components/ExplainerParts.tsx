@@ -1,5 +1,5 @@
 'use client';
-// Explainer Shorts building blocks: the character card (live preview drawn by the server, the spec editor with its
+// Explainer building blocks: the character card (live preview drawn by the server, the spec editor with its
 // flags, save for reuse), the set picker with previews and the music waveform.
 import {useEffect, useState} from 'react';
 import {PoseSheetPanel} from '@/components/PoseSheet';

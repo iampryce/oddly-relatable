@@ -1,4 +1,4 @@
-// Explainer Shorts (code engine): pure helpers for the flow page and the library (tested in explainer.test.ts).
+// Explainers (code engine): pure helpers for the flow page and the library (tested in explainer.test.ts).
 // The flow: idea -> ChatGPT prompt -> pasted story JSON -> review (flags) -> cast and sets -> preview stills -> render
 // -> music -> approve -> export. Every step is a dashboard action; nothing needs the command line.
 

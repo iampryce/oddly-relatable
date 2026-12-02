@@ -256,12 +256,12 @@ class SceneTests(unittest.TestCase):
         W, H = self.kits["Mia"].vig.width, self.kits["Mia"].back.height
         caps = acting.caption_track(self.per["Mia"], self.ks["beats"], FPS)
         hooks = acting.hook_track(self.n, FPS, self.ks.get("hook"))
-        top = min(b[1] for i in range(self.n) for b in self.boxes(i).values())
+        tops = self.render.beat_tops(self.per, self.kits, self.ks["beats"], list(self.per))
         checked = 0
         for i in range(self.n):
             if not caps[i]:
                 continue
-            band = self.render.caption_band(top, H, hooks[i] is not None)
+            band = self.render.caption_band(tops[self.per["Mia"][i]["beat"]], H, hooks[i] is not None)
             a = np.array(captions.chunk_layer((W, H), caps[i]["words"], caps[i]["emph"], caps[i]["age"], band=band))[..., 3] > 0
             ys, xs = np.nonzero(a)
             self.assertLessEqual(ys.max(), 0.76 * H + 1, i)                                                 # inside the platform safe zone
@@ -274,6 +274,68 @@ class SceneTests(unittest.TestCase):
                 self.assertGreaterEqual(ys.min(), captions.HOOK_BOTTOM * H - 12, i)
             checked += 1
         self.assertGreater(checked, self.n // 2)
+
+
+    def test_every_beat_has_a_visible_body_action_and_the_motion_stays_above_a_floor(self):
+        """Body action = a pose change, a step, or a body bit. Floor: at least 4 body events per 10 seconds on the sample story (it measures about 8)."""
+        from oddstudio.code_engine.posekit import acting
+        prev = {}
+        for kb in self.ks["beats"]:
+            if "src" not in kb:
+                continue
+            moved = kb["do"] in ("walk", "jump") or (kb["who"] in prev and prev[kb["who"]] != kb.get("pose"))
+            self.assertTrue(moved or kb.get("secondary") in acting.BODY_BITS, kb)                          # a body action, not only the face
+            prev[kb["who"]] = kb.get("pose")
+        events = 0
+        for name, sts in self.per.items():
+            for i in range(1, self.n):
+                if sts[i]["pose"] != sts[i - 1]["pose"]:
+                    events += 1                                                                              # a pose change
+                elif sts[i].get("bit") in acting.BODY_BITS and sts[i - 1].get("bit") != sts[i].get("bit"):
+                    events += 1                                                                              # a body bit starts
+        per10 = events / (self.n / FPS / 10.0)
+        print(f"\nmotion: {events} body events in {self.n / FPS:.1f} s = {per10:.1f} per 10 s")
+        self.assertGreaterEqual(per10, 4.0)
+
+    def test_body_poses_replace_the_face_only_bit_where_the_sheet_has_one_and_fall_back_where_it_does_not(self):
+        from oddstudio.code_engine.posekit import acting
+        poses = {k for st in self.per["Bo"] for k in [st["pose"]]}
+        shown = [d for d in self.notes["pose_bits"] if d["actor"] == "Bo"]
+        self.assertTrue(shown, "a standing listener's head tilt shows the think pose")
+        self.assertTrue(all(d["pose"] in self.kits["Bo"].man for d in shown))
+        self.assertIn("think", poses)
+        self.assertTrue(all(d["actor"] != "Mia" for d in self.notes["pose_bits"]))                           # the seated one has no such pose: face-only bits
+        kit = self.kits["Bo"]
+        saved = kit.man.pop("think")                                                                          # a sheet without the pose: the bit stays face-only
+        try:
+            states = [{"beat": 0, "pose": "stand", "mode": "floor", "flip": False, "org": (0.0, 0.0), "cx": 400.0, "bit": "head_tilt", "scale": 1.0} for _ in range(20)]
+            self.assertEqual(acting.apply_pose_bits({"Bo": states}, {"Bo": kit}), [])
+            self.assertTrue(all(s["pose"] == "stand" for s in states))
+        finally:
+            kit.man["think"] = saved
+
+    def test_punch_in_on_the_emphasis_word_and_a_slow_push_on_stillness_never_crop_anybody(self):
+        from oddstudio.code_engine.posekit import acting
+        W, H = self.kits["Mia"].vig.width, self.kits["Mia"].back.height
+        z = acting.zoom_track(self.per, self.ks["beats"], FPS)
+        self.assertEqual(len(z), self.n)
+        beat = self.ks["beats"][2]                                                                           # "YOU SAID FIVE MINUTES TWICE"
+        a, _ = acting.beat_spans(self.per["Mia"])[2]
+        ef = acting.emphasis_frame(beat["text"], 2.8, FPS, beat["emphasis"])
+        self.assertGreaterEqual(z[a + ef + 3], 1.05)                                                         # the punch-in peaks within 3 frames of the word
+        self.assertLessEqual(z[a + ef + 12], z[a + ef + 3])                                                  # and eases back
+        self.assertGreater(max(z), 1.0)
+        for i in range(self.n):
+            bx = list(self.boxes(i).values())
+            L, R = min(b[0] for b in bx) - self.cams[i], max(b[2] for b in bx) - self.cams[i]
+            fx = (L + R) / 2
+            s = min(z[i], self.render.safe_zoom(L, R, min(b[1] for b in bx), max(b[3] for b in bx), W, H, fx))
+            for b in bx:                                                                                     # after the zoom both boxes are still fully inside the frame
+                xl, xr = fx + (b[0] - self.cams[i] - fx) * s, fx + (b[2] - self.cams[i] - fx) * s
+                self.assertGreaterEqual(xl, -0.5, (i, s))
+                self.assertLessEqual(xr, W + 0.5, (i, s))
+        still = [i for i in range(self.n) if not any(acting.moves(sts, i) for sts in self.per.values())]
+        self.assertTrue(still)
 
     def test_a_walk_in_never_walks_through_the_character_on_the_set(self):
         from oddstudio.code_engine.posekit import compile as C, sets
