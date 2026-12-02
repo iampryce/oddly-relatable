@@ -9,7 +9,7 @@ import json
 import re
 
 from .. import figure_v3
-from . import sets
+from . import acting, sets
 from . import sheet as S
 
 SCHEMA = "posekit-1"
@@ -36,14 +36,36 @@ def emotion_list() -> list:
 def example(poses: list, name: str, second: str | None = None) -> dict:
     names = [p[0] for p in poses]
     pick = lambda i: names[i % len(names)]
-    ex = {"schema": SCHEMA, "title": "Why we hit snooze", "idea": "short idea sentence", "set": sets.DEFAULT, "music_mood": "funny",
+    ex = {"schema": SCHEMA, "title": "Why we hit snooze", "idea": "short idea sentence", "hook": "WHY DO WE ALWAYS HIT SNOOZE?", "set": sets.DEFAULT, "music_mood": "funny",
           "characters": [{"name": name, "new": False}],
-          "beats": [{"character": name, "pose": pick(0), "emotion": "calm", "facing": "right", "text": "SHORT CAPTION", "seconds": 2.5},
-                    {"character": name, "pose": pick(1), "emotion": "happy", "look": "camera", "text": "", "seconds": 2.5}]}
+          "beats": [{"character": name, "pose": pick(0), "emotion": "calm", "facing": "right", "text": "SIX THIRTY. ALARM.", "emphasis": "ALARM", "intent": "bargaining with the alarm",
+                     "eyes": "camera", "sfx": "alarm", "seconds": 2.5},
+                    {"character": name, "pose": pick(1), "emotion": "happy", "look": "camera", "text": "FIVE MORE MINUTES", "emphasis": "MINUTES", "intent": "pleading",
+                     "hold": 0.5, "secondary": "sigh", "seconds": 2.5}]}
     if second:
         ex["characters"].append({"name": second, "new": True, "look": "tall, short black hair, round glasses"})
-        ex["beats"].append({"character": second, "pose": "a plain-words action, for example: pours a coffee", "emotion": "unsure", "text": "", "seconds": 2.0})
+        ex["beats"].append({"character": second, "pose": "a plain-words action, for example: pours a coffee", "emotion": "unsure", "text": "", "intent": "asking",
+                            "eyes": "other", "seconds": 2.0})
     return ex
+
+
+def acting_rules() -> str:
+    """The ACTING block of the ChatGPT prompt: the optional per-beat fields of the acting layer (acting.py), the SFX library and the timing rules."""
+    sfx = "\n".join(f"  - {k}: {v}" for k, v in acting.SFX.items())
+    return f"""
+ACTING (all of these are optional; use them, they make the video feel alive):
+- "hook" (top level): 3 to 8 words in a title bubble at the top for the first 2 seconds: a question or a bold claim that makes people stay.
+- "emphasis": ONE word of the beat's "text", the point of the beat. It is drawn in an accent colour, and the other characters react right after it appears.
+- "intent": 2 to 5 words, what the character wants or feels in the beat (for example "complaining", "pleading", "lying", "surprised", "asking", "panicking"). The OTHER
+  characters then react silently (wince, raised eyebrows, head tilt, glance away, phone shake): do not write their reactions yourself.
+- "hold": 0.3 to 0.8 seconds the final pose stays perfectly still at the end of the beat so the beat lands (never more than 40 % of the beat).
+- "eyes": where the character looks: {", ".join(acting.EYES_NAMES)} ("other" = at the other character).
+- "secondary": one small extra action late in the beat: {", ".join(acting.SECONDARY)}.
+- "sfx": a sound effect for the beat, at most 3 in the whole video, chosen from:
+{sfx}
+- TIMING: "seconds" is at least the caption's words divided by 3, plus 0.2; the first beat at least 1.5 seconds; the last beat (the punchline) 2 to 3.5 seconds.
+- With two or three characters, each one reacts on screen by itself while another acts; give each a reason to be there.
+"""
 
 
 def build_prompt(idea: str, characters, poses=None, intro: str | None = None) -> str:
@@ -60,7 +82,7 @@ def build_prompt(idea: str, characters, poses=None, intro: str | None = None) ->
     per = "\n".join(f"  - {n} can do: {', '.join(x for x, _ in pose_list(ps))}" for n, ps in characters) if len(characters) > 1 or True else ""
     who = ", ".join(names)
     return f"""You write a short animated explainer video (a YouTube Short / TikTok / Reel, 9:16, about 15 seconds) acted by 1 to 3 stick-figure characters.
-No voiceover: the acting and the short on-screen captions tell the story.
+SILENT: no voiceover, no dialogue, no speech, no voices; the acting, the sound effects and the short on-screen captions tell the story. Do not write dialogue fields.
 
 CHARACTERS WE ALREADY HAVE (ready to use, with their approved pose sheets): {who}.
 You may add up to {3 - min(len(names), 3) if len(names) < 3 else 0} new character(s) (3 characters at most in all): list each new one in "characters" with "new": true and ONE line for its look
@@ -82,11 +104,12 @@ RULES
 - "emotion" must be ONE of: {', '.join(emotion_list())}.
 - "facing" ("left" or "right") and "look" ("camera" or one of front, 3q_left, 3q_right, side_left, side_right) are optional; leave them out and the
   kit decides (a walker faces where he goes, someone at the desk faces the desk, the last beat looks at the camera). Use "look": "camera" for a reaction or the punchline.
-- "text" is the on-screen caption of the beat (at most 6 words, or an empty string). "seconds" is 1.5 to 4 per beat; 5 to 8 beats; about 15 seconds in all.
+- "text" is the on-screen caption of the beat (at most 8 words, or an empty string). It appears in chunks of 2 to 4 words, about 3 words a second. "seconds" is 1.5 to 4 per
+  beat; 5 to 8 beats; about 15 seconds in all.
 - "set" is ONE of these ids, or a short description of the place (the kit picks the nearest set):
 {sl}
 - Sitting poses happen at the set's seats (a set has a limited number of chairs; the kit only stands a character up when no free seat is left).
-- CURRENT LIMITS (they may be lifted later, not permanent rules): a "walk" is only supported as the very first beat; one set per video.
+{acting_rules()}- CURRENT LIMITS (they may be lifted later, not permanent rules): a "walk" is only supported as the very first beat; one set per video.
 """
 
 

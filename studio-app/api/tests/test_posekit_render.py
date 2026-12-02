@@ -208,7 +208,8 @@ class KitRenderTests(unittest.TestCase):
         base = Image.new("RGB", (720, 1280), (90, 90, 90))
         withtext = render.caption(base.copy(), "ONE MORE MINUTE")
         diff = np.abs(np.array(withtext).astype(int) - np.array(base).astype(int)).sum(2) > 30
-        self.assertGreater(int(diff[:300].sum()), 2000)                                # the caption is drawn in the upper part
+        self.assertGreater(int(diff[640:975].sum()), 2000)                             # the caption is drawn mid-lower (above 76 % of the height) ...
+        self.assertEqual(int(diff[:640].sum()), 0)                                     # ... not in the top half
         self.assertEqual(int(diff[1050:].sum()), 0)                                    # and never in the bottom 18 % UI zone
 
     # ---- slice 3b: 1-3 characters, plain-words poses, new characters
@@ -300,7 +301,7 @@ class KitRenderTests(unittest.TestCase):
 
         def head_spy(self, behind, over, *a, **kw):
             r = orig_head(self, behind, over, *a, **kw)
-            calls.append((self.who, bool(behind.getbbox() or over.getbbox())))               # was a kit bun drawn on this actor in this frame
+            calls.append((self.who, bool(behind.getbbox() or over.getbbox()), -60 <= r[0] <= behind.width + 60))   # a kit bun was drawn on this actor in this frame / its head is on screen
             return r
 
         def face_spy(c, expr, blink, angle=None, glasses=False, **kw):
@@ -313,9 +314,10 @@ class KitRenderTests(unittest.TestCase):
         finally:
             render.Kit.head_layers, figure_v3.draw_face_features = orig_head, orig_face
         self.assertEqual(len(calls), 2 * n)
-        self.assertTrue(all(drawn for who, drawn in calls if who == "Mia"), "Mia lost her bun in a frame")
-        self.assertEqual(sum(1 for who, drawn in calls if who == "Mia"), n)
-        self.assertFalse(any(drawn for who, drawn in calls if who == "Bo"), "Bo got a kit bun")
+        self.assertTrue(all(drawn for who, drawn, on in calls if who == "Mia" and on), "Mia lost her bun in a frame where her head is on screen")
+        self.assertEqual(sum(1 for who, drawn, on in calls if who == "Mia"), n)
+        self.assertGreater(sum(1 for who, drawn, on in calls if who == "Mia" and on), n // 2)           # ... and she is on screen most of the time
+        self.assertFalse(any(drawn for who, drawn, on in calls if who == "Bo"), "Bo got a kit bun")
         self.assertEqual(set(faces), {("Mia", False), ("Bo", True)})                          # glasses only on Bo's face
 
     def test_seats_come_from_the_set_the_office_has_two_chairs_and_nobody_stands_up_until_they_run_out(self):
@@ -508,6 +510,31 @@ class KitRenderTests(unittest.TestCase):
         self.c.post(f"/api/explainer/shorts/{out['A'][2]}/channel", json={"channel_id": B["id"], "confirm_channel": "other channel"})
         self.assertIsNone(self.c.get(f"/api/explainer/shorts/{out['A'][2]}").json()["approved_at"])
         self.assertEqual(self.c.post(f"/api/explainer/posekit/renders/{a_job}/approve", json={"short_id": out["A"][2]}).status_code, 409)
+
+    def test_acting_fields_are_checked_with_plain_notes_and_the_timing_rules_are_applied(self):
+        mia = self.character()
+        story = {"schema": "posekit-1", "title": "t", "idea": "i", "set": "bedroom", "hook": "ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE TEN",
+                 "characters": [{"name": "Mia"}],
+                 "beats": [{"character": "Mia", "pose": "stand", "emotion": "calm", "text": "ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE", "emphasis": "FIVE", "seconds": 1.0,
+                            "intent": "pleading", "hold": 3.0, "sfx": "alrm", "eyes": "other", "secondary": "dance"},
+                           {"character": "Mia", "pose": "wave", "emotion": "happy", "text": "HI", "emphasis": "NOPE", "seconds": 1.0}]}
+        v = self.c.post("/api/explainer/posekit/validate", json={"saved_id": mia, "text": story}).json()
+        self.assertTrue(v["ok"], v)
+        notes = " | ".join(v["notes"])
+        self.assertIn("beat 1: lengthened from 1 to 3.2 s (so the caption can be read)", notes)      # 9 words at 3 words a second, plus 0.2
+        self.assertIn("hold shortened", notes)                                                         # at most 40 % of the beat
+        self.assertIn("sfx 'alrm' was changed to 'alarm'", notes)
+        self.assertIn("secondary 'dance' is not in the library", notes)
+        self.assertIn("emphasis word 'NOPE' is not in the caption", notes)
+        self.assertIn("beat 2: lengthened from 1 to 2 s (timing rule)", notes)                         # the last beat (the punchline) is at least 2 s
+        self.assertIn("the hook was cut to its first 8 words", notes)
+        comp = self.c.post("/api/explainer/posekit/compile", json={"saved_id": mia, "story": v["story"]}).json()
+        b0, b1 = comp["kit_story"]["beats"][:2]
+        self.assertEqual((b0["emphasis"], b0["sfx"], b0["eyes"], b0["intent"]), ("FIVE", "alarm", "other", "pleading"))
+        self.assertAlmostEqual(b0["hold"], 0.4 * b0["dur"], places=2)
+        self.assertNotIn("secondary", b0)
+        self.assertNotIn("emphasis", b1)
+        self.assertEqual(comp["kit_story"]["hook"], "ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT")
 
     def test_a_render_takes_a_library_track_and_follows_its_short(self):
         """Slice 4: the video gets a music track from the library (its audio is mixed in), and the Explainer Short shows it as rendered."""

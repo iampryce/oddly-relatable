@@ -259,16 +259,18 @@ def draw_glasses_angle(c, angle: str):
         c.stroke()
 
 
-def draw_face_features(c, expression: str, blink: float = 1.0, gaze=(0.0, 0.0), angle: str = "front", glasses: bool = False):
+def draw_face_features(c, expression: str, blink: float = 1.0, gaze=(0.0, 0.0), angle: str = "front", glasses: bool = False, brow_lift: float = 0.0):
     """Only the eyes, brows and mouth of an expression at the head's origin (head radius rig.R), at a head angle: for the pose-sheet kit, whose poses
     carry a BLANK head. Same drawing as draw_face_v3, so the face is the one v3 face everywhere. `glasses`: the kit draws them on top."""
-    _face_features(c, expression, blink, gaze, angle)
+    _face_features(c, expression, blink, gaze, angle, brow_lift)
     if glasses:
         draw_glasses_angle(c, angle)
 
 
-def _face_features(c, expression: str, blink: float = 1.0, gaze=(0.0, 0.0), angle: str = "front"):
+def _face_features(c, expression: str, blink: float = 1.0, gaze=(0.0, 0.0), angle: str = "front", brow_lift: float = 0.0):
     e = EXPRESSIONS[expression]
+    if brow_lift:                                       # an eyebrow raise on top of the expression (positive = up): both brows, any angle
+        e = dict(e, brow=_lift(e["brow"], brow_lift), **({"brow2": _lift(e["brow2"], brow_lift)} if "brow2" in e else {}))
     yaw = math.radians(ANGLES[angle])
     if yaw == 0:
         for sx in (-1, 1):
@@ -310,6 +312,10 @@ def _face_features(c, expression: str, blink: float = 1.0, gaze=(0.0, 0.0), angl
     c.scale(max(0.4, math.cos(yaw)), 1.0)
     _mouth(c, e["mouth"])
     c.restore()
+
+
+def _lift(b, amount):
+    return (b[0] - amount, b[1] - amount, b[2])
 
 
 def _brow_xy(c, b, x_in, x_out):

@@ -201,6 +201,14 @@ def posekit_render(ctx: Ctx) -> dict:
         mus = storage().get_to_file(p["music_key"], work / ("music" + Path(p["music_key"]).suffix))
         out = work / "render.mp4"
         music.add_music(silent, out, mus)
+    events = notes.get("sfx") or []
+    if events:                                                  # the beats' sound effects (synthesised by ffmpeg, free) go on top of the music
+        from .posekit import sfx as SFX
+        ff = music._ff("ffmpeg")
+        eff = SFX.track(events, n / comp["kit_story"]["fps"], work / "effects.wav", work / "sfx", ff)
+        withfx = work / "with-sfx.mp4"
+        SFX.overlay(out, eff, withfx, ff)
+        out = withfx
     vname = f"{channel.slug}-short{short.id if short else ctx.job.id}.mp4"
     a = store_asset(ctx.db, ep_id=ctx.job.episode_id, src=out, key=f"posekit/job{ctx.job.id}/{vname}", kind="video",
                     label=f"Pose-sheet kit: {comp['kit_story']['title'] or 'story'}", content_type="video/mp4", job_id=ctx.job.id)
@@ -229,4 +237,5 @@ def posekit_render(ctx: Ctx) -> dict:
     ctx.log(f"Pose-sheet kit: {n} frames, set {comp['set']} ({comp['set_why']}), music {'yes' if mus else 'no'}, $0")
     return {"asset_id": a.id, "storage_key": a.storage_key, "frames": n, "seconds": round(n / comp["kit_story"]["fps"], 2), "set": comp["set"],
             "notes": comp["notes"] + notes.get("head_turns", []) and comp["notes"], "music": bool(mus), "walk": notes.get("walk"),
-            "poster_key": poster.storage_key if poster else None, "channel_id": channel.id, "channel": channel.name, "end_card": card, "file_name": vname}
+            "poster_key": poster.storage_key if poster else None, "channel_id": channel.id, "channel": channel.name, "end_card": card, "file_name": vname,
+            "sfx": [e["name"] for e in events], "reactions": [{k: r[k] for k in ("beat", "listener", "bit", "start_frame", "delay")} for r in (notes.get("reactions") or [])]}

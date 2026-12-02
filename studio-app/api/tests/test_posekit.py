@@ -71,7 +71,7 @@ class PoseKitTests(unittest.TestCase):
         self.assertNotIn("hidden", states[0])                                                      # the character is on screen at frame 0
         self.assertEqual(states[0]["pose"], "walk_contact_a")
         self.assertEqual(len(states), round(story["seconds"] * story["fps"]))
-        # the sit-down is a snap: the first seated frame is already at the seat, with no in-between frame
+        # the sit-down lands on the seat (its final position) and blends from the standing pose over 5 frames (`from`/`blend`)
         i = next(k for k, s in enumerate(states) if s["mode"] == "seat")
         self.assertEqual(states[i]["org"], kit.origin_seat(states[i]["pose"], states[i]["flip"]))
         self.assertTrue(walk[-1]["j"] == walk[-1]["n"] - 1)

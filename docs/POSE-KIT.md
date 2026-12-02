@@ -76,3 +76,14 @@ per-character cap raised to $1.50 (ledger `art_guard`).
 Known limits: the `lie` pose has an oversized head (failed the check, unused); the `jump` feet are angular; poses are rigid images (no
 limb bending), so reaching a new spot is a pose switch plus slide. Seedance/green-screen/chaining and the code rig (`figure_v3`) are
 held, not deleted.
+
+## Acting layer v1 (silent explainers, 2026-12-02)
+
+Everything about HOW a beat is acted is optional data in the story the ChatGPT prompt writes (`posekit/acting.py`, prompt in `posekit/prompt.py`). Stories stay silent: no dialogue fields (dialogue mode is backlog BL-2).
+
+* **Per beat:** `intent`, `hold`, `emphasis` (one caption word), `sfx` (library: alarm, ding, thud, whoosh, pop, buzz, sigh, tada; synthesised by ffmpeg), `eyes` (camera, left, right, up, down, other, away), `secondary` (sigh, fidget, nod), optional `reaction`. **Story:** `hook` (title bubble, first 2 s). Wrong values are mapped to the nearest real one or dropped, with a plain note (compile never blocks on acting).
+* **Timing rules (compile):** a beat lasts at least its caption's reading time (3 words/s + 0.2 s); first beat >= 1.5 s; last beat (punchline) >= 2 s; hold <= 40 % of the beat.
+* **Captions:** chunks of 2-4 words at ~3 words/s from the beat's start, 4-frame pop-in (scale 0.6 -> 1.15 -> 1.05 -> 1.0), emphasis word in the accent colour, bottom edge at 76 % of the frame height (clear of the bottom 18 % UI zone). **Hook bubble:** below the top bar (from 11.5 % of the height), popping in, fading out at 2 s.
+* **Listener reactions:** while one character acts, every other character gets a silent bit chosen from the speaker's intent (complaining -> wince, surprise -> eyebrow raise, asking -> head tilt, lying/embarrassed -> glance away, phone/alarm -> shake; default head tilt), starting 3-6 frames after the frame the emphasis word pops in. Bits are made only of what the kit draws: head angle, gaze, brow lift, an expression for a moment, a small body shift.
+* **Motion:** a pose change blends over 4 frames (5 for sit-down / stand-up: crossfade, the face glides, a small hop); the camera is a critically damped spring with a dead zone (eases in and out; two or three characters that fit the frame are framed together); idle life while a pose is held (slow weight shift, gaze drift), none inside a hold. A real in-between pose for sitting would cost about $0.04 and is not drawn (asks first).
+* **Standing spots:** the character who never sits takes the spot nearest the seat, so the listener and the sitter share the frame.

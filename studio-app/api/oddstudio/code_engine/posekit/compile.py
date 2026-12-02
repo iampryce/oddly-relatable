@@ -8,7 +8,7 @@ story with flags is not rendered (same rule as the code engine).
 Defaults come from rules.py (a walker faces his travel, a seated figure faces the desk, the LAST beat looks at the camera)."""
 from __future__ import annotations
 
-from . import rules, sets
+from . import acting, rules, sets
 
 # the code engine's actions -> the pose that acts them (the kit draws a pose, not a skeleton: a few actions share a pose)
 ACTION_POSE = {
@@ -128,6 +128,42 @@ def _blinks(seconds: float) -> list:
     return auto_blinks(seconds, 7)
 
 
+def _acting_fields(kb: dict, b: dict, bi: int, text: str, flags: list, notes: list):
+    """The acting fields of a beat (acting.py): each is optional; a wrong value is mapped to the nearest real one with a note, or dropped with a note
+    (never a block: acting is decoration on a working story)."""
+    from . import prompt as P
+    n = bi + 1
+    if b.get("intent"):
+        kb["intent"] = " ".join(str(b["intent"]).split())[:80]
+    if b.get("hold") not in (None, ""):
+        try:
+            h = max(0.0, min(float(b["hold"]), 0.4 * kb["dur"]))
+            if h > 0:
+                kb["hold"] = round(h, 2)
+            if float(b["hold"]) > 0.4 * kb["dur"] + 1e-6:
+                notes.append(f"beat {n}: hold shortened to {h:g} s (at most 40 % of the beat)")
+        except (TypeError, ValueError):
+            notes.append(f"beat {n}: hold {b['hold']!r} is not a number of seconds: ignored")
+    em = str(b.get("emphasis") or "").strip()
+    if em:
+        norm = [acting._norm(w) for w in text.split()]
+        if acting._norm(em) in norm:
+            kb["emphasis"] = text.split()[norm.index(acting._norm(em))]
+        else:
+            notes.append(f"beat {n}: emphasis word {em!r} is not in the caption: ignored")
+    for key, lib in (("sfx", acting.SFX), ("eyes", acting.EYES_NAMES), ("secondary", acting.SECONDARY), ("reaction", acting.REACTION_BITS)):
+        v = b.get(key)
+        if not v:
+            continue
+        name, how = P.nearest(str(v), list(lib), {})
+        if name is None:
+            notes.append(f"beat {n}: {key} {v!r} is not in the library ({', '.join(lib)}): ignored")
+        else:
+            kb[key] = name
+            if how != "exact":
+                notes.append(f"beat {n}: {key} {v!r} was changed to {name!r}")
+
+
 def compile_kit_story(story: dict, manifests, fps: int = 24, choices: dict | None = None) -> dict:
     """A story in the kit's own schema (what ChatGPT writes from the pose-sheet prompt, prompt.py): 1-3 characters, beats with who, pose,
     emotion, facing/look, on-screen text and seconds.
@@ -221,9 +257,20 @@ def compile_kit_story(story: dict, manifests, fps: int = 24, choices: dict | Non
         elif ehow != "exact":
             notes.append(f"beat {bi + 1}: emotion {emo_w!r} was changed to {emo!r}")
         dur = max(0.8, min(6.0, float(b.get("seconds") or 2.0)))
-        kb = {"who": who, "face": emo, "dur": round(dur, 3)}
-        if b.get("text"):
-            kb["text"] = str(b["text"])[:60]
+        kb = {"who": who, "face": emo}
+        text = " ".join(str(b.get("text") or "").split())[:80]
+        if text:
+            kb["text"] = text
+        floor = acting.min_beat_seconds(text)                                  # timing rules (acting.py): a caption is read at about 3 words a second
+        if bi == 0 and pose != "walk":
+            floor = max(floor, 1.5)
+        if bi == len(beats_in) - 1:
+            floor = max(floor, 2.0)                                            # the last beat is the punchline: it needs time to land
+        if dur < floor - 1e-6:
+            notes.append(f"beat {bi + 1}: lengthened from {dur:g} to {min(6.0, floor):g} s ({'so the caption can be read' if floor == acting.min_beat_seconds(text) else 'timing rule'})")
+            dur = min(6.0, floor)
+        kb["dur"] = round(dur, 3)
+        _acting_fields(kb, b, bi, text, flags, notes)
         for k in ("facing", "look"):
             if b.get(k):
                 kb[k] = b[k]
@@ -266,7 +313,11 @@ def compile_kit_story(story: dict, manifests, fps: int = 24, choices: dict | Non
         if key in sig:
             notes.append(f"{sig[key]} and {n} have the same look: give each character its own one-line look before a real video")
         sig.setdefault(key, n)
-    kit_story = {"title": story.get("title", ""), "character": "approved-sheet", "actors": actors, "set": pick["set"], "fps": fps, "seconds": seconds,
+    hook = " ".join(str(story.get("hook") or "").split())
+    if len(hook.split()) > 8:
+        hook = " ".join(hook.split()[:8])
+        notes.append("the hook was cut to its first 8 words")
+    kit_story = {"title": story.get("title", ""), "hook": hook, "character": "approved-sheet", "actors": actors, "set": pick["set"], "fps": fps, "seconds": seconds,
                  "walk": {"keys": ["walk_contact_a", "walk_pass", "walk_contact_b", "walk_pass"], "start_x": 60}, "beats": kit_beats, "blinks": _blinks(seconds)}
     return {"kit_story": kit_story, "flags": flags, "set": pick["set"], "set_why": pick["why"], "seconds": seconds, "notes": notes,
             "missing_poses": missing, "new_characters": new_chars, "actors": actors}

@@ -15,7 +15,7 @@ import cairo
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from .. import figure_v3
-from . import bedroom, rules, sets
+from . import acting, bedroom, captions, rules, sets
 
 CAST = Path(__file__).resolve().parent.parent / "cast"
 HEAD_D_SCENE = 226.0               # head diameter in scene pixels: the standing figure is ~52 % of the frame height
@@ -26,25 +26,10 @@ FONT = Path(__file__).resolve().parent.parent / "fonts" / "Poppins-Bold.ttf"
 
 
 def caption(img, text, size=54):
-    """The beat's on-screen text: big white words with a black outline in the upper part of the frame (clear of the bottom 18 % UI zone)."""
-    d = ImageDraw.Draw(img)
-    font = ImageFont.truetype(str(FONT), size)
-    words, lines, cur = str(text).split(), [], ""
-    for w in words:
-        t = (cur + " " + w).strip()
-        if d.textlength(t, font=font) > img.width - 80 and cur:
-            lines.append(cur)
-            cur = w
-        else:
-            cur = t
-    if cur:
-        lines.append(cur)
-    y = 70
-    for ln in lines[:3]:
-        w = d.textlength(ln, font=font)
-        d.text(((img.width - w) / 2, y), ln, font=font, fill=(255, 255, 255), stroke_width=7, stroke_fill=(0, 0, 0))
-        y += int(size * 1.25)
-    return img
+    """A static caption (every word, no pop-in): kept for stills and tests. The video's captions are the chunked, popping ones (captions.py); both sit
+    MID-LOWER, their bottom edge at 76 % of the frame height, clear of the bottom 18 % platform UI zone."""
+    ws = str(text).split()
+    return captions.overlay(img, {"words": ws, "emph": None, "age": 99}) if ws else img
 
 
 END_CARD_SECONDS = 2.0
@@ -143,10 +128,13 @@ class Kit:
         s.write_to_png(buf)
         return Image.open(io.BytesIO(buf.getvalue())).convert("RGBA")
 
-    def face(self, expr, blink, angle, sc=1.0):
-        key = (expr, blink, angle, round(sc, 3))
+    def face(self, expr, blink, angle, sc=1.0, gaze=(0.0, 0.0), brow=0.0):
+        gz = (round(gaze[0] * 4) / 4, round(gaze[1] * 4) / 4)                       # a quarter of a gaze unit is far below one pixel: bounds the cache
+        br = round(brow)
+        key = (expr, blink, angle, round(sc, 3), gz, br)
         if key not in self._face:
-            self._face[key] = self._sprite(480, lambda c: figure_v3.draw_face_features(c, expr, 0.06 if blink else 1.0, angle=angle, glasses="glasses" in self.extras), sc)
+            self._face[key] = self._sprite(480, lambda c: figure_v3.draw_face_features(c, expr, 0.06 if blink else 1.0, gaze=gz, angle=angle,
+                                                                                         glasses="glasses" in self.extras, brow_lift=br), sc)
         return self._face[key]
 
     def bun(self, angle, sc=1.0):
@@ -177,17 +165,40 @@ class Kit:
         ImageDraw.Draw(sh).ellipse((sx - wd, sy - 13, sx + wd, sy + 13), fill=(40, 20, 8, int(95 / (1 + max(0.0, lift) / 90))))
         canvas = Image.alpha_composite(canvas, sh.filter(ImageFilter.GaussianBlur(7)))
         name, flip, org = st["pose"], st["flip"], st["org"]
-        org = (org[0] - cam, org[1] + st.get("dy", 0.0))
+        org = (org[0] - cam + st.get("dx", 0.0), org[1] + st.get("dy", 0.0))
+        fr, bl = st.get("from"), st.get("blend", 1.0)
+        org_face, e = org, 1.0
+        if fr and bl < 1.0:                                   # the 3-5 frame blend between two poses: crossfade, the face glides, a small hop
+            e = bl * bl * (3 - 2 * bl)
+            fo = (fr["org"][0] - cam + st.get("dx", 0.0), fr["org"][1] + st.get("dy", 0.0))
+            hn, ho = self.head_xy(name, flip, sc), self.head_xy(fr["pose"], fr["flip"], fr.get("scale", 1.0))
+            n_abs, o_abs = (org[0] + hn[0], org[1] + hn[1]), (fo[0] + ho[0], fo[1] + ho[1])
+            hl = (o_abs[0] * (1 - e) + n_abs[0] * e, o_abs[1] * (1 - e) + n_abs[1] * e)
+            hop = -8.0 * math.sin(math.pi * bl)
+            org_face = (org[0] + hl[0] - n_abs[0], org[1] + hl[1] - n_abs[1] + hop)
+            org = (org[0], org[1] + hop)
+            fo = (fo[0], fo[1] + hop)
         behind = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
         over = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-        cx, cy = self.head_layers(behind, over, name, org, flip, st["expr"], st["blink"], st["head"], sc)
+        cx, cy = self.head_layers(behind, over, name, org_face, flip, st["expr"], st["blink"], st["head"], sc)
         canvas = Image.alpha_composite(canvas, behind)
         im = self.pose_img(name, flip, sc)
         layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-        layer.paste(im, (round(org[0]), round(org[1])), im)
+        if fr and bl < 1.0:
+            old = self.pose_img(fr["pose"], fr["flip"], fr.get("scale", 1.0))
+            oa = old.getchannel("A").point(lambda v: int(v * (1 - e)))
+            ol = old.copy()
+            ol.putalpha(oa)
+            layer.paste(ol, (round(fo[0]), round(fo[1])), ol)
+            ia = im.getchannel("A").point(lambda v: int(v * e))
+            il = im.copy()
+            il.putalpha(ia)
+            layer.alpha_composite(il, (round(org[0]), round(org[1])))
+        else:
+            layer.paste(im, (round(org[0]), round(org[1])), im)
         canvas = Image.alpha_composite(canvas, layer)
         canvas = Image.alpha_composite(canvas, over)
-        fs = self.face(st["expr"], st["blink"], st["head"], sc)
+        fs = self.face(st["expr"], st["blink"], st["head"], sc, st.get("gaze", (0.0, 0.0)), st.get("brow", 0.0))
         fl = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
         fl.paste(fs, (round(cx - fs.width / 2), round(cy - fs.height / 2)), fs)
         return Image.alpha_composite(canvas, fl)
@@ -199,7 +210,7 @@ class Kit:
         if st["mode"] == "seat" and st.get("front", True):   # the desk's front panel is in front of a seated figure's legs
             canvas = Image.alpha_composite(canvas, self.front.crop(box))
         out = Image.alpha_composite(canvas, self.vig).convert("RGB")
-        return caption(out, st.get("text")) if st.get("text") else out
+        return out
 
     def draw_scene(self, sts, text=None):
         """Several actors in one set: the seated actor (back row), the desk front panel, then the standing actors left to right, the vignette and
@@ -214,7 +225,7 @@ class Kit:
         for kit, st in sorted([x for x in sts if x[1]["mode"] != "seat"], key=lambda x: x[1]["org"][0]):
             canvas = kit.draw_actor(canvas, st, cam)
         out = Image.alpha_composite(canvas, self.vig).convert("RGB")
-        return caption(out, text) if text else out
+        return out
 
     def head_crop(self, expr, angle, size=300):
         """A head-only picture (the standing pose's head with its bun and the face), for the angle x emotion sheet."""
@@ -333,6 +344,13 @@ def plan(story, kit):
             notes["stand_spots"].append({"beat": bi, "pose": pose, "x": x, "preferred": pref, "moved": moved, "overlap": ov})
         sc = 1.0 if do == "sit" else A["downstage_scale"]
         hx, _ = kit.head_xy(pose, flip, sc)
+        prev = states[-1] if states else None
+        mode_now = "seat" if do == "sit" else "floor"
+        trans = None
+        if prev is not None and (prev["pose"] != pose or prev["flip"] != flip or prev["mode"] != mode_now or
+                                 abs(prev["org"][0] - org[0]) + abs(prev["org"][1] - org[1]) > 6):
+            tn = acting.TRANSITION_FRAMES[1] if prev["mode"] != mode_now else acting.TRANSITION_FRAMES[0] + 1     # sit-down / stand-up: 5 frames, else 4
+            trans = ({"pose": prev["pose"], "flip": prev["flip"], "org": prev["org"], "scale": prev.get("scale", 1.0), "mode": prev["mode"]}, min(tn, max(1, n - 1)))
         for j in range(n):
             st = {"text": b.get("text"), "front": do == "sit" and seat.get("front", True), "pose": pose, "flip": flip, "mode": "seat" if do == "sit" else "floor", "org": org, "face": b["face"], "j": j, "n": n, "beat": bi,
                   "head": mids[j] if j < len(mids) else head, "jump": do == "jump", "scale": sc}
@@ -340,6 +358,8 @@ def plan(story, kit):
             if do == "jump":
                 st["lift"] = 46 * math.sin(math.pi * (j + 0.5) / n)
                 st["dy"] -= st["lift"]
+            if trans and j < trans[1]:
+                st["from"], st["blend"] = trans[0], (j + 1) / (trans[1] + 1)
             cxs = org[0] + hx
             st["cx"] = cxs
             st["shadow"] = (cxs + (70 if do == "sit" else 0), (A["floor_back"] if do == "sit" else A["stand_spot"][1]) + 6, 100)
@@ -348,19 +368,27 @@ def plan(story, kit):
     for st in states:
         assert st["shadow"][1] <= kit.back.height * (1 - rules.UI_SAFE_BOTTOM) + 20, "a figure's feet are inside the UI-safe bottom zone"
     states = states[:total]
-    follow_camera(states, kit.back.width, kit.vig.width)
+    follow_camera(states, kit.back.width, kit.vig.width, fps=fps)
     notes["camera"] = {"min": round(min(s["cam"] for s in states), 1), "max": round(max(s["cam"] for s in states), 1)}
     return states, notes
 
 
-def follow_camera(states, set_w, screen_w, lead=0.42, ease=0.14):
-    """The camera tracks the character across the set: it aims so he stands at `lead` of the screen width, moves with a smooth ease, and is
-    clamped to the set's edges (generic for every set wider than the screen)."""
+def follow_camera(states, set_w, screen_w, lead=0.42, ease=0.14, fps=24):
+    """The camera tracks the character across the set (generic for every set wider than the screen): it aims so he stands at `lead` of the screen
+    width and follows with a critically damped spring, so it starts and stops smoothly (ease in, ease out: no sudden jump when a beat starts or ends).
+    While the character stands still the camera ignores small moves (a dead zone of 6 % of the screen), so the frame stays calm; while he walks it
+    follows continuously. Clamped to the set's edges."""
     hi = set_w - screen_w
-    cam = None
+    w, dt = 6.0, 1.0 / fps
+    cam = vel = goal = None
     for st in states:
-        target = min(hi, max(0.0, st["cx"] - lead * screen_w))
-        cam = target if cam is None else cam + (target - cam) * ease
+        t = min(hi, max(0.0, st["cx"] - lead * screen_w))
+        if goal is None:
+            goal, cam, vel = t, t, 0.0
+        elif st.get("walk") or abs(t - goal) > 0.06 * screen_w:
+            goal = t
+        vel += (w * w * (goal - cam) - 2 * w * vel) * dt
+        cam += vel * dt
         st["cam"] = min(hi, max(0.0, cam))
 
 
@@ -425,9 +453,11 @@ def plan_multi(story, kits):
         seat = kits[actors[0]].seat_by_id(sid, "sit")
         extra[f"body_seat_{sid}"] = [seat["at"][0] - HEAD_D_SCENE * sc0 / 2 - gap, 300, seat["at"][0] + 260, 1100]
     placed = []
-    for k, name in enumerate(actors):
+    sits = {n: any(b.get("who", actors[0]) == n and b.get("pose") in ("sit", "type", "sit_edge") for b in story["beats"]) for n in actors}
+    for rank, name in enumerate(sorted(actors, key=lambda n: sits[n])):          # the one who never sits takes the spot nearest the seat: it stays in the frame with the sitter
+        k = actors.index(name)
         kit = kits[name]
-        pref = A["stand_spot"][0] + (0 if k == 0 else (-1) ** k * 300 * ((k + 1) // 2))
+        pref = A["stand_spot"][0] + (0 if rank == 0 else (-1) ** rank * 300 * ((rank + 1) // 2))
         x, _, _ = kit.stand_x("stand", False, pref, ysp, sc0, extra)
         spots[name] = x
         body = HEAD_D_SCENE * sc0 / 2 + gap                       # the body's half-width (the head is its widest part) plus the air
@@ -448,21 +478,49 @@ def plan_multi(story, kits):
     return {k: v[:n] for k, v in per.items()}, notes
 
 
+def _acting_layer(per, story, fps):
+    """The acting layer on per-actor state lists (acting.py): idle life, the beats' eyes and secondary actions, then the silent listener reactions.
+    Returns the reactions as data (for the notes and the tests)."""
+    beats = story["beats"]
+    actors = list(per)
+    for k, name in enumerate(actors):
+        acting.idle_life(per[name], beats, fps, seed=k * 1.9)
+
+    def other_x(me):
+        return lambda i: next((per[o][min(i, len(per[o]) - 1)].get("cx") for o in actors if o != me), None)
+    for name in actors:
+        acting.apply_beat_acting(per[name], beats, fps, who=name if len(actors) > 1 else None, others_x=other_x(name) if len(actors) > 1 else None)
+    return acting.apply_reactions(per, beats, fps)
+
+
 def render_multi(story, out, kits, progress=None):
-    """Draw a multi-actor story: every actor's states, the camera following whoever acts, the caption of the acting beat."""
+    """Draw a multi-actor story: every actor's states, the camera following whoever acts, the caption chunks and the hook bubble."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     per, notes = plan_multi(story, kits)
     actors = story["actors"]
     n = len(per[actors[0]])
     beats = story["beats"]
-    acting = []
+    fps, blinks = story["fps"], story["blinks"]
+    reactions = _acting_layer(per, story, fps)
+    notes["reactions"] = reactions
+    who_acts = []
     for i in range(n):
         bi = per[actors[0]][i]["beat"]
-        acting.append(beats[min(bi, len(beats) - 1)].get("who", actors[0]))
-    synth = [{"cx": per[acting[i]][i]["cx"] if "cx" in per[acting[i]][i] else per[acting[i]][i]["org"][0]} for i in range(n)]
-    follow_camera(synth, kits[actors[0]].back.width, kits[actors[0]].vig.width)
-    fps, blinks = story["fps"], story["blinks"]
+        who_acts.append(beats[min(bi, len(beats) - 1)].get("who", actors[0]))
+    screen_w = kits[actors[0]].vig.width
+    synth = []
+    for i in range(n):
+        xs = [per[a][i].get("cx", per[a][i]["org"][0]) for a in actors]
+        me = per[who_acts[i]][i]
+        cx = me.get("cx", me["org"][0])
+        if len(xs) > 1 and max(xs) - min(xs) <= 0.78 * screen_w:      # two or three characters that fit the frame are framed TOGETHER (the listener's reaction is seen)
+            cx = (max(xs) + min(xs)) / 2
+        synth.append({"cx": cx, "walk": me.get("walk")})
+    follow_camera(synth, kits[actors[0]].back.width, screen_w, lead=0.5 if len(actors) > 1 else 0.42, fps=fps)
+    caps = acting.caption_track(per[actors[0]], beats, fps)
+    hooks = acting.hook_track(n, fps, story.get("hook"))
+    notes["sfx"] = acting.sfx_events(per[actors[0]], beats, fps)
     base = kits[actors[0]]
     for i in range(n):
         sts = []
@@ -472,8 +530,9 @@ def render_multi(story, out, kits, progress=None):
             st["expr"] = st["face"]
             st["blink"] = any(abs(i / fps - b - 0.25 * k) < 1.5 / fps for b in blinks)       # actors do not blink in lockstep
             sts.append((kits[name], st))
-        text = per[acting[i]][i].get("text")
-        base.draw_scene(sts, text).save(out / f"{i + 1:04d}.png")
+        img = base.draw_scene(sts)
+        img = captions.overlay(img, caps[i], hooks[i], story.get("hook"), round(acting.HOOK_SECONDS * fps))
+        img.save(out / f"{i + 1:04d}.png")
         if progress and i % 12 == 0:
             progress(i + 1, n)
     notes["frames"] = n
@@ -494,6 +553,10 @@ def render_frames(story, out, kit=None, progress=None):
     fps = story["fps"]
     blinks = story["blinks"]
     changes = sorted(story.get("face_changes", []), key=lambda c: c["t"])
+    notes["reactions"] = _acting_layer({"main": states}, story, fps)
+    caps = acting.caption_track(states, story["beats"], fps)
+    hooks = acting.hook_track(len(states), fps, story.get("hook"))
+    notes["sfx"] = acting.sfx_events(states, story["beats"], fps)
     for i, st in enumerate(states):
         t = i / fps
         expr = st["face"]
@@ -502,10 +565,11 @@ def render_frames(story, out, kit=None, progress=None):
                 expr = c["face"]
         st["expr"] = expr
         st["blink"] = any(abs(t - b) < 1.5 / fps for b in blinks)
-        kit.draw(st).save(out / f"{i + 1:04d}.png")
+        img = captions.overlay(kit.draw(st), caps[i], hooks[i], story.get("hook"), round(acting.HOOK_SECONDS * fps))
+        img.save(out / f"{i + 1:04d}.png")
         if progress and i % 12 == 0:
             progress(i + 1, len(states))
-    (out / "info.json").write_text(json.dumps({"frames": len(states), **notes}, indent=1))
+    (out / "info.json").write_text(json.dumps({"frames": len(states), **notes}, indent=1, default=str))
     return len(states), notes
 
 
