@@ -113,7 +113,7 @@ class CompilerTests(unittest.TestCase):
         mid = engine.row_pose(0.5)
         self.assertAlmostEqual(mid[0], (35 + 44) / 2)                                                # linear between rows
         self.assertEqual([engine.row_pose(r)[3] for r in range(6)], [26, 0, 0, 0, 0, 0])             # only the bottom row crouches
-        self.assertEqual((engine.CARRY["aL"], engine.CARRY["eL"], engine.CARRY["bend"]), (10, 52, -2))   # the carried block is at belly height, in front
+        self.assertEqual((engine.CARRY["aL"], engine.CARRY["aR"], engine.CARRY["eL"], engine.CARRY["eR"], engine.CARRY["bend"]), (34, 34, 42, 42, -2))   # both forearms out in front
 
     def test_the_bottom_row_is_placed_crouching_and_a_higher_row_standing_and_he_squares_up_to_the_wall(self):
         sc = {"piles": [{"id": "pile", "prop": "block", "at": "left"}], "slots": [{"id": "wall", "prop": "block", "cols": 1, "rows": 3, "at": "right"}]}

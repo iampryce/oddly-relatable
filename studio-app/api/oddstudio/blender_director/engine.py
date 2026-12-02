@@ -68,7 +68,7 @@ def row_pose(ri):
     """reach pose for wall row index ri (0 = bottom row, floats ok) -> (arm,bend,el,crouch)"""
     ri=max(0.0,min(len(ROWS)-1,float(ri))); i=min(int(ri),len(ROWS)-2); u=ri-i
     return tuple(ROWS[i][k]+(ROWS[i+1][k]-ROWS[i][k])*u for k in range(4))
-CARRY=dict(aL=10,aR=10,eL=52,eR=52,aoL=-6,aoR=-6,bend=-2,gL=1,gR=1,swing=0)   # block held at belly height, in front
+CARRY=dict(aL=34,aR=34,eL=42,eR=42,aoL=-6,aoR=-6,bend=-2,gL=1,gR=1,swing=0)   # both forearms out in front, the block held ahead of the body
 ACT={}; DEF={}
 def action(name,dur,mn=0.5,face='target'):
     def deco(f): ACT[name]=f; DEF[name]=(dur,mn,face); return f
