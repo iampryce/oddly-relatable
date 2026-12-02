@@ -47,13 +47,44 @@ def caption(img, text, size=54):
     return img
 
 
+END_CARD_SECONDS = 2.0
+
+
+def end_card_image(lines, size):
+    """The end card: a dark panel with the channel's own text (first line, big) and its handles. `lines` come from ONE channel and nothing else."""
+    img = Image.new("RGB", size, (20, 24, 32))
+    d = ImageDraw.Draw(img)
+    y = int(size[1] * 0.36)
+    for i, ln in enumerate(lines):
+        font = ImageFont.truetype(str(FONT), 58 if i == 0 else 38)
+        w = d.textlength(ln, font=font)
+        while w > size[0] - 60 and font.size > 18:
+            font = ImageFont.truetype(str(FONT), font.size - 2)
+            w = d.textlength(ln, font=font)
+        d.text(((size[0] - w) / 2, y), ln, font=font, fill=(255, 255, 255) if i == 0 else (200, 210, 225))
+        y += int(font.size * 1.7)
+    return img
+
+
+def append_end_card(frames_dir, n, lines, fps=24, seconds=END_CARD_SECONDS):
+    """Add the end card as the last frames (n + 1 ...): returns the new frame count."""
+    frames_dir = Path(frames_dir)
+    with Image.open(frames_dir / "0001.png") as first:
+        size = first.size
+    card = end_card_image(lines, size)
+    k = max(1, round(seconds * fps))
+    for i in range(k):
+        card.save(frames_dir / f"{n + i + 1:04d}.png")
+    return n + k
+
+
 class Kit:
     def __init__(self, cid, set_layers):
         self.dir = Path(cid) if Path(str(cid)).is_absolute() else CAST / cid        # a cast id, or the folder of an approved pose sheet
         full = json.loads((self.dir / "manifest.json").read_text())
         self.man = full["poses"]
         self.identity = full.get("identity", "bun")                                 # the stick-v3 sheet's identity is its bun
-        self.extras = full.get("extras", ["bun"] if self.identity == "bun" else [])  # what the kit draws on the head: a bun, glasses
+        self.extras = rules.head_extras(full)                                      # what the kit draws on the head: a bun, glasses
         self.bun_colour = full.get("bun_colour", BUN_COLOUR)
         self.img = {n: Image.open(self.dir / p["file"]).convert("RGBA") for n, p in self.man.items()}
         self.k = HEAD_D_SCENE / self.man["stand"]["head"]["d"]

@@ -217,6 +217,7 @@ def _job(db, jid):
 
 
 def view(db: Session, s: ExplainerShort, compiled: dict | None = None) -> dict:
+    from . import channels as CH
     c = compiled if compiled is not None else _compile(s)
     sc = c.get("scene")
     st = c.get("story") or {}
@@ -241,6 +242,7 @@ def view(db: Session, s: ExplainerShort, compiled: dict | None = None) -> dict:
         "music": {"track": M.details(track) if track else None, "offset": s.music_offset},
         "final": {"job": fj, "url": _url(s.final_key), "thumbnail": _url(s.thumbnail_key), "caption": s.caption},
         "approved_at": s.approved_at.isoformat() if s.approved_at else None,
+        "channel": CH.profile(CH.channel_of(db, s)),
         "platform_warnings": M.platform_warnings(track.platforms, list(M.PLATFORMS)) if track else [],
         "openai_key": _openai_key_set(db),
         "updated_at": s.updated_at.isoformat() if s.updated_at else None,
@@ -257,6 +259,7 @@ def _openai_key_set(db) -> bool:
 
 class IdeaIn(BaseModel):
     idea: str
+    studio: str = "stick-man"                 # the selected studio: its channel is stored on the short at creation
 
 
 @router.get("/shorts")
@@ -271,7 +274,8 @@ def new_short(body: IdeaIn, db: Session = Depends(get_db)):
     idea = body.idea.strip()
     if len(idea) < 3:
         raise HTTPException(422, "type an idea first")
-    s = ExplainerShort(idea=idea[:4000], prompt=build_prompt(db, idea), status="idea", created_at=now(), updated_at=now())
+    from . import channels as CH
+    s = ExplainerShort(idea=idea[:4000], prompt=build_prompt(db, idea), status="idea", channel_id=CH.ensure_default(db, body.studio).id, created_at=now(), updated_at=now())
     db.add(s)
     db.commit()
     return view(db, s)
@@ -567,9 +571,10 @@ def export(sid: int, db: Session = Depends(get_db)):
 
 @router.get("/shorts/{sid}/caption.txt")
 def caption_txt(sid: int, db: Session = Depends(get_db)):
+    from . import channels as CH
     s = _short(db, sid)
     return Response(s.caption or "", media_type="text/plain; charset=utf-8",
-                    headers={"Content-Disposition": f'attachment; filename="short{s.id}-caption.txt"'})
+                    headers={"Content-Disposition": f'attachment; filename="{CH.file_prefix(CH.channel_of(db, s))}short{s.id}-caption.txt"'})
 
 
 # ---------------------------------------------------------------- music library

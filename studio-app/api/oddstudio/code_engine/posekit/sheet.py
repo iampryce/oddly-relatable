@@ -334,7 +334,8 @@ def preview(folder: Path, pose: str, expression: str = "calm"):
         return Image.open(io.BytesIO(buf.getvalue())).convert("RGBA")
     out = Image.new("RGBA", im.size, (0, 0, 0, 0))
     pos = (round(h["cx"] - size / 2), round(h["cy"] - size / 2))
-    extras = man.get("extras", ["bun"] if man.get("identity", "bun") == "bun" else [])
+    from . import rules
+    extras = rules.head_extras(man)
     bun_on = "bun" in extras and pose != "lie"
     behind = bun_on and figure_v3.bun_spec(angle)[3]
     if bun_on:

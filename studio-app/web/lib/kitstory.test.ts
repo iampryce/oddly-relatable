@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {characterLine, checkStatus, customSlug, missingChoiceLabel, renderBusy, renderButton, renderStatus} from './kitstory.ts';
+import {castReady, characterLine, checkStatus, makePosesLabel, pickTrack, customSlug, missingChoiceLabel, renderBusy, renderButton, renderStatus} from './kitstory.ts';
 import type {KitCheck, KitRender} from './kitstory.ts';
 
 const ok: KitCheck = {ok: true, story: {}, notes: [], flags: [], set: 'bedroom', seconds: 14.8, fix_prompt: null};
@@ -37,4 +37,23 @@ test('a plain-words action offers the closest pose for free or a new pose with a
   assert.equal(customSlug('pours a coffee!'), 'x_pours_a_coffee');
   assert.match(checkStatus({...bad, missing_poses: [m]}), /1 action need a pose/);
   assert.match(checkStatus({...bad, new_characters: [{name: 'Bo', look: 'tall'}]}), /new character needs a pose sheet/i);
+});
+
+test('the cast list decides when rendering is allowed; new characters offer their poses with the price', () => {
+  const row = (state: any) => ({name: 'Bo', state, saved_id: null, look: '', price_usd: 0.71});
+  assert.equal(castReady({...ok, cast: [row('approved')]}), true);
+  assert.equal(castReady({...ok, cast: [row('approved'), row('new')]}), false);
+  assert.equal(renderButton({...ok, cast: [row('needs_approval')]}, null).disabled, true);
+  assert.equal(renderButton({...ok, cast: [row('approved')]}, null).disabled, false);
+  assert.equal(makePosesLabel(row('new')), "Make Bo's 18 poses · $0.71");
+  assert.match(checkStatus({...ok, cast: [row('new')]}), /Approve the characters below/);
+});
+
+test("music: the story's mood picks the track, claimed ones never, Change moves on", () => {
+  const tr = [{id: 1, title: 'A', moods: ['calm']}, {id: 2, title: 'B', moods: ['funny']}, {id: 3, title: 'C', moods: ['funny'], claimed: true}, {id: 4, title: 'D', moods: ['funny']}];
+  assert.equal(pickTrack(tr, 'funny')?.id, 2);
+  assert.equal(pickTrack(tr, 'funny', [2])?.id, 4);
+  assert.equal(pickTrack(tr, 'funny', [2, 4])?.id, 1);
+  assert.equal(pickTrack(tr, 'sad')?.id, 1);
+  assert.equal(pickTrack([], 'funny'), null);
 });

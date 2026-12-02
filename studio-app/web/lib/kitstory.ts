@@ -4,9 +4,11 @@ export type KitCharacter = {id: number; name: string; poses: string[]; pose_coun
 export type KitFlag = {where: string; message: string};
 export type MissingPose = {beat: number; who: string; word: string; closest: string};
 export type NewCharacter = {name: string; look: string};
-export type KitCheck = {ok: boolean; story: any; notes: string[]; flags: KitFlag[]; set?: string; set_why?: string; seconds?: number; fix_prompt: string | null;
+export type CastRow = {name: string; state: 'approved' | 'needs_approval' | 'new'; saved_id: number | null; look: string; thumb?: string | null; price_usd: number};
+export type KitCheck = {ok: boolean; story: any; cast?: CastRow[]; notes: string[]; flags: KitFlag[]; set?: string; set_why?: string; seconds?: number; fix_prompt: string | null;
   missing_poses?: MissingPose[]; new_characters?: NewCharacter[]};
-export type KitRender = {job: number; status: string; progress: {frames_done?: number; frames?: number}; error: string; url: string | null; seconds?: number; set?: string};
+export type KitRender = {job: number; status: string; progress: {frames_done?: number; frames?: number}; error: string; url: string | null; poster?: string | null; seconds?: number; set?: string};
+export type MusicTrack = {id: number; title: string; artist?: string; claimed?: boolean; moods?: string[]};
 
 // The sheet has `pose_count` poses (18); the writer sees fewer ACTIONS (16) because the 3 walk frames are one 'walk'.
 export function characterLine(c: KitCharacter): string {
@@ -23,11 +25,27 @@ export function missingChoiceLabel(m: MissingPose, kind: 'closest' | 'new'): str
   return kind === 'closest' ? `Use the "${m.closest}" pose (free)` : 'Make a new pose · $0.04 (you confirm first)';
 }
 
+// Every character in the story has an approved pose sheet.
+export const castReady = (c: KitCheck | null) => !!c && (c.cast || []).every(r => r.state === 'approved');
+export const makePosesLabel = (r: CastRow) => `Make ${r.name}'s 18 poses · $${r.price_usd.toFixed(2)}`;
+
+// The track the studio picks for a story: the first usable one tagged with the story's music_mood (skipping the ones already tried), else the first usable one.
+export function pickTrack(tracks: MusicTrack[], mood: string | null | undefined, skip: number[] = []): MusicTrack | null {
+  const usable = tracks.filter(t => !t.claimed);
+  const m = (mood || '').toLowerCase().trim();
+  const match = usable.filter(t => m && (t.moods || []).some(x => x.toLowerCase() === m));
+  const ordered = [...match, ...usable.filter(t => !match.includes(t))];
+  return ordered.find(t => !skip.includes(t.id)) ?? ordered[0] ?? null;
+}
+
+export const APPROVED_NOTE = 'Approved and saved to All shorts. Nothing is posted automatically: posting to YouTube, TikTok and Facebook is not connected yet, so download the video and post it by hand.';
+
 // The one status line under the paste box.
 export function checkStatus(c: KitCheck | null): string {
   if (!c) return 'Paste ChatGPT\'s whole answer, then check it.';
   if ((c.new_characters || []).length) return `${c.new_characters!.length === 1 ? 'A new character needs' : 'New characters need'} a pose sheet first (below).`;
   if ((c.missing_poses || []).length) return `${c.missing_poses!.length} action${c.missing_poses!.length === 1 ? '' : 's'} need a pose: choose below.`;
+  if (c.ok && (c.cast || []).some(r => r.state !== 'approved')) return 'The story is fine. Approve the characters below before rendering.';
   if (c.ok && c.notes.length) return `Ready. ${c.notes.length} small ${c.notes.length === 1 ? 'change was' : 'changes were'} made for you (listed below).`;
   if (c.ok) return `Ready: ${c.seconds ? `${c.seconds.toFixed(1)} s` : 'the story'} in the ${c.set} set.`;
   return `${c.flags.length} thing${c.flags.length === 1 ? '' : 's'} to fix. Copy the fix-it prompt, paste it into ChatGPT, then paste the new answer here.`;
@@ -46,5 +64,5 @@ export const renderBusy = (r: KitRender | null) => !!r && (r.status === 'queued'
 // The render button: free, and only when the answer passed the check.
 export function renderButton(c: KitCheck | null, r: KitRender | null): {label: string; disabled: boolean} {
   if (renderBusy(r)) return {label: 'Drawing…', disabled: true};
-  return {label: 'Render the preview · $0', disabled: !c || !c.ok};
+  return {label: 'Render the preview · $0', disabled: !c || !c.ok || !castReady(c)};
 }

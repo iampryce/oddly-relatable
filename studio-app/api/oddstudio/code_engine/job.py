@@ -78,7 +78,8 @@ def explainer_export(ctx: Ctx) -> dict:
         raise RuntimeError("the story no longer compiles: " + res["flags"][0]["message"])
     sc = res["scene"]
     story = res["story"]
-    name = sc["id"]
+    from . import channels as CH
+    name = CH.file_prefix(CH.channel_of(ctx.db, s)) + sc["id"]                    # export files start with the channel slug
     out = work / f"{name}.mp4"
     track = ctx.db.get(MusicTrack, s.music_track_id) if s.music_track_id else None
     if track:
@@ -187,6 +188,12 @@ def posekit_render(ctx: Ctx) -> dict:
         ctx.db.commit()
 
     n, notes = R.render_frames(comp["kit_story"], work / "frames", kit, progress)
+    from ..models import ExplainerShort
+    from . import channels as CH
+    short = ctx.db.get(ExplainerShort, int(p["short_id"])) if p.get("short_id") else None
+    channel = CH.channel_of(ctx.db, short) if short else CH.ensure_default(ctx.db)   # the channel comes from the short, never from the request
+    card = CH.end_card_lines(channel)
+    n = R.append_end_card(work / "frames", n, card, comp["kit_story"]["fps"])        # the end card: this channel's text and handles only
     silent = R.encode(work / "frames", work / "silent.mp4", comp["kit_story"]["fps"], music._ff("ffmpeg"))
     out = silent
     mus = None
@@ -194,14 +201,26 @@ def posekit_render(ctx: Ctx) -> dict:
         mus = storage().get_to_file(p["music_key"], work / ("music" + Path(p["music_key"]).suffix))
         out = work / "render.mp4"
         music.add_music(silent, out, mus)
-    a = store_asset(ctx.db, ep_id=ctx.job.episode_id, src=out, key=f"posekit/job{ctx.job.id}/video.mp4", kind="video",
+    vname = f"{channel.slug}-short{short.id if short else ctx.job.id}.mp4"
+    a = store_asset(ctx.db, ep_id=ctx.job.episode_id, src=out, key=f"posekit/job{ctx.job.id}/{vname}", kind="video",
                     label=f"Pose-sheet kit: {comp['kit_story']['title'] or 'story'}", content_type="video/mp4", job_id=ctx.job.id)
     ctx.job.progress = {"frames_done": n, "frames": n}
+    poster = None
+    try:                                                    # the preview's poster is its first frame
+        from PIL import Image
+        pj = work / "poster.jpg"
+        Image.open(work / "frames" / "0001.png").convert("RGB").save(pj, "JPEG", quality=85)
+        poster = store_asset(ctx.db, ep_id=ctx.job.episode_id, src=pj, key=f"posekit/job{ctx.job.id}/poster.jpg", kind="image",
+                             label="Pose-sheet kit: first frame", content_type="image/jpeg", job_id=ctx.job.id)
+    except Exception:
+        poster = None
     if p.get("short_id"):                                   # the Explainer Short follows its video: it shows as rendered, waiting for the owner's approval
         from ..models import ExplainerShort
         short = ctx.db.get(ExplainerShort, int(p["short_id"]))
         if short:
             short.render_job_id, short.render_key, short.status = ctx.job.id, a.storage_key, "rendered"
+            short.approved_at = None                        # a new preview needs a new approval
+            short.caption = CH.caption_text(channel, comp["kit_story"].get("title") or short.title or "")
             if p.get("music_track_id"):
                 short.music_track_id = int(p["music_track_id"])
             if comp["kit_story"].get("title") and short.title in ("", "Untitled"):
@@ -209,4 +228,5 @@ def posekit_render(ctx: Ctx) -> dict:
     ctx.db.commit()
     ctx.log(f"Pose-sheet kit: {n} frames, set {comp['set']} ({comp['set_why']}), music {'yes' if mus else 'no'}, $0")
     return {"asset_id": a.id, "storage_key": a.storage_key, "frames": n, "seconds": round(n / comp["kit_story"]["fps"], 2), "set": comp["set"],
-            "notes": comp["notes"] + notes.get("head_turns", []) and comp["notes"], "music": bool(mus), "walk": notes.get("walk")}
+            "notes": comp["notes"] + notes.get("head_turns", []) and comp["notes"], "music": bool(mus), "walk": notes.get("walk"),
+            "poster_key": poster.storage_key if poster else None, "channel_id": channel.id, "channel": channel.name, "end_card": card, "file_name": vname}

@@ -262,7 +262,7 @@ def compile_kit_story(story: dict, manifests, fps: int = 24, choices: dict | Non
     sig = {}
     for n in actors:                                                        # two characters with the same look cannot be told apart
         m = have[n]
-        key = (tuple(m.get("extras") or []), m.get("bun_colour") if "bun" in (m.get("extras") or []) else None, (m.get("look") or "").strip().lower())
+        key = (tuple(rules.head_extras(m)), m.get("bun_colour") if "bun" in rules.head_extras(m) else None, (m.get("look") or "").strip().lower())
         if key in sig:
             notes.append(f"{sig[key]} and {n} have the same look: give each character its own one-line look before a real video")
         sig.setdefault(key, n)

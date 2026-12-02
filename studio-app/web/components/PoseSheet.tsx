@@ -18,7 +18,7 @@ function Overlay({a}: {a: Anchor | undefined}) {
   </svg>;
 }
 
-export function PoseSheetPanel({savedId}: {savedId: number}) {
+export function PoseSheetPanel({savedId, onApproved}: {savedId: number; onApproved?: () => void}) {
   const [v, setV] = useState<SheetView | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);      // 'make' or a pose name
   const [anchors, setAnchors] = useState(false);
@@ -27,6 +27,8 @@ export function PoseSheetPanel({savedId}: {savedId: number}) {
   const base = `/explainer/characters/saved/${savedId}/posesheet`;
   const load = () => api(base).then(setV).catch(e => setErr(e.message));
   useEffect(() => { load(); }, [savedId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const approvedNow = !!v?.approved;
+  useEffect(() => { if (approvedNow) onApproved?.(); }, [approvedNow]); // eslint-disable-line react-hooks/exhaustive-deps
   const busy = !!v && running(v);
   useEffect(() => {
     if (!busy) return;

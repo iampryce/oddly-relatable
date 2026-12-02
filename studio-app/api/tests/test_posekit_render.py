@@ -272,6 +272,49 @@ class KitRenderTests(unittest.TestCase):
                 for part in ("head", "torso", "legs"):
                     self.assertGreater(gap(full, body[part]), 0.0, (i, part, a["pose"], b["pose"]))
 
+    def test_each_actor_gets_only_its_own_kit_extras_in_every_frame(self):
+        """Mia: a kit bun (her manifest is the OLD shape, extras = [], repaired on load). Bo: kit glasses and no bun. TEST: both reuse the stick-v3 images."""
+        import tempfile
+        from oddstudio.code_engine import figure_v3
+        from oddstudio.code_engine.posekit import render, sets
+        mia = self.character()
+        bo_spec = {**SPEC, "name": "Bo", "hair": {"type": "short", "colour": "#2E2A29"}, "accessories": ["glasses"], "description": "short black hair, round glasses"}
+        self.second(look_spec=bo_spec)
+        mf = self.folder("Mia") / "manifest.json"
+        man = json.loads(mf.read_text())
+        man["extras"] = []                                                            # the shape an earlier build wrote
+        mf.write_text(json.dumps(man))
+        comp = self.c.post("/api/explainer/posekit/compile", json={"saved_id": mia, "story": self.TWO}).json()
+        self.assertEqual(comp["flags"], [], comp)
+        kits = {n: render.Kit(str(self.folder(n)), sets.draw("bedroom")) for n in ("Mia", "Bo")}
+        self.assertEqual((kits["Mia"].extras, kits["Bo"].extras), (["bun"], ["glasses"]))
+        calls, faces, cur = [], [], [None]
+        orig_head, orig_face = render.Kit.head_layers, figure_v3.draw_face_features
+        for n, k in kits.items():
+            k.who = n
+            sp = k._sprite
+            k._sprite = (lambda n, sp: lambda *a, **kw: (cur.__setitem__(0, n), sp(*a, **kw))[1])(n, sp)
+
+        def head_spy(self, behind, over, *a, **kw):
+            r = orig_head(self, behind, over, *a, **kw)
+            calls.append((self.who, bool(behind.getbbox() or over.getbbox())))               # was a kit bun drawn on this actor in this frame
+            return r
+
+        def face_spy(c, expr, blink, angle=None, glasses=False, **kw):
+            faces.append((cur[0], bool(glasses)))
+            return orig_face(c, expr, blink, angle=angle, glasses=glasses, **kw)
+        render.Kit.head_layers, figure_v3.draw_face_features = head_spy, face_spy
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                n, _ = render.render_multi(comp["kit_story"], d, kits)
+        finally:
+            render.Kit.head_layers, figure_v3.draw_face_features = orig_head, orig_face
+        self.assertEqual(len(calls), 2 * n)
+        self.assertTrue(all(drawn for who, drawn in calls if who == "Mia"), "Mia lost her bun in a frame")
+        self.assertEqual(sum(1 for who, drawn in calls if who == "Mia"), n)
+        self.assertFalse(any(drawn for who, drawn in calls if who == "Bo"), "Bo got a kit bun")
+        self.assertEqual(set(faces), {("Mia", False), ("Bo", True)})                          # glasses only on Bo's face
+
     def test_seats_come_from_the_set_the_office_has_two_chairs_and_nobody_stands_up_until_they_run_out(self):
         mia = self.character()
         self.second()
@@ -393,6 +436,76 @@ class KitRenderTests(unittest.TestCase):
         self.assertFalse(v["ok"])                                                            # Bo has no approved sheet yet
         self.assertEqual([n["name"] for n in v["new_characters"]], ["Bo"])
 
+    def test_the_check_lists_the_cast_and_redo_gets_a_change_prompt(self):
+        mia = self.character()
+        v = self.c.post("/api/explainer/posekit/validate", json={"saved_id": mia, "text": self.TWO}).json()
+        cast = {r["name"]: r for r in v["cast"]}
+        self.assertEqual((cast["Mia"]["state"], cast["Bo"]["state"]), ("approved", "new"), cast)
+        self.assertTrue(cast["Mia"]["thumb"])
+        self.assertEqual(cast["Bo"]["look"], "tall, short black hair, round glasses")
+        self.assertAlmostEqual(cast["Bo"]["price_usd"], self.sheet.plan(Path("/nonexistent-new-character"))["usd"], places=4)   # the sheet's price is on the button (18 poses: $0.71)
+        self.second()
+        v = self.c.post("/api/explainer/posekit/validate", json={"saved_id": mia, "text": self.TWO}).json()
+        self.assertEqual({r["name"]: r["state"] for r in v["cast"]}, {"Mia": "approved", "Bo": "approved"})
+        r = self.c.post("/api/explainer/posekit/change-prompt", json={"saved_id": mia, "story": v["story"], "change": "make the ending funnier"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIn("make the ending funnier", r.json()["prompt"])
+        self.assertIn("CURRENT STORY", r.json()["prompt"])
+        self.assertEqual(self.c.post("/api/explainer/posekit/change-prompt", json={"saved_id": mia, "story": v["story"], "change": " "}).status_code, 422)
+
+    def test_a_video_shows_only_its_own_channels_handles_and_the_channel_moves_only_with_a_confirm(self):
+        cid = self.character()
+        A = self.c.get("/api/explainer/channels").json()[0]
+        self.assertEqual((A["name"], A["slug"]), ("Mister Archibald", "mister-archibald"))
+        self.c.put(f"/api/explainer/channels/{A['id']}", json={"youtube": "@archibald_yt", "tiktok": "@archibald_tok", "facebook": "fb.com/archibald"})
+        B = self.c.post("/api/explainer/channels", json={"name": "Other Channel"}).json()
+        self.c.put(f"/api/explainer/channels/{B['id']}", json={"youtube": "@other_yt", "tiktok": "@other_tok", "facebook": "fb.com/other"})
+        sa = self.c.post("/api/explainer/shorts", json={"idea": "snooze"}).json()
+        self.assertEqual(sa["channel"]["id"], A["id"])                                         # stored at creation, from the selected studio
+        sb = self.c.post("/api/explainer/shorts", json={"idea": "snooze two"}).json()
+        r = self.c.put(f"/api/explainer/shorts/{sb['id']}/idea", json={"idea": "snooze two!", "channel_id": B["id"]})
+        self.assertEqual(self.c.get(f"/api/explainer/shorts/{sb['id']}").json()["channel"]["id"], A["id"])   # nothing silently changes it
+        self.assertEqual(self.c.post(f"/api/explainer/shorts/{sb['id']}/channel", json={"channel_id": B["id"], "confirm_channel": "wrong"}).status_code, 409)
+        mv = self.c.post(f"/api/explainer/shorts/{sb['id']}/channel", json={"channel_id": B["id"], "confirm_channel": "Other Channel"})
+        self.assertEqual(mv.status_code, 200, mv.text)
+        self.assertEqual(self.c.get(f"/api/explainer/shorts/{sb['id']}").json()["channel"]["id"], B["id"])
+        out = {}
+        for tag, short in (("A", sa), ("B", sb)):
+            r = self.c.post("/api/explainer/posekit/render", json={"saved_id": cid, "story": self.KIT, "short_id": short["id"], "channel_id": 999})   # a channel in the request is ignored
+            self.assertEqual(r.status_code, 200, r.text)
+            self.env.run_jobs(["posekit_render"])
+            st = self.c.get(f"/api/explainer/posekit/renders/{r.json()['job']}").json()
+            self.assertEqual(st["status"], "succeeded", st)
+            from oddstudio.models import Job
+            from oddstudio.db import new_session
+            with new_session() as db:
+                res = db.get(Job, r.json()["job"]).result
+            out[tag] = (res, r.json()["job"], short["id"])
+        mine = {"A": ("@archibald_yt", "@archibald_tok", "fb.com/archibald"), "B": ("@other_yt", "@other_tok", "fb.com/other")}
+        for tag, (res, job, sid) in out.items():
+            other = "B" if tag == "A" else "A"
+            text = " ".join(res["end_card"])
+            for h in mine[tag]:
+                self.assertIn(h, text)                                                         # the end card has its own handles ...
+            for h in mine[other]:
+                self.assertNotIn(h, text)                                                      # ... and never the other channel's
+            cap = self.c.get(f"/api/explainer/shorts/{sid}").json()["final"]["caption"]
+            for h in mine[other]:
+                self.assertNotIn(h, cap)
+            for h in mine[tag]:
+                self.assertIn(h, cap)
+            slug = "mister-archibald" if tag == "A" else "other-channel"
+            self.assertTrue(res["file_name"].startswith(slug + "-"), res["file_name"])         # export file names start with the channel slug
+            self.assertIn(res["file_name"], res["storage_key"])
+        self.assertEqual(out["A"][0]["channel_id"], A["id"])
+        self.assertEqual(self.c.get(f"/api/explainer/shorts/{out['A'][2]}/caption.txt").headers["content-disposition"].split("filename=")[1].strip('"')[:17], "mister-archibald-")
+        # moving after a render drops the approval and the old preview can no longer be approved for the new channel
+        a_job = out["A"][1]
+        self.assertEqual(self.c.post(f"/api/explainer/posekit/renders/{a_job}/approve", json={"short_id": out["A"][2]}).status_code, 200)
+        self.c.post(f"/api/explainer/shorts/{out['A'][2]}/channel", json={"channel_id": B["id"], "confirm_channel": "other channel"})
+        self.assertIsNone(self.c.get(f"/api/explainer/shorts/{out['A'][2]}").json()["approved_at"])
+        self.assertEqual(self.c.post(f"/api/explainer/posekit/renders/{a_job}/approve", json={"short_id": out["A"][2]}).status_code, 409)
+
     def test_a_render_takes_a_library_track_and_follows_its_short(self):
         """Slice 4: the video gets a music track from the library (its audio is mixed in), and the Explainer Short shows it as rendered."""
         import subprocess
@@ -415,6 +528,12 @@ class KitRenderTests(unittest.TestCase):
         got = self.c.get(f"/api/explainer/shorts/{short['id']}").json()
         self.assertEqual(got["status"], "rendered")                                           # the short follows its video
         self.assertTrue(got["render"]["url"])
+        self.assertTrue(st["poster"], st)                                                     # the preview's poster is its first frame
+        self.assertEqual(self.c.get(st["poster"]).status_code, 200)
+        ap = self.c.post(f"/api/explainer/posekit/renders/{r.json()['job']}/approve", json={"short_id": short["id"]})
+        self.assertEqual(ap.status_code, 200, ap.text)                                        # Approve saves it with the short
+        self.assertEqual(self.c.get(f"/api/explainer/shorts/{short['id']}").json()["status"], "approved")
+        self.assertEqual(self.c.post(f"/api/explainer/posekit/renders/{r.json()['job'] + 99}/approve", json={"short_id": short["id"]}).status_code, 404)
         self.assertEqual(self.c.post("/api/explainer/posekit/render", json={**body, "music_track_id": 9999}).status_code, 404)
         # the render really has an audio track
         from oddstudio.models import Job

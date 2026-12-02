@@ -329,6 +329,21 @@ class BinItem(Base):
 
 
 # ------------------------------------------------------------------ Explainer Shorts (code engine, 2026-11-29)
+class Channel(Timestamps, Base):
+    """A channel profile (one per studio to start: Stick Man Studio posts to Mister Archibald). Its handles are the ONLY handles a video of this
+    channel may show (end card, caption) and the only accounts it may ever post to."""
+    __tablename__ = "channels"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    studio_id: Mapped[str] = mapped_column(String(40), index=True)
+    slug: Mapped[str] = mapped_column(String(80), unique=True)
+    name: Mapped[str] = mapped_column(String(120))
+    youtube: Mapped[str] = mapped_column(String(300), default="")
+    tiktok: Mapped[str] = mapped_column(String(300), default="")
+    facebook: Mapped[str] = mapped_column(String(300), default="")
+    end_card_text: Mapped[str] = mapped_column(String(200), default="")
+    caption_style: Mapped[str] = mapped_column(String(20), default="plain")      # plain | hashtags
+
+
 class ExplainerShort(Timestamps, Base):
     """One Explainer Short, from the owner's idea to the export: idea -> ChatGPT prompt -> story JSON (story, beats,
     character specs, style) -> review -> preview -> render -> music -> approve -> export (code_engine/explainer.py)."""
@@ -349,6 +364,7 @@ class ExplainerShort(Timestamps, Base):
     thumbnail_key: Mapped[str] = mapped_column(String(500), default="")
     caption: Mapped[str] = mapped_column(Text, default="")
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    channel_id: Mapped[int | None] = mapped_column(Integer, nullable=True)       # set at creation; changes only by the explicit, confirmed move
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 

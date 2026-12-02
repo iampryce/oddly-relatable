@@ -17,7 +17,7 @@ export type Short = {id: number; title: string; idea: string; prompt: string; st
   render: {job: JobView; url: string | null; stale: boolean};
   music: {track: Track | null; offset: number};
   final: {job: JobView; url: string | null; thumbnail: string | null; caption: string};
-  approved_at: string | null; platform_warnings: string[]; openai_key: boolean};
+  approved_at: string | null; channel?: import('./channels').Channel | null; platform_warnings: string[]; openai_key: boolean};
 
 export const STATUS_LABEL: Record<string, string> = {
   idea: 'Idea: waiting for the story', story: 'Story pasted', rendering: 'Rendering', rendered: 'Rendered',

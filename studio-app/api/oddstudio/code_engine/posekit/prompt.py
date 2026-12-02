@@ -107,6 +107,22 @@ YOUR JSON:
 """
 
 
+def change_prompt(original: str, change: str, poses) -> str:
+    """The prompt for the owner's 'what to change' note after a preview: the current story and the change, in the same format and vocabulary."""
+    pl = pose_list(poses)
+    return f"""Here is the story I made a video from. Change it like this: {change.strip()}
+
+Allowed poses: {', '.join(n for n, _ in pl)}.
+Allowed emotions: {', '.join(emotion_list())}.
+Allowed sets: {', '.join(sets.ids())} (or a short description of the place).
+
+Return the SAME story as ONE JSON object only (schema "{SCHEMA}"), changing only what the change needs. Keep the other beats exactly as they are.
+
+CURRENT STORY:
+{original}
+"""
+
+
 def extract_json(text: str):
     """The JSON object in ChatGPT's answer (it may be wrapped in a code fence or have a sentence around it)."""
     if isinstance(text, dict):

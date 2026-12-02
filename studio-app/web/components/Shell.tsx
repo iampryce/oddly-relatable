@@ -11,6 +11,7 @@ const NAV = [['/', 'Home'], ['/explainer/library', 'Library'], ['/settings', 'Se
 
 // the pages reached from Settings › Advanced keep Settings highlighted
 export const ADVANCED = [
+  ['/settings/channels', 'Channels', 'Channel names, handles, end-card text and caption style'],
   ['/chat', 'Chat', 'Ask the studio questions'],
   ['/overview', 'Overview', 'Studio totals, disk use and recent activity'], ['/ideas', 'Ideas', 'Script-first ideas and audio uploads'],
   ['/scripts', 'Scripts', 'Scripts waiting for approval'], ['/storyboards', 'Storyboards', 'Storyboards waiting for approval'],

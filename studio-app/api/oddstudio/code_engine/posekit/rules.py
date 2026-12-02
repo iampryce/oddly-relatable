@@ -98,3 +98,12 @@ def free_spot(boxes_fn, obstacles: dict, preferred: float, lo: float = 40.0, hi:
         if best is None or a < best[1]:
             best = (float(x), a)
     return best[0], best[1], abs(best[0] - preferred) > 1
+
+
+def head_extras(man: dict) -> list:
+    """What the KIT draws on this character's head (a bun, glasses), from its manifest. Manifests made by one earlier build listed the custom
+    x_* poses here instead, so a bun identity with no 'bun' in the list is repaired rather than silently losing the bun."""
+    ex = [e for e in (man.get("extras") if "extras" in man else (["bun"] if man.get("identity", "bun") == "bun" else [])) or [] if e in ("bun", "glasses")]
+    if man.get("identity", "bun") == "bun" and "bun" not in ex:
+        ex.insert(0, "bun")
+    return ex

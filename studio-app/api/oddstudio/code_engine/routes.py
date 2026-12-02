@@ -541,7 +541,51 @@ def posekit_render_status(job_id: int, db: Session = Depends(get_db)):
         raise HTTPException(404, "not found")
     res = j.result or {}
     return {"job": j.id, "status": j.status, "progress": j.progress or {}, "error": j.error or "",
-            "url": storage().url(res["storage_key"]) if res.get("storage_key") else None, "seconds": res.get("seconds"), "set": res.get("set")}
+            "url": storage().url(res["storage_key"]) if res.get("storage_key") else None, "seconds": res.get("seconds"), "set": res.get("set"),
+            "poster": storage().url(res["poster_key"]) if res.get("poster_key") else None, "music": res.get("music_title") or ("" if not res.get("music") else "music")}
+
+
+class RenderApproveIn(BaseModel):
+    short_id: int
+
+
+@router.post("/posekit/renders/{job_id}/approve")
+def posekit_render_approve(job_id: int, body: RenderApproveIn, db: Session = Depends(get_db)):
+    """Approve the previewed video of a short: it is saved with the short (All shorts) and marked approved. Nothing is posted from here."""
+    from ..models import ExplainerShort, Job
+    j = db.get(Job, job_id)
+    s = db.get(ExplainerShort, body.short_id)
+    if not j or j.kind != "posekit_render" or not s:
+        raise HTTPException(404, "not found")
+    if j.status != "succeeded" or s.render_job_id != j.id or not s.render_key:
+        raise HTTPException(409, "this is not the latest finished preview of the short")
+    from . import channels as CH
+    ch = CH.channel_of(db, s)
+    if (j.result or {}).get("channel_id") != ch.id:
+        raise HTTPException(409, f"this preview was drawn for another channel: render again for {ch.name}")
+    s.approved_at, s.status = now(), "approved"
+    db.commit()
+    return {"approved_at": s.approved_at.isoformat(), "short_id": s.id}
+
+
+class ChangePromptIn(BaseModel):
+    saved_id: int
+    story: dict
+    change: str
+
+
+@router.post("/posekit/change-prompt")
+def posekit_change_prompt(body: ChangePromptIn, db: Session = Depends(get_db)):
+    """'Redo': the ChatGPT prompt that applies the owner's change to the current story (one copy, one paste); the short loses its approval."""
+    from .posekit import cast, prompt as P
+    if not body.change.strip():
+        raise HTTPException(422, "say what to change")
+    try:
+        mans, _ = cast.resolve(db, body.saved_id, body.story)
+    except LookupError as e:
+        raise HTTPException(404 if "not found" in str(e) else 409, str(e))
+    allp = mans["poses"] if "poses" in mans else next(iter(mans.values()))["poses"]
+    return {"prompt": P.change_prompt(json.dumps(body.story, indent=1), body.change, allp)}
 
 
 # ---------------------------------------------------------------- the ChatGPT prompt and the paste-back check (one copy, one paste)
@@ -591,6 +635,30 @@ def posekit_prompt(body: KitPromptIn, db: Session = Depends(get_db)):
             "poses": [{"name": n, "text": d} for n, d in P.pose_list(man["poses"])], "emotions": P.emotion_list(), "sets": sets.ids()}
 
 
+def _cast_list(db: Session, chosen_id: int, story: dict) -> list:
+    """Who is in the story and where each stands: approved (can act now), needs approval (saved, sheet not approved) or new (to be made)."""
+    from .posekit import cast, sheet
+    names = cast.names_in(story)
+    if not names:
+        c = db.get(SavedCharacter, chosen_id)
+        names = [c.name] if c else []
+    looks = {x.get("name", "").lower(): x.get("look", "") for x in (story.get("characters") or []) if isinstance(x, dict)}
+    price = sheet.plan(Path("/nonexistent-new-character"))["usd"]
+    rows = db.query(SavedCharacter).order_by(SavedCharacter.id).all()
+    out = []
+    for n in names[:3]:
+        c = next((x for x in rows if x.name.lower() == n.lower() and not _is_archived(x.id)), None)
+        if c is None and len(names) == 1:
+            c = db.get(SavedCharacter, chosen_id)
+        if c is None:
+            out.append({"name": n, "state": "new", "saved_id": None, "look": looks.get(n.lower(), ""), "price_usd": price})
+        else:
+            ok = sheet.approved_manifest(_poses_dir(c.id)) is not None
+            out.append({"name": c.name, "state": "approved" if ok else "needs_approval", "saved_id": c.id, "look": (c.spec or {}).get("description", ""),
+                        "thumb": f"/api/explainer/characters/saved/{c.id}/posesheet/stand.png" if ok else None, "price_usd": price})
+    return out
+
+
 @router.post("/posekit/validate")
 def posekit_validate(body: KitValidateIn, db: Session = Depends(get_db)):
     """Check ChatGPT's pasted answer: the story with every close miss mapped to the nearest real pose/emotion (a plain note each), the flags
@@ -609,7 +677,7 @@ def posekit_validate(body: KitValidateIn, db: Session = Depends(get_db)):
     issues = [f["message"] for f in comp["flags"] if not f["message"].startswith("choose how to draw")]
     original = json.dumps(story, indent=1) if isinstance(story, dict) else str(story)
     allp = mans["poses"] if "poses" in mans else next(iter(mans.values()))["poses"] if mans else {}
-    return {"ok": not comp["flags"], "story": story, "notes": comp["notes"], "flags": comp["flags"], "set": comp["set"], "set_why": comp["set_why"],
+    return {"ok": not comp["flags"], "story": story, "cast": _cast_list(db, body.saved_id, story), "notes": comp["notes"], "flags": comp["flags"], "set": comp["set"], "set_why": comp["set_why"],
             "seconds": comp["seconds"], "missing_poses": comp.get("missing_poses", []), "new_characters": comp.get("new_characters", []),
             "fix_prompt": P.fix_prompt(original, issues, allp) if issues else None}
 

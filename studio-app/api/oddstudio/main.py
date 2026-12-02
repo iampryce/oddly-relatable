@@ -122,6 +122,8 @@ app.include_router(local_describe.router)
 from .code_engine import explainer as explainer_routes, routes as code_engine_routes  # noqa: E402  (Explainer Shorts)
 app.include_router(code_engine_routes.router)
 app.include_router(explainer_routes.router)
+from .code_engine import channels as channel_routes  # noqa: E402  (channel profiles, multi-channel safety)
+app.include_router(channel_routes.router)
 from . import shot_chat  # noqa: E402
 app.include_router(shot_chat.router)
 from . import assembly, autopilot, clip_qa  # noqa: E402  (guided steps 10-11 and "Make whole episode")
