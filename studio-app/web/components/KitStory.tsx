@@ -150,10 +150,13 @@ export function KitStory({idea, intake, shortId, channel, onApproved}: {idea: st
       <label className="check"><input type="radio" name={`mp-${m.word}`} checked={choices[m.word] === customSlug(m.word)} onChange={() => { setChoices({...choices, [m.word]: customSlug(m.word)}); setNewPose(m); }} />{missingChoiceLabel(m, 'new')}</label>
     </div>)}
       <div className="row"><button className="btn sm primary" onClick={useClosest}>Apply and check again</button></div></div> : null}
-    {check && !check.ok ? <div className="stack">
-      {check.flags.filter(f => !f.message.startsWith('choose how to draw')).map((f, i) => <div key={i} className="alert bad small">{f.message}</div>)}
-      {check.fix_prompt ? <div className="row"><button className="btn sm" onClick={() => copy(check.fix_prompt!, 'Fix-it prompt copied. Paste it into ChatGPT.')}>Copy the fix-it prompt</button></div> : null}
-    </div> : null}
+    {check && !check.ok ? (() => {
+      const shown = check.flags.filter(f => !f.message.startsWith('choose how to draw') && !/no approved pose sheet/.test(f.message));   // the cast list above already says it
+      return shown.length ? <div className="stack">
+        {shown.map((f, i) => <div key={i} className="alert bad small">{f.message}</div>)}
+        {check.fix_prompt ? <div className="row"><button className="btn sm" onClick={() => copy(check.fix_prompt!, 'Fix-it prompt copied. Paste it into ChatGPT.')}>Copy the fix-it prompt</button></div> : null}
+      </div> : null;
+    })() : null}
 
     <div className="stack small" aria-label="Music">
       <b>Music</b>
@@ -165,7 +168,7 @@ export function KitStory({idea, intake, shortId, channel, onApproved}: {idea: st
           <option value="">No music</option>{tracks.map(t => <option key={t.id} value={t.id}>{t.title}{t.artist ? ` · ${t.artist}` : ''}</option>)}</select>
           <button className="btn sm" onClick={nextTrack}>Next suggestion</button></div> : null}
         <span className="muted">Picked from the library by the story's mood; the library's licence rules apply.</span>
-      </> : <span className="muted">Picked from the story's mood once the answer passes the check.</span>}
+      </> : <div className="muted">Picked from the story's mood once the answer passes the check.</div>}
       <audio ref={audio} onEnded={() => setPlaying(false)} preload="none" />
     </div>
 
@@ -175,16 +178,16 @@ export function KitStory({idea, intake, shortId, channel, onApproved}: {idea: st
 
     {done ? <div className="stack" aria-label="Approve">
     {channel ? <div className="card stack" aria-label="Channel" style={{padding: 14, borderWidth: 2}}>
-      <span className="small muted">This video posts to</span>
-      <b style={{fontSize: 22}}>{channel.name}</b>
-      {channelHandles(channel).map(h => <span key={h} className="small">{h}</span>)}
-      {noHandlesNote(channel) ? <span className="small" style={{color: 'var(--warn)'}}>{noHandlesNote(channel)} <Link href="/settings/channels">Set the handles</Link></span> : null}
+      <div className="small muted">This video posts to</div>
+      <div style={{fontSize: 24, fontWeight: 700}}>{channel.name}</div>
+      {channelHandles(channel).map(h => <div key={h} className="small">{h}</div>)}
+      {noHandlesNote(channel) ? <div className="small" style={{color: 'var(--warn)'}}>{noHandlesNote(channel)} <Link href="/settings/channels">Set the handles</Link></div> : null}
       {others.length ? <details><summary className="small muted">Move to another channel</summary>
         <div className="stack" style={{marginTop: 8}}>{others.map(o => <button key={o.id} className="btn sm" onClick={() => setMoveTo(o)}>Move to {o.name}…</button>)}</div></details> : null}
     </div> : null}
 
-      {approvedAt ? <div className="alert good small stack"><span>{APPROVED_NOTE}</span>
-        <a className="btn sm" href={render!.url!} download>Download the video</a></div>
+      {approvedAt ? <div className="alert good small"><div>{APPROVED_NOTE}</div>
+        <div style={{marginTop: 8}}><a className="btn sm" href={render!.url!} download={render!.file_name || undefined}>Download the video</a></div></div>
         : <div className="row"><button className="btn primary" onClick={approve}>Approve</button>
           <button className="btn" onClick={() => setRedoing(!redoing)}>Redo</button>
           <span className="small muted">Approve saves it to All shorts. Redo asks ChatGPT for a changed story.</span></div>}

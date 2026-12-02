@@ -542,7 +542,7 @@ def posekit_render_status(job_id: int, db: Session = Depends(get_db)):
     res = j.result or {}
     return {"job": j.id, "status": j.status, "progress": j.progress or {}, "error": j.error or "",
             "url": storage().url(res["storage_key"]) if res.get("storage_key") else None, "seconds": res.get("seconds"), "set": res.get("set"),
-            "poster": storage().url(res["poster_key"]) if res.get("poster_key") else None, "music": res.get("music_title") or ("" if not res.get("music") else "music")}
+            "poster": storage().url(res["poster_key"]) if res.get("poster_key") else None, "file_name": res.get("file_name"), "music": res.get("music_title") or ("" if not res.get("music") else "music")}
 
 
 class RenderApproveIn(BaseModel):

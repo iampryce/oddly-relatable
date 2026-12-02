@@ -7,7 +7,7 @@ export type NewCharacter = {name: string; look: string};
 export type CastRow = {name: string; state: 'approved' | 'needs_approval' | 'new'; saved_id: number | null; look: string; thumb?: string | null; price_usd: number};
 export type KitCheck = {ok: boolean; story: any; cast?: CastRow[]; notes: string[]; flags: KitFlag[]; set?: string; set_why?: string; seconds?: number; fix_prompt: string | null;
   missing_poses?: MissingPose[]; new_characters?: NewCharacter[]};
-export type KitRender = {job: number; status: string; progress: {frames_done?: number; frames?: number}; error: string; url: string | null; poster?: string | null; seconds?: number; set?: string};
+export type KitRender = {job: number; status: string; progress: {frames_done?: number; frames?: number}; error: string; url: string | null; poster?: string | null; file_name?: string; seconds?: number; set?: string};
 export type MusicTrack = {id: number; title: string; artist?: string; claimed?: boolean; moods?: string[]};
 
 // The sheet has `pose_count` poses (18); the writer sees fewer ACTIONS (16) because the 3 walk frames are one 'walk'.
