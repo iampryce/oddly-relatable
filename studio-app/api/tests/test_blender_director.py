@@ -67,16 +67,17 @@ class CompilerTests(unittest.TestCase):
         self.assertGreaterEqual(b2["t0"], 1.0)                                             # beat 2 starts no earlier than beat 1's seconds
         self.assertGreaterEqual(T, 3.0 - 1e-6)                                             # the total is at least the sum of the beats
 
-    def test_slots_fill_row_by_row_and_each_release_carries_its_slot_row_and_column(self):
+    def test_slots_fill_right_to_left_row_by_row_and_each_release_carries_its_integer_row_and_column(self):
         steps = []
         for _ in range(4):
             steps += [step("a", "pick_up", target="pile"), step("a", "place", target="wall")]
         st = story([{"beat": 1, "seconds": 20, "steps": {"p": steps}}])
         tl, plan, _, tg = self.build(st)
         rel = [e for e in tl.events if e["type"] == "release"]
-        self.assertEqual([(e["slot"], e["col"]) for e in rel], [(0, 0), (1, 1), (2, 0), (3, 1)])      # a 2x2 wall: left to right, bottom row first
+        self.assertEqual([(e["slot"], e["col"]) for e in rel], [(0, 1), (1, 0), (2, 1), (3, 0)])      # a 2x2 wall: right to left, bottom row first
         self.assertEqual([e["dst"] for e in rel], ["wall"] * 4)
-        self.assertEqual([e["row"] for e in rel], [0.0, 0.0, 1.0, 1.0])                             # the row decides how high he reaches
+        self.assertEqual([e["row"] for e in rel], [0, 0, 1, 1])                                       # the INTEGER wall row (0 = bottom), one block of height per row
+        self.assertTrue(all(isinstance(e["row"], int) for e in rel))
         grabs = [e for e in tl.events if e["type"] == "grab"]
         self.assertEqual(len(grabs), 4)
         self.assertEqual({(g["obj"], g["src"]) for g in grabs}, {("block", "pile")})               # the object and the pile it came from
@@ -84,6 +85,63 @@ class CompilerTests(unittest.TestCase):
             self.assertLess(g["t"], r["t"])                                                         # every grab happens before its release
         ts = [e["t"] for e in tl.events]
         self.assertEqual(ts, sorted(ts))
+
+    def test_each_placement_walks_to_its_column_and_a_pile_may_override_its_x(self):
+        from oddstudio.blender_director import engine
+        sc = {"piles": [{"id": "pile", "prop": "block", "at": "left", "x": -0.28}],
+              "slots": [{"id": "wall", "prop": "block", "cols": 3, "rows": 3, "at": "right", "colstep": 0.2, "x0off": -0.1}]}
+        steps = []
+        for _ in range(3):
+            steps += [step("a", "pick_up", target="pile"), step("a", "place", target="wall")]
+        tl, plan, _, tg = self.build(story([{"beat": 1, "seconds": 18, "steps": {"p": steps}}], scene=sc))
+        self.assertEqual(tg["pile"]["x"], -0.28)                                                     # the pile's own x wins over its anchor
+        self.assertEqual(tl.ch["x"][0][1], -0.28)                                                    # he starts at the first pile
+        x0 = engine.anchor_x("right") - 0.1
+        rel = [e for e in tl.events if e["type"] == "release"]
+        for e in rel:
+            self.assertAlmostEqual(tl.val("x", e["t"]), x0 + e["col"] * 0.2, places=2)             # he stands at x0 + col * colstep when he lets go
+        self.assertEqual([e["col"] for e in rel], [2, 1, 0])                                         # columns fill right to left
+
+    def test_the_row_pose_table_gives_about_one_block_of_height_per_row_and_clamps(self):
+        from oddstudio.blender_director import engine
+        self.assertEqual(engine.row_pose(0), (35, 49.4, 20, 26))
+        self.assertEqual(engine.row_pose(5), (110, -4, 18, 0))
+        self.assertEqual(engine.row_pose(99), engine.row_pose(5))                                    # clamped above ...
+        self.assertEqual(engine.row_pose(-3), engine.row_pose(0))                                    # ... and below
+        arms = [engine.row_pose(r)[0] for r in range(6)]
+        self.assertEqual(arms, sorted(arms))                                                         # a higher row is a higher reach
+        mid = engine.row_pose(0.5)
+        self.assertAlmostEqual(mid[0], (35 + 44) / 2)                                                # linear between rows
+        self.assertEqual([engine.row_pose(r)[3] for r in range(6)], [26, 0, 0, 0, 0, 0])             # only the bottom row crouches
+        self.assertEqual((engine.CARRY["aL"], engine.CARRY["eL"], engine.CARRY["bend"]), (10, 52, -2))   # the carried block is at belly height, in front
+
+    def test_the_bottom_row_is_placed_crouching_and_a_higher_row_standing_and_he_squares_up_to_the_wall(self):
+        sc = {"piles": [{"id": "pile", "prop": "block", "at": "left"}], "slots": [{"id": "wall", "prop": "block", "cols": 1, "rows": 3, "at": "right"}]}
+        steps = []
+        for _ in range(3):
+            steps += [step("a", "pick_up", target="pile"), step("a", "place", target="wall")]
+        tl, plan, _, _ = self.build(story([{"beat": 1, "seconds": 18, "steps": {"p": steps}}], scene=sc))
+        rel = [e for e in tl.events if e["type"] == "release"]
+        self.assertEqual([e["row"] for e in rel], [0, 1, 2])
+        self.assertGreater(tl.val("hip", rel[0]["t"]), 20)                                            # row 0: crouch(26)
+        self.assertLess(tl.val("hip", rel[2]["t"]), 5)                                                # row 2: standing
+        self.assertNotEqual(tl.val("yaw", rel[0]["t"]), 0)                                            # squared up to the wall (turned toward it)
+
+    def test_tools_and_nudges_default_to_the_slot_he_placed_last_and_their_events_carry_its_row_and_column(self):
+        steps = [step("a", "pick_up", target="pile"), step("a", "place", target="wall"), step("a", "pick_up", target="pile"), step("a", "place", target="wall"),
+                 step("a", "measure_tape"), step("a", "spirit_level"), step("a", "nudge")]
+        tl, plan, _, _ = self.build(story([{"beat": 1, "seconds": 24, "steps": {"p": steps}}]))
+        last = [e for e in tl.events if e["type"] == "release"][-1]
+        tools = [e for e in tl.events if e["type"] == "tool_on"]
+        self.assertEqual([t["tool"] for t in tools], ["tape", "level"])
+        for t in tools:
+            self.assertEqual((t["row"], t["col"]), (last["row"], last["col"]), t)                     # no target: the block he just placed
+        nud = [e for e in tl.events if e["type"] == "nudge"]
+        self.assertEqual(len(nud), 1)
+        self.assertEqual((nud[0]["row"], nud[0]["col"]), (last["row"], last["col"]))
+        tl2, _, _, _ = self.build(story([{"beat": 1, "seconds": 5, "steps": {"p": [step("a", "measure_tape")]}}]))
+        t2 = [e for e in tl2.events if e["type"] == "tool_on"][0]
+        self.assertIsNone(t2["row"])                                                                  # nothing placed yet and no target: no row
 
     def test_two_actors_have_their_own_timelines_but_share_the_slot_counter_per_run(self):
         st = story([{"beat": 1, "seconds": 8, "steps": {"p": [step("a", "pick_up", target="pile"), step("a", "place", target="wall"),
@@ -124,7 +182,7 @@ class CompilerTests(unittest.TestCase):
             self.assertGreaterEqual(T, total - 1e-6)
             self.assertTrue(plan)
             kinds = {e["type"] for e in tl.events}
-            self.assertTrue(kinds <= {"grab", "release", "tool_on", "tool_off"}, kinds)
+            self.assertTrue(kinds <= {"grab", "release", "tool_on", "tool_off", "nudge"}, kinds)
 
 
 class PipelineTests(unittest.TestCase):

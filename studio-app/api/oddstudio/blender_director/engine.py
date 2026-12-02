@@ -63,14 +63,12 @@ def go(tl,t0,t1,tx,speed_ok=True,cad=None,stride=1.0):
     if cad: tl.mv('cad',t0,t0+0.01,cad)
     tl.mv('stride',t0,t0+0.01,stride)
     tl.mv('x',t0+0.05,t1,tx); tl.mv('walk',t1-0.08,t1,0.0); tl.x=tx
-def row_pose(r):
-    """reach pose for slot row r in 0..1 -> (arm,bend,el)"""
-    pts=[(0.0,(35,38,20)),(0.5,(70,10,30)),(1.0,(110,-4,18))]
-    for (a,pa),(b,pb) in zip(pts,pts[1:]):
-        if r<=b:
-            u=(r-a)/(b-a); return tuple(pa[i]+(pb[i]-pa[i])*u for i in range(3))
-    return pts[-1][1]
-CARRY=dict(aL=52,aR=52,eL=58,eR=58,aoL=-6,aoR=-6,bend=-6,gL=1,gR=1,swing=0)
+ROWS=[(35,49.4,20,26),(44,32,22,0),(59,20,24,0),(66,14,26,0),(72,9,30,0),(110,-4,18,0)]   # (arm,bend,elbow,crouch) per wall row; row pitch = about one block (64 px)
+def row_pose(ri):
+    """reach pose for wall row index ri (0 = bottom row, floats ok) -> (arm,bend,el,crouch)"""
+    ri=max(0.0,min(len(ROWS)-1,float(ri))); i=min(int(ri),len(ROWS)-2); u=ri-i
+    return tuple(ROWS[i][k]+(ROWS[i+1][k]-ROWS[i][k])*u for k in range(4))
+CARRY=dict(aL=10,aR=10,eL=52,eR=52,aoL=-6,aoR=-6,bend=-2,gL=1,gR=1,swing=0)   # block held at belly height, in front
 ACT={}; DEF={}
 def action(name,dur,mn=0.5,face='target'):
     def deco(f): ACT[name]=f; DEF[name]=(dur,mn,face); return f
@@ -116,20 +114,23 @@ def a_place(tl,t0,d,tgt,em,A):
     tw=t0
     if abs(tx-tl.x)>=0.01:
         tl.P(t0,t0+0.15*d,**CARRY); go(tl,t0+0.1*d,t0+0.5*d,tx,cad=2.1); tw=t0+0.5*d
+        if tgt and tgt.get('side'): tl.P(tw-0.1,tw+0.15,yaw=FACE*sgn(tgt['side'])); tl.yaw=FACE*sgn(tgt['side'])   # square up to the wall after walking
     elif tgt and tgt.get('side'): tl.P(t0,t0+0.2,yaw=FACE*sgn(tgt['side'])); tl.yaw=FACE*sgn(tgt['side'])
-    r=t0+d-tw; arm,bend,el=row_pose(tgt.get('row',0.5) if tgt else 0.5)
-    tl.P(tw,tw+0.45*r,aL=arm,aR=arm,bend=(bend*1.3 if arm<50 else bend*0.7),eL=el,eR=el,**(crouch(26) if arm<50 else crouch(0)))
+    r=t0+d-tw; arm,bend,el,cr=row_pose(tgt.get('rowi',1) if tgt else 1)
+    tl.P(tw,tw+0.45*r,aL=arm,aR=arm,bend=bend,eL=el,eR=el,**(crouch(cr) if cr else crouch(0)))
     tr=tw+0.6*r
-    tl.P(tr-0.05,tr+0.1,gL=0.1,gR=0.1); tl.ev(tr,type='release',obj=tl.hold,dst=tgt.get('id') if tgt else None,slot=tgt.get('slot') if tgt else None,row=tgt.get('row') if tgt else None,col=tgt.get('col') if tgt else None)
+    tl.P(tr-0.05,tr+0.1,gL=0.1,gR=0.1); tl.ev(tr,type='release',obj=tl.hold,dst=tgt.get('id') if tgt else None,slot=tgt.get('slot') if tgt else None,row=tgt.get('rowi') if tgt else None,col=tgt.get('col') if tgt else None)
     tl.hold=None; tl.rest(tr+0.1,t0+d); tl.mv('gL',tr+0.1,t0+d,0.3); tl.mv('gR',tr+0.1,t0+d,0.3)
 @action('nudge',1.2,0.6)
 def a_nudge(tl,t0,d,tgt,em,A):
     tw=near(tl,t0,d,tgt,0.25); r=t0+d-tw
-    tl.P(tw,tw+0.25*r,bend=18,aR=64,eR=18,aL=50,eL=40,np=10,gR=0.6)
-    tl.P(tw+0.25*r,tw+0.45*r,aR=64-12*A,eR=26,bend=16)        # draw back
-    tl.P(tw+0.45*r,tw+0.6*r,aR=64+22*A,eR=6,bend=18+8*A)       # push
-    tl.P(tw+0.6*r,tw+0.8*r,aR=70,eR=12,bend=14)                # overshoot recover
-    tl.P(tw+0.8*r,t0+d,aR=66,eR=16,bend=14,np=14)
+    arm,bend,el,cr=row_pose(tgt.get('rowi',0) if tgt else 0)
+    tl.P(tw,tw+0.25*r,bend=bend,aR=arm+4,eR=el,aL=arm-6,eL=el+10,np=10,gR=0.6,**crouch(cr))
+    tl.P(tw+0.25*r,tw+0.45*r,aR=arm+4-10*A,eR=el+8,bend=bend-2)        # draw back
+    tl.P(tw+0.45*r,tw+0.6*r,aR=arm+4+16*A,eR=max(0,el-12),bend=bend+6*A)   # push
+    tl.P(tw+0.6*r,tw+0.8*r,aR=arm+8,eR=max(0,el-6),bend=bend-3)        # overshoot recover
+    tl.P(tw+0.8*r,t0+d,aR=arm+4,eR=el,bend=bend-3,np=14)
+    tl.ev(tw+0.5*r,type='nudge',row=tgt.get('rowi') if tgt else None,col=tgt.get('col') if tgt else None)
 @action('inspect',2.0,1.0)
 def a_inspect(tl,t0,d,tgt,em,A):
     tw=near(tl,t0,d,tgt,0.25); r=t0+d-tw
@@ -139,22 +140,24 @@ def a_inspect(tl,t0,d,tgt,em,A):
 @action('measure_tape',2.5,1.2)
 def a_tape(tl,t0,d,tgt,em,A):
     tw=near(tl,t0,d,tgt,0.2); r=t0+d-tw
-    tl.ev(tw,type='tool_on',tool='tape')
-    tl.P(tw,tw+0.18*r,bend=18,np=14,aL=62,eL=22,aR=66,eR=10,gL=1,gR=0.8,swing=0,twist=-6,ny=8)   # bend in, take the tape end
-    tl.P(tw+0.18*r,tw+0.45*r,aR=72,eR=5,aoR=26,np=16,twist=14*A,ny=-14*A,bend=20)                 # pull along the edge, head follows
-    tl.P(tw+0.45*r,tw+0.6*r,bend=26,np=24,twist=14*A,ny=-14*A)                                     # hold, lean closer and squint
-    tl.P(tw+0.6*r,tw+0.78*r,aR=60,eR=14,aoR=8,bend=18,twist=-4,ny=6)                               # slide the tape back
-    tl.P(tw+0.78*r,tw+0.84*r,aR=68,eR=8); tl.P(tw+0.84*r,tw+0.9*r,aR=62,eR=12)                      # two taps
-    tl.P(tw+0.9*r,t0+d,aR=62,eR=12,bend=14,np=10,twist=0,ny=0)
+    arm,bend,el,cr=row_pose(tgt.get('rowi',0) if tgt else 0)      # hands at the height of the block he is measuring
+    tl.ev(tw,type='tool_on',tool='tape',row=tgt.get('rowi') if tgt else None,col=tgt.get('col') if tgt else None)
+    tl.P(tw,tw+0.18*r,bend=bend+4,np=14,aL=arm,eL=el,aR=arm+3,eR=max(0,el-6),gL=1,gR=0.8,swing=0,twist=-6,ny=8,**crouch(cr))   # bend in, take the tape end
+    tl.P(tw+0.18*r,tw+0.45*r,aR=arm+8,eR=max(0,el-12),aoR=26,np=16,twist=14*A,ny=-14*A,bend=bend+6)                              # pull along the edge, head follows
+    tl.P(tw+0.45*r,tw+0.6*r,bend=bend+10,np=24,twist=14*A,ny=-14*A)                                                                # hold, lean closer and squint
+    tl.P(tw+0.6*r,tw+0.78*r,aR=arm,eR=max(0,el-4),aoR=8,bend=bend+2,twist=-4,ny=6)                                                 # slide the tape back
+    tl.P(tw+0.78*r,tw+0.84*r,aR=arm+4); tl.P(tw+0.84*r,tw+0.9*r,aR=arm)                                                            # two taps
+    tl.P(tw+0.9*r,t0+d,aR=arm,eR=el,bend=bend,np=10,twist=0,ny=0)
     tl.ev(t0+d,type='tool_off',tool='tape')
 @action('spirit_level',2.5,1.2)
 def a_level(tl,t0,d,tgt,em,A):
     tw=near(tl,t0,d,tgt,0.2); r=t0+d-tw
-    tl.ev(tw,type='tool_on',tool='level')
-    tl.P(tw,tw+0.25*r,bend=16,np=14,aL=66,aR=66,eL=16,eR=16,gL=1,gR=1,swing=0)
+    arm,bend,el,cr=row_pose(tgt.get('rowi',0) if tgt else 0)
+    tl.ev(tw,type='tool_on',tool='level',row=tgt.get('rowi') if tgt else None,col=tgt.get('col') if tgt else None)
+    tl.P(tw,tw+0.25*r,bend=bend+2,np=14,aL=arm,aR=arm,eL=el,eR=el,gL=1,gR=1,swing=0,**crouch(cr))
     t1=tw+0.25*r
-    tl.osc('aL',t1,t0+d,66,5*A,0.8); tl.osc('aR',t1,t0+d,66,5*A,0.8,math.pi)   # the level rocks as he settles it
-    tl.osc('nr',t1,t0+d,0,8*A,0.8,math.pi/2); tl.osc('bend',t1,t0+d,18,2.5,0.6)  # head follows the bubble
+    tl.osc('aL',t1,t0+d,arm,4*A,0.8); tl.osc('aR',t1,t0+d,arm,4*A,0.8,math.pi)   # the level rocks as he settles it
+    tl.osc('nr',t1,t0+d,0,8*A,0.8,math.pi/2); tl.osc('bend',t1,t0+d,bend+2,2.5,0.6)  # head follows the bubble
     tl.ev(t0+d,type='tool_off',tool='level')
 @action('frown',1.5,0.5,'camera')
 def a_frown(tl,t0,d,tgt,em,A):

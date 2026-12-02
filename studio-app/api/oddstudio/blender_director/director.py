@@ -10,17 +10,17 @@ except ImportError:
 def build(story,panel_id,actor):
     panel=[p for p in story['panels'] if p['id']==panel_id][0]; sc=panel.get('scene',{})
     tg={}
-    for p in sc.get('piles',[]): tg[p['id']]=dict(id=p['id'],x=E.anchor_x(p.get('at','left')),side=-1 if p.get('at','left')=='left' else (1 if p.get('at')=='right' else 0),obj=p.get('prop','block'),kind='pile',count=p.get('count',9))
+    for p in sc.get('piles',[]): tg[p['id']]=dict(id=p['id'],x=p.get('x',E.anchor_x(p.get('at','left'))),side=-1 if p.get('at','left')=='left' else (1 if p.get('at')=='right' else 0),obj=p.get('prop','block'),kind='pile',count=p.get('count',9))
     slots={}
     for s in sc.get('slots',[]):
-        tg[s['id']]=dict(id=s['id'],x=E.anchor_x(s.get('at','right')),side=1 if s.get('at','right')=='right' else -1,kind='slots',cols=s.get('cols',3),rows=s.get('rows',3)); slots[s['id']]=0
+        tg[s['id']]=dict(id=s['id'],x=E.anchor_x(s.get('at','right')),side=1 if s.get('at','right')=='right' else -1,kind='slots',cols=s.get('cols',3),rows=s.get('rows',3),colstep=s.get('colstep',0.15),x0=E.anchor_x(s.get('at','right'))+s.get('x0off',-0.05)); slots[s['id']]=0
     for f in sc.get('furniture',[])+sc.get('objects',[]):
         if isinstance(f,dict) and 'id' in f: tg[f['id']]=dict(id=f['id'],x=E.anchor_x(f.get('at','center')),side=0,kind='obj',obj=f.get('prop',f['id']))
     # start at the first pile (or centre)
     first=next((st for b in story['beats'] for st in b['steps'].get(panel_id,[]) if st['who']==actor),None)
     x0=tg.get(first.get('target'),{}).get('x',E.anchor_x('center')) if first else E.anchor_x('center')
     y0=0.0
-    tl=E.TL(x0,y0); t=0.0; plan=[]
+    tl=E.TL(x0,y0); t=0.0; plan=[]; lastp=None   # lastp = the slot he placed last: tools and nudges default to it
     for bi,b in enumerate(story['beats']):
         B=b['seconds']; start=max(t,sum(x['seconds'] for x in story['beats'][:bi])); steps=[s for s in b['steps'].get(panel_id,[]) if s['who']==actor]
         fixed=sum(s.get('seconds',0) for s in steps); free=[s for s in steps if 'seconds' not in s]
@@ -31,7 +31,9 @@ def build(story,panel_id,actor):
             em=E.EM.get(s.get('emotion','calm'),E.EM['calm']); tl.post=em['post']; A=em['amp']
             tgt=dict(tg[s['target']]) if s.get('target') in tg else None
             if tgt and tgt['kind']=='slots' and s['action']=='place':
-                n=slots[tgt['id']]; slots[tgt['id']]+=1; r=n//tgt['cols']; tgt.update(slot=n,row=(r/(tgt['rows']-1) if tgt['rows']>1 else 0.5),col=n%tgt['cols'],rowi=r)
+                n=slots[tgt['id']]; slots[tgt['id']]+=1; r=n//tgt['cols']; c=tgt['cols']-1-n%tgt['cols']; tgt.update(slot=n,col=c,rowi=r,x=tgt['x0']+c*tgt['colstep'])  # the actor walks along the wall: one block per column, filling right to left
+            if tgt and tgt['kind']=='slots' and s['action']=='place': lastp=dict(tgt)
+            elif tgt is None and lastp and s['action'] in ('measure_tape','spirit_level','nudge','inspect'): tgt=dict(lastp)
             f=E.ACT.get(s['action'])
             if not f: raise SystemExit('unknown action '+s['action'])
             f(tl,tt,d,tgt,em,A); plan.append(dict(beat=b['beat'],action=s['action'],emotion=s.get('emotion'),t0=round(tt,2),dur=round(d,2),target=s.get('target')))
