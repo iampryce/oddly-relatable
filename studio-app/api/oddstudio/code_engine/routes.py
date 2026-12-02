@@ -220,10 +220,38 @@ class SaveIn(BaseModel):
     spec: dict
 
 
+def _is_archived(cid: int) -> bool:
+    return (_poses_dir(cid) / "archived.json").is_file()
+
+
 @router.get("/characters/saved")
 def saved(db: Session = Depends(get_db)):
-    return [{"id": c.id, "name": c.name, "spec": c.spec, "created_at": c.created_at.isoformat() if c.created_at else None}
-            for c in db.query(SavedCharacter).order_by(SavedCharacter.id.desc()).all()]
+    """Saved characters with what the Library shows: the approved state, the thumbnail (stand pose as the kit renders it), the money spent on
+    the pose sheet, and whether the character is archived (hidden, data kept)."""
+    from .posekit import sheet
+    out = []
+    for c in db.query(SavedCharacter).order_by(SavedCharacter.id.desc()).all():
+        folder = _poses_dir(c.id)
+        man = sheet.approved_manifest(folder)
+        out.append({"id": c.id, "name": c.name, "spec": c.spec, "created_at": c.created_at.isoformat() if c.created_at else None,
+                    "archived": _is_archived(c.id), "approved": bool(man), "spent_usd": round(sheet.ledger(folder).spent, 4),
+                    "look": (c.spec or {}).get("description", ""),
+                    "thumb": f"/api/explainer/characters/saved/{c.id}/posesheet/stand.png" if man else None})
+    return out
+
+
+@router.post("/characters/saved/{cid}/archive")
+def archive(cid: int, restore: bool = False, db: Session = Depends(get_db)):
+    """Hide a character from the Library (and from the story picker) without deleting anything; restore=true brings it back."""
+    if not db.get(SavedCharacter, cid):
+        raise HTTPException(404, "not found")
+    f = _poses_dir(cid) / "archived.json"
+    if restore:
+        f.unlink(missing_ok=True)
+    else:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text('{"archived": true}')
+    return {"id": cid, "archived": not restore}
 
 
 @router.post("/characters/saved")
@@ -463,6 +491,8 @@ class KitRenderIn(BaseModel):
     story: dict
     music_key: str | None = None
     choices: dict | None = None                    # {a plain-words pose: the pose to use instead}
+    music_track_id: int | None = None              # a track of the music library (its licence rules apply)
+    short_id: int | None = None                    # the Explainer Short this video belongs to (its status follows the render)
 
 
 def _kit_compile(db: Session, saved_id: int, story: dict, choices: dict | None = None) -> dict:
@@ -488,7 +518,17 @@ def posekit_render_start(body: KitRenderIn, db: Session = Depends(get_db)):
     comp = _kit_compile(db, body.saved_id, body.story, body.choices)
     if comp["flags"]:
         raise HTTPException(422, "; ".join(f["message"] for f in comp["flags"]))
-    job = enqueue(db, "posekit_render", payload={"saved_id": body.saved_id, "story": body.story, "music_key": body.music_key, "choices": body.choices})
+    music_key = body.music_key
+    if body.music_track_id:
+        from ..models import MusicTrack
+        t = db.get(MusicTrack, body.music_track_id)
+        if not t or t.deleted_at is not None:
+            raise HTTPException(404, "that music track is not in the library")
+        if getattr(t, "claimed", False):
+            raise HTTPException(409, "that track has a copyright claim: pick another one")
+        music_key = t.storage_key
+    job = enqueue(db, "posekit_render", payload={"saved_id": body.saved_id, "story": body.story, "music_key": music_key, "choices": body.choices,
+                                                  "short_id": body.short_id, "music_track_id": body.music_track_id})
     return {"job": job.id, "set": comp["set"], "set_why": comp["set_why"], "seconds": comp["seconds"], "notes": comp["notes"], "cost_usd": 0.0}
 
 
@@ -524,7 +564,7 @@ def posekit_characters(db: Session = Depends(get_db)):
     out = []
     for c in db.query(SavedCharacter).order_by(SavedCharacter.id.desc()).all():
         man = sheet.approved_manifest(_poses_dir(c.id))
-        if man:
+        if man and not _is_archived(c.id):
             out.append({"id": c.id, "name": c.name, "poses": [n for n, _ in P.pose_list(man["poses"])], "pose_count": len(man["poses"]),
                         "identity": man.get("identity")})
     return out

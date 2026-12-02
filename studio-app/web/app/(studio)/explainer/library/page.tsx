@@ -1,16 +1,17 @@
 'use client';
-// The Explainer Shorts library: Sets (drawn sets and uploaded backgrounds, each with a preview), Characters (design or
-// check a character spec with a live picture; saved characters are optional, for reuse), Music (manual upload with the
+// The Explainer Shorts library: Sets (drawn sets and uploaded backgrounds, each with a preview), Characters (name + one look line,
+// pose sheet made once with the price shown, review, approve; archived ones are hidden, not deleted), Music (manual upload with the
 // licence rules) and the ChatGPT prompt template.
 import Link from 'next/link';
 import {useSearchParams} from 'next/navigation';
 import {Suspense, useEffect, useState} from 'react';
 import {api, uploadFile} from '@/lib/api';
 import {RISK_TONE, Track, defaultPlatforms, fmtSeconds, trackFormErrors} from '@/lib/explainer';
-import {CharacterEditor, Waveform} from '@/components/ExplainerParts';
+import {Waveform} from '@/components/ExplainerParts';
+import {PoseSheetPanel} from '@/components/PoseSheet';
 import {ErrorBox} from '@/components/ui';
 
-const TABS = [['sets', 'Sets'], ['characters', 'Characters'], ['music', 'Music'], ['prompt', 'ChatGPT prompt']] as const;
+const TABS = [['characters', 'Characters'], ['sets', 'Sets'], ['music', 'Music']] as const;
 
 export default function LibraryPage() {
   return <Suspense fallback={null}><Library /></Suspense>;
@@ -18,77 +19,76 @@ export default function LibraryPage() {
 
 function Library() {
   const q = useSearchParams();
-  const [tab, setTab] = useState<string>(q.get('tab') || 'sets');
+  const [tab, setTab] = useState<string>(q.get('tab') || 'characters');
   return (
     <>
-      <div className="spread"><h1>Library</h1><span className="row small"><Link className="btn sm" href="/explainer">All shorts</Link>
-        <Link className="btn sm" href="/characters">Old house characters</Link></span></div>
+      <div className="spread"><h1>Library</h1><span className="row small"><Link className="btn sm" href="/explainer">All shorts</Link></span></div>
       <div className="tabs">{TABS.map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}</div>
-      {tab === 'sets' ? <Sets /> : tab === 'characters' ? <Characters /> : tab === 'music' ? <Music /> : <PromptTemplate />}
+      {tab === 'sets' ? <Sets /> : tab === 'characters' ? <Characters /> : <Music />}
     </>
   );
 }
 
 function Sets() {
-  const [cat, setCat] = useState<any>(null);
-  const [file, setFile] = useState<File | null>(null);
-  const [label, setLabel] = useState('');
-  const [floor, setFloor] = useState(840);
-  const [error, setError] = useState('');
-  const load = () => api('/explainer/catalog').then(setCat).catch(e => setError(e.message));
-  useEffect(() => { load(); }, []);
-  const upload = async () => {
-    setError('');
-    try { await uploadFile('/explainer/sets/upload', file!, {label, floor_y: String(floor)}); setFile(null); setLabel(''); load(); }
-    catch (e: any) { setError(e.message); }
-  };
+  const [sets, setSets] = useState<any[] | null>(null);
+  useEffect(() => { api('/explainer/posekit/sets').then(setSets).catch(() => setSets([])); }, []);
   return <div className="stack">
-    <p className="sub">Every set has an id ChatGPT can use. Drawn sets are code; uploaded backgrounds (e.g. made in ChatGPT) are pictures with a floor line.</p>
-    <div className="grid cols-3">{(cat?.sets || []).map((s: any) => (
-      <div key={s.id} className="card stack"><img src={s.preview} alt={s.label} style={{width: '100%', borderRadius: 6}} />
-        <div><b>{s.label}</b><br /><span className="mono small">{s.id}</span> <span className="badge">{s.type === 'image' ? 'uploaded' : 'drawn'}</span></div>
-        {s.type === 'image' ? <FloorEdit set={s} onDone={load} /> : null}</div>))}</div>
-    <div className="card stack"><b>Upload a background as a new set</b>
-      <input type="file" accept="image/png,image/jpeg,image/webp" onChange={e => setFile(e.target.files?.[0] || null)} />
-      <label className="field">Name <input value={label} onChange={e => setLabel(e.target.value)} placeholder="e.g. Night kitchen" /></label>
-      <label className="field">Floor line (0 top to 960 bottom of the 1080x960 stage; where characters stand)
-        <input type="number" min={200} max={960} value={floor} onChange={e => setFloor(Number(e.target.value))} /></label>
-      <div className="row"><button className="btn primary" disabled={!file || !label.trim()} onClick={upload}>Upload set</button></div>
-    </div>
-    <ErrorBox error={error} />
+    <p className="sub">The sets the studio draws. A story names one (or the studio picks the nearest); characters sit on its seats and walk its floor.</p>
+    {sets === null ? <p className="muted small">Loading…</p> : <div className="grid cols-3">{sets.map((x: any) => (
+      <div key={x.id} className="card stack"><img src={x.preview} alt={x.label} style={{width: '100%', borderRadius: 6}} />
+        <div><b>{x.label}</b><br /><span className="small muted">{(x.tags || []).join(' · ')}</span></div></div>))}</div>}
   </div>;
 }
 
-function FloorEdit({set, onDone}: {set: any; onDone: () => void}) {
-  const [v, setV] = useState(set.floor_y);
-  return <div className="row small">Floor line <input type="number" min={200} max={960} value={v} style={{width: 80}} onChange={e => setV(Number(e.target.value))} />
-    <button className="btn sm" disabled={v === set.floor_y} onClick={() => api(`/explainer/sets/${set.id}/floor`, {method: 'PUT', body: {floor_y: v}}).then(onDone)}>Save</button></div>;
+// A new character from ONE line of look (hair, an accessory, a colour accent): the pose sheet is then made once, with the price on the button.
+function NewFromLook({onCreated}: {onCreated: () => void}) {
+  const [name, setName] = useState('');
+  const [look, setLook] = useState('');
+  const [made, setMade] = useState<{id: number; name: string; notes: string[]} | null>(null);
+  const [err, setErr] = useState('');
+  const create = async () => {
+    setErr('');
+    try { const r = await api('/explainer/posekit/characters/create', {body: {name, look}}); setMade(r); onCreated(); }
+    catch (e: any) { setErr(e.message || 'Could not create it'); }
+  };
+  return <section className="card stack" aria-label="New character from a look">
+    <h2 style={{margin: 0}}>New character</h2>
+    <p className="small muted" style={{margin: 0}}>A name and ONE line of look: hair, an accessory, a colour. For example "tall, short black hair, round glasses". Then its pose sheet is drawn once (the price shows on the button) and every video reuses it.</p>
+    <label className="field small"><b>Name</b><input value={name} onChange={e => setName(e.target.value)} placeholder="Bo" /></label>
+    <label className="field small"><b>Look (one line)</b><input value={look} onChange={e => setLook(e.target.value)} placeholder="tall, short black hair, round glasses" /></label>
+    <div className="row"><button className="btn primary" disabled={!name.trim() || !!made} onClick={create}>Create {name.trim() || 'the character'}</button></div>
+    {err ? <div className="alert bad small">{err}</div> : null}
+    {made ? <div className="stack">{made.notes.map((n, i) => <p key={i} className="small muted" style={{margin: 0}}>{n}</p>)}<PoseSheetPanel savedId={made.id} /></div> : null}
+  </section>;
 }
 
-// The studio's stickman look is fixed: a character is only its identity details (1 or 2 of hair, headwear, glasses, one small
-// accessory), so the blank one has nothing else to edit.
-const BLANK = {spec_version: 1, name: 'New character', body: {width: 'average', height: 'average'},
-  hair: {type: 'short', colour: '#222222'}, headgear: {type: 'none'}, accessories: [], signature_prop: null};
-
 function Characters() {
-  const [saved, setSaved] = useState<any[]>([]);
-  const [cat, setCat] = useState<any>(null);
-  const [emotion, setEmotion] = useState('calm');
-  const [set, setSet] = useState('plain');
-  const load = () => api('/explainer/characters/saved').then(setSaved);
-  useEffect(() => { load(); api('/explainer/catalog').then(setCat); }, []);
+  const [saved, setSaved] = useState<any[] | null>(null);
+  const [open, setOpen] = useState<number | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
+  const load = () => api('/explainer/characters/saved').then(setSaved).catch(() => setSaved([]));
+  useEffect(() => { load(); }, []);
+  const live = (saved || []).filter(c => !c.archived), archived = (saved || []).filter(c => c.archived);
+  const setArchived = (id: number, restore: boolean) => api(`/explainer/characters/saved/${id}/archive?restore=${restore}`, {method: 'POST'}).then(load);
   return <div className="stack">
-    <p className="sub">Characters are designed per story by ChatGPT. Every character is the studio's stickman, told apart by one or two details.
-      Try a spec here (the picture is drawn by the studio), save the ones you like, and make their faces: 8 expressions, with the price shown
-      and a confirm before anything is spent.</p>
-    <div className="row small">Show on <select value={set} onChange={e => setSet(e.target.value)}>{(cat?.sets || []).map((s: any) => <option key={s.id} value={s.id}>{s.label}</option>)}</select>
-      feeling <select value={emotion} onChange={e => setEmotion(e.target.value)}>{(cat?.emotions || ['calm']).map((m: string) => <option key={m}>{m}</option>)}</select></div>
-    <CharacterEditor id="try-me" spec={BLANK} set={set} emotion={emotion} />
-    {cat ? <details><summary className="small">What a character spec may contain</summary><pre className="mono small">{JSON.stringify(cat.character_schema, null, 1)}</pre></details> : null}
-    <h2>Saved characters</h2>
-    {!saved.length ? <p className="muted small">None saved.</p> : saved.map(c => <div key={c.id} className="stack">
-      <CharacterEditor id={`saved #${c.id}`} savedId={c.id} spec={c.spec} set={set} emotion={emotion} />
-      <div className="row"><button className="btn sm danger" onClick={() => api(`/explainer/characters/saved/${c.id}`, {method: 'DELETE'}).then(load)}>Remove from saved</button></div></div>)}
+    <p className="sub">ChatGPT suggests a character's look in the story. The studio draws its poses once (price on the button) and reuses them in every video.</p>
+    <NewFromLook onCreated={load} />
+    <h2>Characters</h2>
+    {saved === null ? <p className="muted small">Loading…</p> : !live.length ? <p className="muted small">No characters yet.</p> : live.map(c => <section key={c.id} className="card stack">
+      <div className="row" style={{gap: 12, alignItems: 'center'}}>
+        <div style={{width: 56, height: 84, background: '#f2f2f2', borderRadius: 6, flex: 'none', overflow: 'hidden'}}>
+          {c.thumb ? <img src={c.thumb} alt={`${c.name}, stand pose`} style={{width: '100%', height: '100%', objectFit: 'contain'}} /> : null}</div>
+        <div style={{flex: 1, minWidth: 0}}><b>{c.name}</b>
+          <div className="small muted">{c.look || 'no look line'}</div>
+          <div className="small muted">{c.approved ? 'Poses approved' : 'Poses not approved yet'} · spent ${Number(c.spent_usd || 0).toFixed(2)}</div></div>
+      </div>
+      <div className="row"><button className="btn sm" onClick={() => setOpen(open === c.id ? null : c.id)}>{open === c.id ? 'Hide poses' : c.approved ? 'Review poses' : 'Make poses'}</button>
+        <button className="btn sm" onClick={() => setArchived(c.id, false)}>Archive</button></div>
+      {open === c.id ? <PoseSheetPanel savedId={c.id} /> : null}
+    </section>)}
+    {archived.length ? <details open={showArchived} onToggle={e => setShowArchived((e.target as HTMLDetailsElement).open)}><summary className="small muted">Archived ({archived.length})</summary>
+      <div className="stack">{archived.map(c => <div key={c.id} className="row small"><span>{c.name}</span>
+        <button className="btn sm" onClick={() => setArchived(c.id, true)}>Restore</button></div>)}</div></details> : null}
   </div>;
 }
 
@@ -155,21 +155,5 @@ function TrackRow({t, onChange}: {t: Track; onChange: () => void}) {
       <label><input type="checkbox" checked={t.claimed} onChange={e => put({claimed: e.target.checked})} /> Claimed (got a copyright claim)</label>
       <button className="btn sm danger" onClick={() => api(`/explainer/music/${t.id}`, {method: 'DELETE'}).then(onChange)}>Remove</button></div>
     {err ? <div className="small" style={{color: 'var(--bad)'}}>{err}</div> : null}
-  </div>;
-}
-
-function PromptTemplate() {
-  const [d, setD] = useState<any>(null);
-  const [text, setText] = useState('');
-  const [msg, setMsg] = useState('');
-  useEffect(() => { api('/explainer/prompt-template').then(r => { setD(r); setText(r.template); }); }, []);
-  if (!d) return null;
-  const save = (t: string) => api('/explainer/prompt-template', {method: 'PUT', body: {template: t}}).then(r => { setText(r.template); setMsg('Saved. New prompts use it.'); }).catch(e => setMsg(e.message));
-  return <div className="stack">
-    <p className="sub">The prompt the dashboard builds for ChatGPT from your idea. The placeholders are filled in from the live library:
-      {' '}{d.placeholders.map((p: string) => <code key={p} className="mono small">{p} </code>)}</p>
-    <textarea className="mono small" style={{minHeight: 420, width: '100%'}} value={text} onChange={e => setText(e.target.value)} />
-    <div className="row"><button className="btn primary" onClick={() => save(text)}>Save template</button>
-      <button className="btn" onClick={() => setText(d.default)}>Load the default</button>{msg ? <span className="small muted">{msg}</span> : null}</div>
   </div>;
 }

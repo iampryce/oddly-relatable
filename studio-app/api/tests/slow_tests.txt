@@ -1,5 +1,10 @@
-# Test files that take long (renders, many jobs). CI runs them in the separate "Slow tests" workflow, which does not gate the Deploy;
-# the fast shards run on every push. One file stem per line. Refresh from `python tests/run_shard.py --durations` output on a native runner.
-test_code_engine_random
+# Test files that take long (renders, many jobs, big flows), measured natively on 4 cores (tests/test_times.json). CI runs them in the separate
+# "Slow tests" workflow, which does not gate the Deploy; the fast shards run on every push. One file stem per line.
+# A stem ending in * runs in BOTH: its fast part stays in the fast shards, and the workflow sets ODD_SLOW_TESTS=1 so its slow part runs there too.
+test_talking_rows
+test_long_form
+test_asset_labels
+test_posekit_sheet*
 test_posekit_render
+test_code_engine_random
 test_explainer_ideas_api

@@ -19,9 +19,12 @@ export function KitStory({idea, intake, shortId}: {idea: string; intake?: string
   const [choices, setChoices] = useState<Record<string, string>>({});          // {plain-words pose: the pose to use}
   const [newPose, setNewPose] = useState<MissingPose | null>(null);
   const [created, setCreated] = useState<Record<string, number>>({});           // new character name -> saved id
+  const [tracks, setTracks] = useState<{id: number; title: string; artist?: string; claimed?: boolean; moods?: string[]}[]>([]);
+  const [track, setTrack] = useState<number | ''>('');
   const [manual, setManual] = useState<{text: string; label: string} | null>(null);
   const [err, setErr] = useState('');
   const fail = (e: unknown) => setErr(e instanceof ApiError ? e.message : 'Something went wrong');
+  useEffect(() => { api('/explainer/music').then((r: any) => setTracks((r.tracks || []).filter((t: any) => !t.claimed))).catch(() => {}); }, []);
   useEffect(() => { api('/explainer/posekit/characters').then((r: KitCharacter[]) => { setChars(r); if (r.length) setCid(r[0].id); }).catch(e => setErr(e.message)); }, []);
   // a finished story pasted on Home goes straight to the check
   useEffect(() => {
@@ -65,7 +68,7 @@ export function KitStory({idea, intake, shortId}: {idea: string; intake?: string
   };
   const doRender = async () => {
     setErr('');
-    try { const r = await api('/explainer/posekit/render', {body: {saved_id: cid, story: check!.story}}); setRender({job: r.job, status: 'queued', progress: {}, error: '', url: null}); } catch (e) { fail(e); }
+    try { const r = await api('/explainer/posekit/render', {body: {saved_id: cid, story: check!.story, choices, music_track_id: track || undefined, short_id: shortId ? Number(shortId) : undefined}}); setRender({job: r.job, status: 'queued', progress: {}, error: '', url: null}); } catch (e) { fail(e); }
   };
   if (!chars) return err ? <div className="alert bad small">{err}</div> : <p className="muted small">Loading…</p>;
   if (!chars.length) return <p className="small muted">No character has an approved pose sheet yet. Make one in Library › Characters › Pose sheet, approve it, and it shows up here.</p>;
@@ -97,6 +100,9 @@ export function KitStory({idea, intake, shortId}: {idea: string; intake?: string
       {check.flags.filter(f => !f.message.startsWith('choose how to draw')).map((f, i) => <div key={i} className="alert bad small">{f.message}</div>)}
       {check.fix_prompt ? <div className="row"><button className="btn sm" onClick={() => copy(check.fix_prompt!, 'Fix-it prompt copied. Paste it into ChatGPT.')}>Copy the fix-it prompt</button></div> : null}
     </div> : null}
+    <label className="field small"><b>Music</b> <span className="muted">(optional; the library's licence rules apply)</span>
+      <select value={track} onChange={e => setTrack(e.target.value ? Number(e.target.value) : '')}>
+        <option value="">No music</option>{tracks.map(t => <option key={t.id} value={t.id}>{t.title}{t.artist ? ` · ${t.artist}` : ''}</option>)}</select></label>
     <div className="row"><button className="btn primary" disabled={btn.disabled} onClick={doRender}>{btn.label}</button>
       <span className="small muted">{renderStatus(render)}</span></div>
     {render?.url ? <video src={render.url} controls playsInline style={{maxHeight: 520, borderRadius: 8}} /> : null}

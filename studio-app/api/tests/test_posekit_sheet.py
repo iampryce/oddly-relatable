@@ -48,6 +48,12 @@ class PoseSheetApiTests(unittest.TestCase):
             pose = next(n for n, text, _ in sheet.POSES if prompt.endswith("Pose: " + text))
             out.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(CAST / "raw" / f"{sheet.V3_RAW[pose]}.png", out)
+            if "Do NOT draw a hair bun" in prompt:                       # the real model obeys the prompt: no bun in the picture (the kit draws it)
+                import numpy as np
+                im = Image.open(out).convert("RGBA")
+                a = np.array(im)
+                a[(a[..., 0].astype(int) - a[..., 2].astype(int) > 35)] = [255, 255, 255, 255]
+                Image.fromarray(a, "RGBA").save(out)
             return {"id": f"t{len(self.calls)}", "outputs": [f"https://example.test/{pose}.png"]}
         WS.set_test_run(run)
         WS.set_test_upload(lambda p: f"https://example.test/up-{Path(p).name}")
@@ -119,8 +125,31 @@ class PoseSheetApiTests(unittest.TestCase):
         self.assertGreater(dark(kit), dark(raw) + 600)                                    # the v3 face (eyes, brows, mouth) is on the head
         a = np.array(kit)
         brown = (a[..., 0].astype(int) - a[..., 2].astype(int) > 35) & (a[..., 3] > 200)
-        self.assertGreater(int(brown.sum()), 3000)                                        # the kit-drawn bun
+        self.assertGreater(int(brown.sum()), 3000, int(brown.sum()))                                        # the kit-drawn bun
         self.assertEqual(int(((np.array(raw)[..., 0].astype(int) - np.array(raw)[..., 2].astype(int) > 35) & (np.array(raw)[..., 3] > 200)).sum()), 0)   # no bun in the cut-out
+
+    def test_every_approved_pose_image_returns_200_and_the_list_shows_thumb_spend_and_archive(self):
+        cid = self.saved()
+        v = self.make_all(cid)
+        self.assertEqual(self.c.post(self.url(cid, "/approve")).status_code, 200)
+        v = self.c.get(self.url(cid)).json()
+        self.assertTrue(v["images"])
+        for pose, url in v["images"].items():
+            for q in ("", "?raw=1"):
+                r = self.c.get(url + q)
+                self.assertEqual(r.status_code, 200, f"{pose}{q}")
+                self.assertTrue(r.content.startswith(b"\x89PNG"), f"{pose}{q}")
+        row = next(x for x in self.c.get("/api/explainer/characters/saved").json() if x["id"] == cid)
+        self.assertTrue(row["approved"])
+        self.assertEqual(self.c.get(row["thumb"]).status_code, 200)             # the list's thumbnail is the stand pose
+        self.assertGreater(row["spent_usd"], 0)
+        self.assertEqual(self.c.post(f"/api/explainer/characters/saved/{cid}/archive").json()["archived"], True)
+        row = next(x for x in self.c.get("/api/explainer/characters/saved").json() if x["id"] == cid)
+        self.assertTrue(row["archived"])                                          # hidden, not deleted
+        self.assertEqual(self.c.get(row["thumb"]).status_code, 200)
+        self.assertNotIn(cid, [x["id"] for x in self.c.get("/api/explainer/posekit/characters").json()])
+        self.assertEqual(self.c.post(f"/api/explainer/characters/saved/{cid}/archive?restore=true").json()["archived"], False)
+        self.assertIn(cid, [x["id"] for x in self.c.get("/api/explainer/posekit/characters").json()])
 
     def test_approve_then_redo_one_pose_is_priced_counted_and_needs_a_new_approval(self):
         cid = self.saved()

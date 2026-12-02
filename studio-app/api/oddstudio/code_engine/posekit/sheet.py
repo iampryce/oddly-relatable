@@ -220,8 +220,8 @@ def build_manifest(folder: Path, spec: dict | None = None, name: str = "", baked
     extras = kit_extras(spec or {})
     identity = "bun" if "bun" in extras else "baked"
     poses, stand_head, stand_fit = {}, None, None
-    extras = sorted(p.stem for p in (folder / "raw").glob("x_*.png") if not p.stem.endswith(".prev"))
-    for n in NAMES + extras:
+    custom = extra_names(folder)                            # the extra poses drawn on request (x_*): NOT the kit's head extras above
+    for n in NAMES + custom:
         src = folder / "raw" / f"{n}.png"
         if not src.is_file():
             continue
@@ -251,6 +251,11 @@ def build_manifest(folder: Path, spec: dict | None = None, name: str = "", baked
            "look": (spec or {}).get("description", ""), "bun_colour": ((spec or {}).get("hair") or {}).get("colour", "#A0522D"), "poses": poses}
     shutil.rmtree(folder / "preview", ignore_errors=True)           # the kit previews are drawn again from the new cut-outs
     (folder / "manifest.json").write_text(json.dumps(man, indent=1))
+    try:                                                            # draw the kit previews now, so the review thumbnails are ready the first time they load
+        for n in poses:
+            preview(folder, n)
+    except Exception:                                               # a missing pycairo must not break making the sheet: previews are drawn on request
+        pass
     return man
 
 

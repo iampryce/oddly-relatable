@@ -393,6 +393,41 @@ class KitRenderTests(unittest.TestCase):
         self.assertFalse(v["ok"])                                                            # Bo has no approved sheet yet
         self.assertEqual([n["name"] for n in v["new_characters"]], ["Bo"])
 
+    def test_a_render_takes_a_library_track_and_follows_its_short(self):
+        """Slice 4: the video gets a music track from the library (its audio is mixed in), and the Explainer Short shows it as rendered."""
+        import subprocess
+        import tempfile
+        cid = self.character()
+        mp3 = Path(tempfile.mkdtemp()) / "t.mp3"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=330:duration=3", str(mp3)], check=True)
+        r = self.c.put("/api/explainer/music/upload", params={"title": "Test tune", "source": "pixabay", "licence_url": "https://pixabay.com/music/test",
+                                                              "platforms": "youtube,tiktok,facebook", "moods": "funny", "file_name": "t.mp3"}, content=mp3.read_bytes())
+        self.assertEqual(r.status_code, 200, r.text)
+        tracks = self.c.get("/api/explainer/music").json()["tracks"]
+        self.assertEqual([t["title"] for t in tracks], ["Test tune"])
+        short = self.c.post("/api/explainer/shorts", json={"idea": "snooze"}).json()
+        body = {"saved_id": cid, "story": self.KIT, "music_track_id": tracks[0]["id"], "short_id": short["id"]}
+        r = self.c.post("/api/explainer/posekit/render", json=body)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.env.run_jobs(["posekit_render"])
+        st = self.c.get(f"/api/explainer/posekit/renders/{r.json()['job']}").json()
+        self.assertEqual(st["status"], "succeeded", st)
+        got = self.c.get(f"/api/explainer/shorts/{short['id']}").json()
+        self.assertEqual(got["status"], "rendered")                                           # the short follows its video
+        self.assertTrue(got["render"]["url"])
+        self.assertEqual(self.c.post("/api/explainer/posekit/render", json={**body, "music_track_id": 9999}).status_code, 404)
+        # the render really has an audio track
+        from oddstudio.models import Job
+        from oddstudio.db import new_session
+        from oddstudio.storage import storage
+        with new_session() as db:
+            res = db.get(Job, r.json()["job"]).result
+        self.assertTrue(res["music"])
+        out = Path(tempfile.mkdtemp()) / "v.mp4"
+        storage().get_to_file(res["storage_key"], out)
+        probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(out)], capture_output=True, text=True).stdout.split()
+        self.assertIn("audio", probe)
+
 
 if __name__ == "__main__":
     unittest.main()

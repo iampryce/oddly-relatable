@@ -197,6 +197,15 @@ def posekit_render(ctx: Ctx) -> dict:
     a = store_asset(ctx.db, ep_id=ctx.job.episode_id, src=out, key=f"posekit/job{ctx.job.id}/video.mp4", kind="video",
                     label=f"Pose-sheet kit: {comp['kit_story']['title'] or 'story'}", content_type="video/mp4", job_id=ctx.job.id)
     ctx.job.progress = {"frames_done": n, "frames": n}
+    if p.get("short_id"):                                   # the Explainer Short follows its video: it shows as rendered, waiting for the owner's approval
+        from ..models import ExplainerShort
+        short = ctx.db.get(ExplainerShort, int(p["short_id"]))
+        if short:
+            short.render_job_id, short.render_key, short.status = ctx.job.id, a.storage_key, "rendered"
+            if p.get("music_track_id"):
+                short.music_track_id = int(p["music_track_id"])
+            if comp["kit_story"].get("title") and short.title in ("", "Untitled"):
+                short.title = comp["kit_story"]["title"][:200]
     ctx.db.commit()
     ctx.log(f"Pose-sheet kit: {n} frames, set {comp['set']} ({comp['set_why']}), music {'yes' if mus else 'no'}, $0")
     return {"asset_id": a.id, "storage_key": a.storage_key, "frames": n, "seconds": round(n / comp["kit_story"]["fps"], 2), "set": comp["set"],

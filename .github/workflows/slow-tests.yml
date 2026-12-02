@@ -15,12 +15,12 @@ permissions:
 
 jobs:
   slow:
-    name: Slow API tests (shard ${{ matrix.shard }} of 2)
+    name: Slow API tests (shard ${{ matrix.shard }} of 3)
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1]
+        shard: [0, 1, 2]
     defaults:
       run:
         working-directory: studio-app/api
@@ -35,7 +35,8 @@ jobs:
           cache-dependency-path: studio-app/api/requirements.txt
       - name: Install ffmpeg, cairo and the dependencies
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libcairo2-dev pkg-config
+          sudo apt-get install -y --no-install-recommends ffmpeg libcairo2-dev pkg-config \
+            || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libcairo2-dev pkg-config; }
           pip install -r requirements.txt pycairo==1.27.0
       - name: Slow tests (this shard)
-        run: python tests/run_shard.py --slow-only --shard ${{ matrix.shard }} --of 2
+        run: python tests/run_shard.py --slow-only --shard ${{ matrix.shard }} --of 3
