@@ -34,6 +34,16 @@ The dashboard must accept an uploaded AUDIO file (voice-over, narration, a recor
 - Rules: store uploads in the media store with size and duration limits; show detected duration and transcript for approval before drafting; the owner confirms they hold the rights to anything uploaded; no paid call without a shown price and a "go".
 - API additions: `POST /kit/projects/{id}/upload` (kind audio|video|music), `GET /kit/projects/{id}/transcript`. Data: `kit_uploads` (project_id, kind, path, duration, transcript_json, role voice|music|reference). Acceptance: upload a 30 s voice clip, get a story whose beats match its timing, and a preview with mouths in sync.
 
+## Publishing pack (owner requirement, 3 Dec): the dashboard writes the metadata
+For every finished video the dashboard generates, from the story JSON and transcript: 3 title options (under 70 characters, hook first), a description (hook line, 2 to 3 lines of context, hashtags, channel call to action), tags, 3 hashtags, thumbnail text (2 to 4 words) with a still frame picked from the video, a pinned comment, and the platform fields for Shorts vs landscape. The owner edits and approves each field in the dashboard, picks the AI-content disclosure answer, then presses Publish as a separate step (YouTube API once connected in Settings; until then a copy-paste/download pack). Use the existing LLM provider adapter; cost is cents per video; the model sees the story and transcript, never makes claims the video does not support. Import of an already finished video file (made outside the dashboard, such as Video 1) must work through the same screen.
+
+## Multi-platform publishing (owner requirement, 3 Dec): YouTube, TikTok, Instagram, Facebook
+Targets: YouTube (Shorts and long-form), TikTok, Instagram Reels, Facebook (Reels and video). One finished project yields: the 9:16 cut (Shorts, TikTok, Reels, Facebook Reels) and the 16:9 cut (YouTube long, Facebook video). The Publishing pack is generated PER PLATFORM (caption length, hashtag count, title only where the platform has one, call to action, thumbnail or cover frame) and the owner approves each separately.
+- Phase A (no approvals needed, ship first): per-platform copy-and-download pack with the right file, caption, hashtags and cover frame, plus a checklist of what to tick on upload (AI-content label on each platform).
+- Phase B (API publishing, each needs its own app approval that can take days, so start the applications early): YouTube Data API (OAuth client in the owner's Google Cloud), TikTok Content Posting API (developer app review), Instagram and Facebook via Meta Graph API (a Meta developer app, business verification, Instagram professional account linked to a Facebook Page). Tokens stored encrypted like other provider keys; per-platform connect, test and disconnect in Settings; a Publish button per platform, never automatic; show exactly what will post before it posts; record post URL and status.
+- Schedule posting is an owner choice per platform and stays off by default.
+- Never post without the owner's click; never publish anything that has not passed the owner's review.
+
 ## Data model (Alembic migrations; keep legacy data)
 `kit_projects` (id, title, idea, channel, set, format_flags), `kit_story_versions` (project_id, n, story_json, author user|ai, note, created_at), `kit_render_jobs` (project_id, story_version, kind preview|final, format landscape|shorts, scope beats[], status, progress, artifact_path, log), `kit_chat_messages` (project_id, role, text, patch_json, status proposed|applied|discarded, story_version_from/to). Artifacts under the existing media store (local first, S3 later).
 
@@ -51,7 +61,7 @@ New "Kit studio" page: idea box, story outline (beats list), preview player, cha
 2. Preview lane + API + player (acceptance: preview under 60 s for Video 1).
 3. Story versions + chat edits with patch validation and per-beat re-render (acceptance: three scripted corrections applied and undone correctly).
 4. Idea to story drafting with the LLM; kit-gaps list.
-5. Final render approval flow, artifacts page; publishing remains manual.
+5. Final render approval flow, artifacts page, per-platform Publishing pack (phase A), then API publishing per platform (phase B); the owner's click is always the final step.
 
 ## Known kit gaps to close alongside (so any story works, not just bricks)
 Prop library (phone, laptop, book, mug, food, furniture); 17 untested everyday actions; hand gestures; background sets beyond construction; real sound effects (WaveSpeed sonilo text-to-sfx, downloaded from the owner's Terminal); story-to-JSON validation schema.
