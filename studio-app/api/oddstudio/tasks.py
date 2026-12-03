@@ -818,7 +818,7 @@ def run_job(db: Session, job_id: int) -> Job | None:
         if get_settings().env != "test":
             time.sleep(retry_in)
         from .queue import announce
-        announce(job.id)
+        announce(job.id, job.kind)                      # back to the SAME queue (a Blender job must not land on the default worker)
         return job
     job.finished_at = now()
     if job.status == "failed":
@@ -855,7 +855,7 @@ from . import seat_suggest  # noqa: E402,F401
 from . import room_read  # noqa: E402,F401
 from .code_engine import job as _code_engine_job  # noqa: E402,F401  (registers code_render)
 from .blender_director import job as _blender_director_job  # noqa: E402,F401  (registers blender_director; routed to its own queue)
-from . import kit_video as _kit_video  # noqa: E402,F401  (registers kit_build; same blender queue)
+from . import kit_video as _kit_video  # noqa: E402,F401  (registers kit_preview and kit_final)
 
 
 @task

@@ -14,7 +14,7 @@ ap.add_argument("--s", type=float, default=1.0); ap.add_argument("--ox", type=fl
 ap.add_argument("--bw", type=float, default=80); ap.add_argument("--bh", type=float, default=60)
 ap.add_argument("--endcard", default=""); ap.add_argument("--endsecs", type=float, default=2.0)
 ap.add_argument("--logo", default=""); ap.add_argument("--brand", default=""); ap.add_argument("--follow", default="Follow for more"); ap.add_argument("--logosecs", type=float, default=2.0); ap.add_argument("--w", type=int, default=720); ap.add_argument("--h", type=int, default=960)
-ap.add_argument("--fps", type=float, default=24); ap.add_argument("--set", default="construction_sunset"); ap.add_argument("--key", default=""); ap.add_argument("--front", default="")   # directory of per-frame RGBA layers drawn above the props (the hands)
+ap.add_argument("--start", type=int, default=0); ap.add_argument("--fps", type=float, default=24); ap.add_argument("--set", default="construction_sunset"); ap.add_argument("--key", default=""); ap.add_argument("--front", default="")   # directory of per-frame RGBA layers drawn above the props (the hands)
 a = ap.parse_args()
 
 plan = json.load(open(a.plan)); tr = json.load(open(a.track)); ev = plan["events"]
@@ -85,14 +85,14 @@ from scipy import ndimage
 KEY = np.array([int(v) for v in a.key.split(",")]) if a.key else None
 def char_mask(raw):
     src = np.asarray(raw).astype(int)
-    if KEY is not None: return np.sqrt(((src - KEY) ** 2).sum(axis=2)) > 40      # chroma key: exact cut-out, no guessing from white
+    if KEY is not None: return ((src - KEY) ** 2).sum(axis=2) > 1600            # chroma key (distance over 40): exact cut-out, no guessing from white
     white = (np.abs(src - 255).sum(axis=2) <= 12); lab, n = ndimage.label(white)
     edge = set(np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))) - {0}
     return ~np.isin(lab, list(edge))
 
 def draw(img, i):
     global _BG
-    if _BG is None: _BG = sets.get_set(a.set, W, H, T((0, ground))[1])
+    if _BG is None: _BG = sets.get_set(a.set, W, H, T((0, ground))[1], scale=S)
     t = i / a.fps; raw = np.asarray(img).copy(); mask = char_mask(img)
     img = _BG.frame(t, T(at(t)['root'])[0] - ROOTX_MEAN).copy(); d = ImageDraw.Draw(img)
     n_grabbed = sum(1 for e in grabs if e["t"] <= t)
@@ -106,17 +106,29 @@ def draw(img, i):
     ff = at(t); sh = Image.new("RGBA", (W, H), (0, 0, 0, 0)); sd = ImageDraw.Draw(sh); gy2 = T((0, ground))[1]
     for fk in ("feetL", "feetR"):
         fx = T(ff[fk])[0]; sd.ellipse([fx - 34 * S, gy2 - 5 * S, fx + 34 * S, gy2 + 12 * S], fill=(30, 20, 30, 110))
-    img = Image.alpha_composite(img.convert("RGBA"), sh.filter(ImageFilter.GaussianBlur(4))).convert("RGB")
-    scen = np.asarray(img).astype(float); rawf = raw.astype(float)
-    band = mask & ndimage.binary_dilation(~mask, iterations=2)          # antialiased edge: un-blend from white, then lay over the scenery
-    if KEY is not None: al = np.clip(np.sqrt(((rawf - KEY) ** 2).sum(axis=2)) / 361.0 * 1.15, 0.05, 1.0)[..., None]; bgc = KEY.astype(float)
-    else: al = np.clip(1 - rawf.min(axis=2) / 255.0, 0.05, 1.0)[..., None]; bgc = 255.0
-    col = np.clip((rawf - bgc * (1 - al)) / al, 0, 255)
-    inner = mask & ~band; scen[inner] = rawf[inner]
-    scen[band] = (col * al + scen * (1 - al))[band]
-    img = Image.fromarray(scen.astype(np.uint8)); d = ImageDraw.Draw(img)
+    box = sh.getbbox()
+    if box:                                                            # blur and lay only the patch around the feet
+        pad = int(16 * S) + 8
+        box = (max(0, box[0] - pad), max(0, box[1] - pad), min(W, box[2] + pad), min(H, box[3] + pad))
+        patch = Image.alpha_composite(img.crop(box).convert("RGBA"), sh.crop(box).filter(ImageFilter.GaussianBlur(4 * S))).convert("RGB")
+        img = img.copy(); img.paste(patch, box[:2])
+    out = np.array(img)
+    ys, xs = np.nonzero(mask)
+    if len(ys):                                                        # only the rectangle holding the character
+        m = 3
+        y0, y1, x0, x1 = max(0, ys.min() - m), min(H, ys.max() + m + 1), max(0, xs.min() - m), min(W, xs.max() + m + 1)
+        mk = mask[y0:y1, x0:x1]; scen = out[y0:y1, x0:x1].astype(float); rawf = raw[y0:y1, x0:x1].astype(float)
+        band = mk & ndimage.binary_dilation(~mk, iterations=2)          # antialiased edge: un-blend from white, then lay over the scenery
+        px = rawf[band]
+        if KEY is not None: al = np.clip(np.sqrt(((px - KEY) ** 2).sum(axis=1)) / 361.0 * 1.15, 0.05, 1.0)[:, None]; bgc = KEY.astype(float)
+        else: al = np.clip(1 - px.min(axis=1) / 255.0, 0.05, 1.0)[:, None]; bgc = 255.0
+        col = np.clip((px - bgc * (1 - al)) / al, 0, 255)
+        inner = mk & ~band; scen[inner] = rawf[inner]
+        scen[band] = col * al + scen[band] * (1 - al)
+        out[y0:y1, x0:x1] = scen.astype(np.uint8)
+    img = Image.fromarray(out); d = ImageDraw.Draw(img)
     f = at(t)
-    hold = f.get("holding"); K = a.bw / 80.0
+    hold = f.get("holding"); K = bw / 80.0
     def put(spr, cx, cy, ang=0.0):   # paste a sprite centred on (cx, cy), rotated, scaled by K
         spr = spr.resize((max(2, int(spr.width * K)), max(2, int(spr.height * K))), Image.LANCZOS)
         if ang: spr = spr.rotate(-math.degrees(ang), expand=True, resample=Image.BICUBIC)
@@ -186,7 +198,7 @@ def logo_card(logo, brand, follow):
 dec = subprocess.Popen(["ffmpeg", "-v", "error", "-i", a.inp, "-vf", f"scale={W}:{H}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
 enc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(a.fps), "-i", "-",
                         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", a.out], stdin=subprocess.PIPE)
-i = 0
+i = a.start      # the input may be a piece of the video that starts at this frame
 while True:
     buf = dec.stdout.read(W * H * 3)
     if len(buf) < W * H * 3: break

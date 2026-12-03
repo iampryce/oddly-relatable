@@ -1,10 +1,13 @@
-"""Build a video from a story JSON with the kit: python3 build.py <story.json> <landscape|shorts> <out.mp4> [--work DIR] [--music FILE]
+"""Build a video from a story JSON with the kit: python3 build.py <story.json> <landscape|shorts> <out.mp4> [--work DIR] [--music FILE] [--preview]
+
+--preview: the same picture, small (panel height about 480 px) and at 12 fps, so it is ready in about a minute.
 
 Steps (per panel, then once): director (joint tracks and prop events; needs bpy, renders nothing) -> draw_exact (the character from the
 master art) -> overlay (set, props, tools) -> stack with the badges -> typed message -> channel card -> music.
 Layout numbers per format are in formats.json; everything about the video (looks, badges, message, brand, music and its mix) is in the story's "kit" block.
 Free: no provider is called."""
-import argparse, json, os, re, shutil, subprocess, sys, time
+import argparse, json, math, os, re, shutil, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parent
@@ -67,15 +70,19 @@ def panels_of(story):
 def direct(story_path, work, log=print):
     """Joint tracks and events for both actors (<work>/full_<actor>/{track,plan}.json). Shared by both formats."""
     story = json.loads(Path(story_path).read_text())
-    for panel, actor in panels_of(story):
-        d = work / f"full_{actor}"
-        if (d / "track.json").is_file():
-            continue
+
+    def one(pair):
+        panel, actor = pair
+        run([sys.executable, "-I", KIT / "director.py", story_path, panel, actor, work / f"full_{actor}", "0"], what=f"director ({actor})")
+
+    todo = [p for p in panels_of(story) if not (work / f"full_{p[1]}" / "track.json").is_file()]
+    for _, actor in todo:                                  # log only from the caller's thread (the worker's log writes to the database)
         log(f"director: {actor}")
-        run([sys.executable, "-I", KIT / "director.py", story_path, panel, actor, d, "0"], what=f"director ({actor})")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(one, todo))
 
 
-def build(story_path, fmt, out, work, music=None, log=print, skip_draw=False):
+def build(story_path, fmt, out, work, music=None, log=print, skip_draw=False, preview=False):
     from PIL import Image
     t0 = time.time()
     story_path, out, work = Path(story_path).resolve(), Path(out).resolve(), Path(work).resolve()
@@ -85,6 +92,11 @@ def build(story_path, fmt, out, work, music=None, log=print, skip_draw=False):
     if fmt not in formats:
         raise RuntimeError(f"unknown format {fmt}: one of {', '.join(formats)}")
     F = formats[fmt]
+    k = float(F["preview_scale"]) if preview else 1.0                       # size of the output relative to the full format
+    step = 2 if preview else 1                                              # every n-th frame
+    fps = FPS // step
+    size = lambda v: int(round(v * k))
+    tag = f"{fmt}_preview" if preview else fmt
     work.mkdir(parents=True, exist_ok=True)
     out.parent.mkdir(parents=True, exist_ok=True)
     pairs = check(story)
@@ -92,74 +104,106 @@ def build(story_path, fmt, out, work, music=None, log=print, skip_draw=False):
     beats = sum(b["seconds"] for b in story["beats"])
     direct(story_path, work, log)
 
-    draws = []                                                              # the two characters are drawn side by side
+    # Each panel is cut into pieces (one for a full build): draw the character, then set and props, as many pieces at once as there are cores.
+    workers = int(os.environ.get("KIT_WORKERS") or min(4, os.cpu_count() or 2))
+    pieces = workers if preview else 1
+    jobs, parts, badges = [], {}, []
     for panel, actor in pairs:
         look = (cfg.get("actors") or {}).get(actor, {})
-        full, frames = work / f"full_{actor}", work / f"draw_{actor}_{fmt}"
-        if skip_draw and (frames / "track_draw.json").is_file():
-            continue
-        shutil.rmtree(frames, ignore_errors=True)
-        n = min(int(round(beats * FPS)), len(json.loads((full / "track.json").read_text())))
-        env = {**os.environ, "PW": str(F["panel_w"]), "PH": str(F["panel_h"]), "BGC": KEY, "SCALE": str(F["scale"]), "CENTER": F["center"],
-               "VARIANT": json.dumps(look.get("look", {})), "TORSO": str(look.get("torso", 1.0))}
-        log(f"drawing {actor} ({fmt}, {n} frames)")
-        draws.append((actor, subprocess.Popen([sys.executable, str(KIT / "draw_exact.py"), str(full / "track.json"), str(master), "heads", str(frames), "0", str(n),
-                                               "1.25", str(full / "plan.json")], cwd=KIT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)))
-    for actor, p in draws:
-        err = p.communicate()[1]
-        if p.returncode != 0:
-            raise RuntimeError(f"drawing {actor} failed: {err[-600:]}")
+        full, frames = work / f"full_{actor}", work / f"draw_{actor}_{tag}"
+        if not (skip_draw and (frames / "track_draw.json").is_file()):
+            shutil.rmtree(frames, ignore_errors=True)
+        total_frames = min(int(round(beats * FPS)), len(json.loads((full / "track.json").read_text())))
+        n = len(range(0, total_frames, step))
+        cuts = [round(n * c / pieces) for c in range(pieces + 1)]
+        env = {"PW": str(F["panel_w"]), "PH": str(F["panel_h"]), "BGC": KEY, "SCALE": str(F["scale"]), "CENTER": F["center"], "VARIANT": json.dumps(look.get("look", {})),
+               "TORSO": str(look.get("torso", 1.0)), "DRAW_SCALE": str(k), "DRAW_SS": "1.5" if preview else "2", "DRAW_STEP": str(step)}
+        parts[actor] = []
+        for c in range(pieces):
+            a, b = cuts[c], cuts[c + 1]
+            if b > a:
+                ov = work / f"ov_{actor}_{tag}_{c}.mp4"
+                parts[actor].append(ov)
+                jobs.append((actor, full, frames, env, a, b, c, ov, min(b * step, total_frames)))
 
-    panels, badges = [], []
+    def piece(job):
+        actor, full, frames, env, a, b, c, ov, end = job
+        if not (skip_draw and (frames / f"{b - 1:04d}.png").is_file()):
+            run([sys.executable, KIT / "draw_exact.py", full / "track.json", master, "heads", frames, a, end if step == 1 else b, "1.25", full / "plan.json"], env=env, what=f"drawing ({actor})")
+        raw = work / f"raw_{actor}_{tag}_{c}.mp4"
+        ffmpeg("-framerate", str(fps), "-start_number", str(a), "-i", frames / "%04d.png", "-frames:v", str(b - a), "-c:v", "libx264", "-pix_fmt", "yuv444p",
+               "-crf", "12" if preview else "0", "-preset", "ultrafast" if preview else "veryfast", raw, what=f"frames ({actor})")
+        run([sys.executable, "-I", KIT / "overlay.py", raw, full / "plan.json", frames / "track_draw.json", ov, "--w", size(F["panel_w"]), "--h", size(F["panel_h"]), "--fps", fps,
+             "--start", a, "--s", k, "--bw", F["block_w"], "--bh", F["block_h"], "--key", KEY, "--front", frames / "front", "--set", story.get("set", "plain")], what=f"overlay ({actor})")
+
+    log(f"drawing both panels ({tag}, {len(jobs)} pieces, {workers} at a time)")
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(piece, jobs))
+
+    panels = []
     for panel, actor in pairs:
-        full, frames = work / f"full_{actor}", work / f"draw_{actor}_{fmt}"
-        raw, ov = work / f"raw_{actor}_{fmt}.mp4", work / f"ov_{actor}_{fmt}.mp4"
-        ffmpeg("-framerate", str(FPS), "-i", frames / "%04d.png", "-c:v", "libx264", "-pix_fmt", "yuv444p", "-crf", "0", "-preset", "veryfast", raw, what=f"frames ({actor})")
-        log(f"overlay: set and props for {actor}")
-        run([sys.executable, "-I", KIT / "overlay.py", raw, full / "plan.json", frames / "track_draw.json", ov, "--w", F["panel_w"], "--h", F["panel_h"], "--fps", FPS,
-             "--bw", F["block_w"], "--bh", F["block_h"], "--key", KEY, "--front", frames / "front", "--set", story.get("set", "plain")], what=f"overlay ({actor})")
-        panels.append(ov)
+        if len(parts[actor]) == 1:
+            panels.append(parts[actor][0])
+        else:
+            lst, joined = work / f"parts_{actor}_{tag}.txt", work / f"ov_{actor}_{tag}.mp4"
+            lst.write_text("".join(f"file '{p}'\n" for p in parts[actor]))
+            ffmpeg("-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", joined, what=f"join ({actor})")
+            panels.append(joined)
         badge = (cfg.get("actors") or {}).get(actor, {}).get("badge")
         if badge:
             im = Image.open(asset(badge))
-            s = F["badge_scale"]
-            im.resize((int(im.width * s), int(im.height * s)), Image.LANCZOS).save(work / f"badge_{actor}_{fmt}.png")
-        badges.append(work / f"badge_{actor}_{fmt}.png" if badge else None)
+            sc = F["badge_scale"] * k
+            im.resize((int(im.width * sc), int(im.height * sc)), Image.LANCZOS).save(work / f"badge_{actor}_{tag}.png")
+        badges.append(work / f"badge_{actor}_{tag}.png" if badge else None)
 
     log("stacking the panels")
-    off = int(22 * F["badge_scale"])
+    off = int(22 * F["badge_scale"] * k)
     inputs = [a for p in panels for a in ("-i", p)]
-    chain, labels, k = [], [], 2
+    chain, labels, extra = [], [], 2
     for i, b in enumerate(badges):
         if b is None:
             labels.append(f"[{i}:v]")
             continue
         inputs += ["-i", b]
-        chain.append(f"[{i}:v][{k}:v]overlay={off}:{off}[p{i}]")
+        chain.append(f"[{i}:v][{extra}:v]overlay={off}:{off}[p{i}]")
         labels.append(f"[p{i}]")
-        k += 1
+        extra += 1
     stack = "hstack" if F["stack"] == "h" else "vstack"
-    bar = f"drawbox=x={F['divider']}:y=0:w=6:h=ih" if F["stack"] == "h" else f"drawbox=x=0:y={F['divider']}:w=iw:h=6"
+    at, thick = size(F["divider"]), max(2, size(6))
+    bar = f"drawbox=x={at}:y=0:w={thick}:h=ih" if F["stack"] == "h" else f"drawbox=x=0:y={at}:w=iw:h={thick}"
     chain.append(f"{''.join(labels)}{stack}=inputs=2,{bar}:color={INK}:t=fill")
-    stacked = work / f"stacked_{fmt}.mp4"
-    ffmpeg(*inputs, "-filter_complex", ";".join(chain), "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", stacked, what="stack")
+    stacked = work / f"stacked_{tag}.mp4"
+    typing = cfg.get("typing") or {}
+    said = float(typing.get("start", beats - 4.4)) if typing.get("lines") else None   # when the message starts to type
+    cut = math.floor(said * fps) if said is not None else 0                 # preview: cut at the message's frame, so only the rest is typed
+    split = preview and said is not None and 0 < cut < round(beats * fps)
+    ffmpeg(*inputs, "-filter_complex", ";".join(chain), "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
+           *(["-preset", "veryfast", "-force_key_frames", f"{cut / fps:.6f}"] if split else []), stacked, what="stack")
 
-    W, H = F["width"], F["height"]
+    W, H = size(F["width"]), size(F["height"])
     last = stacked
-    typing = cfg.get("typing")
-    if typing and typing.get("lines"):
+    if said is not None:
         log("typing the message")
-        typed = work / f"typed_{fmt}.mp4"
-        run([sys.executable, KIT / "typing_overlay.py", stacked, typed, "|".join(typing["lines"]), typing.get("start", beats - 4.4), typing.get("cps", 13), W, H],
-            env={"TY_CY": str(F["typing_cy"]), "TY_SC": str(F["typing_scale"])}, what="typing")
+        typed = work / f"typed_{tag}.mp4"
+        src, start = stacked, said
+        if split:
+            head, src, start = work / f"part_{tag}_0.mp4", work / f"part_{tag}_1.mp4", said - cut / fps
+            ffmpeg("-i", stacked, "-c", "copy", "-f", "segment", "-segment_frames", str(cut), "-reset_timestamps", "1", work / f"part_{tag}_%d.mp4", what="cut")
+        run([sys.executable, KIT / "typing_overlay.py", src, typed, "|".join(typing["lines"]), f"{start:.4f}", typing.get("cps", 13), W, H, fps],
+            env={"TY_CY": str(F["typing_cy"] * k), "TY_SC": str(F["typing_scale"] * k)}, what="typing")
+        if split:
+            lst, both = work / f"typed_{tag}.txt", work / f"typed_all_{tag}.mp4"
+            lst.write_text(f"file '{head}'\nfile '{typed}'\n")
+            ffmpeg("-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", both, what="join")
+            typed = both
         last = typed
     brand = cfg.get("brand")
     total = beats
     if brand:
         log("channel card")
-        card, fin, lst = work / f"logo_{fmt}.mp4", work / f"fin_{fmt}.mp4", work / f"list_{fmt}.txt"
+        card, fin, lst = work / f"logo_{tag}.mp4", work / f"fin_{tag}.mp4", work / f"list_{tag}.txt"
         secs = float(brand.get("seconds", 2))
-        run([sys.executable, KIT / "logo_card.py", card, W, H, secs],
+        run([sys.executable, KIT / "logo_card.py", card, W, H, secs, fps],
             env={"BRAND_LOGO": str(asset(brand["logo"])), "BRAND_NAME": brand["name"], "BRAND_FOLLOW": brand.get("follow", "Follow for more")}, what="channel card")
         lst.write_text(f"file '{last}'\nfile '{card}'\n")
         ffmpeg("-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", fin, what="join")
@@ -177,15 +221,16 @@ def build(story_path, fmt, out, work, music=None, log=print, skip_draw=False):
     else:
         shutil.copyfile(last, out)
     log(f"finished {out.name} in {time.time() - t0:.0f} s")
-    return {"format": fmt, "seconds": round(total, 3), "width": W, "height": H, "music": bool(music), "build_seconds": round(time.time() - t0, 1)}
+    return {"format": fmt, "preview": preview, "fps": fps, "seconds": round(total, 3), "width": W, "height": H, "music": bool(music), "build_seconds": round(time.time() - t0, 1)}
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("story"); ap.add_argument("format"); ap.add_argument("out")
     ap.add_argument("--work", default=""); ap.add_argument("--music", default=""); ap.add_argument("--skip-draw", action="store_true", help="reuse already drawn frames")
+    ap.add_argument("--preview", action="store_true")
     a = ap.parse_args(argv)
-    print(json.dumps(build(a.story, a.format, a.out, a.work or str(Path(a.out).resolve().parent / "work"), a.music or None, skip_draw=a.skip_draw)))
+    print(json.dumps(build(a.story, a.format, a.out, a.work or str(Path(a.out).resolve().parent / "work"), a.music or None, skip_draw=a.skip_draw, preview=a.preview)))
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ def _graceful(*_):
 def main(argv=None) -> int:
     import argparse
     ap = argparse.ArgumentParser(prog="oddstudio.worker")
-    ap.add_argument("--queue", default="default", choices=sorted(QUEUE_NAMES), help="which queue this worker serves (blender: the Blender director renders)")
+    ap.add_argument("--queue", default="default", choices=sorted(QUEUE_NAMES), help="which queue this worker serves (blender: final kit renders and the Blender director; preview: kit previews)")
     args = ap.parse_args(argv)
     qkey = QUEUE_NAMES[args.queue]
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")

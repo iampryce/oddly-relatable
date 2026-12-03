@@ -101,6 +101,22 @@ services:
       resources:
         limits: {cpus: "2.0", memory: 2g}
 
+  # Kit previews have their own worker so one never waits behind a final render. It is idle between previews and may use almost the
+  # whole host while one runs (about a minute).
+  kit-preview-worker:
+    image: oddstudio-blender:${RELEASE:-dev}
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+      KIT_WORKERS: "4"
+    command: ["python", "-m", "oddstudio.worker", "--queue", "preview"]
+    volumes: [work_data:/data]
+    depends_on:
+      blender-worker: {condition: service_started}
+    deploy:
+      resources:
+        limits: {cpus: "3.5", memory: 2g}
+
   web:
     build: {context: ../web, args: {API_URL: "http://api:8000"}}
     image: oddstudio-web:${RELEASE:-dev}

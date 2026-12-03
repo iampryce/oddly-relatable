@@ -408,3 +408,41 @@ class MusicUsage(Base):
     offset: Mapped[float] = mapped_column(Float, default=0.0)
     used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     platform_ids: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class KitProject(Timestamps, Base):
+    """One Kit studio video (docs/kit-dashboard-integration-spec.md): numbered story versions and their renders."""
+    __tablename__ = "kit_projects"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(200), default="")
+    idea: Mapped[str] = mapped_column(Text, default="")
+    channel_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    set_name: Mapped[str] = mapped_column(String(60), default="plain")
+    formats: Mapped[list] = mapped_column(JSON, default=list)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class KitStoryVersion(Timestamps, Base):
+    """A story as it was: never edited, a change is a new number."""
+    __tablename__ = "kit_story_versions"
+    __table_args__ = (UniqueConstraint("project_id", "n", name="uq_kit_story_version"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(Integer, index=True)
+    n: Mapped[int] = mapped_column(Integer)
+    story: Mapped[dict] = mapped_column(JSON)
+    author: Mapped[str] = mapped_column(String(10), default="user")     # user | ai
+    note: Mapped[str] = mapped_column(String(400), default="")
+
+
+class KitRenderJob(Timestamps, Base):
+    """One preview or final of one story version in one format. Its state and log are those of the queue job `job_id`."""
+    __tablename__ = "kit_render_jobs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(Integer, index=True)
+    story_version: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(10))                       # preview | final
+    format: Mapped[str] = mapped_column(String(20))
+    scope: Mapped[list | None] = mapped_column(JSON, nullable=True)     # beats (None: the whole video)
+    job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    artifact_key: Mapped[str] = mapped_column(String(500), default="")
+    build_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)

@@ -1,4 +1,4 @@
 {
- "landscape": {"width": 1920, "height": 1080, "panel_w": 960, "panel_h": 1080, "scale": 0.6525, "center": "596.6,1033.4", "block_w": 52, "block_h": 39, "badge_scale": 1.25, "stack": "h", "divider": 957, "typing_cy": 962, "typing_scale": 1.35},
- "shorts": {"width": 1080, "height": 1920, "panel_w": 1080, "panel_h": 960, "scale": 0.58, "center": "708.6,760", "block_w": 46, "block_h": 35, "badge_scale": 1.5, "stack": "v", "divider": 957, "typing_cy": 857, "typing_scale": 1.1}
+ "landscape": {"width": 1920, "height": 1080, "panel_w": 960, "panel_h": 1080, "scale": 0.6525, "center": "596.6,1033.4", "block_w": 52, "block_h": 39, "badge_scale": 1.25, "stack": "h", "divider": 957, "typing_cy": 962, "typing_scale": 1.35, "preview_scale": 0.45},
+ "shorts": {"width": 1080, "height": 1920, "panel_w": 1080, "panel_h": 960, "scale": 0.58, "center": "708.6,760", "block_w": 46, "block_h": 35, "badge_scale": 1.5, "stack": "v", "divider": 957, "typing_cy": 857, "typing_scale": 1.1, "preview_scale": 0.5}
 }

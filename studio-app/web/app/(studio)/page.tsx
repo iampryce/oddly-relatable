@@ -26,6 +26,7 @@ export default function Home() {
   return (
     <>
       <Make />
+      <p className="small muted" style={{textAlign: 'center', marginTop: 8}}><Link href="/kit">Kit studio</Link>: two characters side by side, free to preview.</p>
       <ErrorBox error={shorts.error || eps.error} />
       <section aria-label="Recent videos" className="stack" style={{marginTop: 24}}>
         <h2 style={{margin: 0}}>Your videos</h2>
