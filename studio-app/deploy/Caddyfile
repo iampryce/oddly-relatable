@@ -3,9 +3,10 @@
 #   PUBLIC_PORT  the dedicated HTTPS port (8443)
 # Port 80 is used only for Let's Encrypt HTTP-01 validation and renewals; any other request there is redirected.
 # Postgres, Redis, the API and the worker have no published ports. Caddy sends everything to the dashboard container,
-# which forwards /api/* to the API on the private Compose network, with ONE exception: the audio-first media upload
-# (PUT /api/episodes/<id>/audio, up to 250 MB of video) goes straight to the API, so it never passes through Next.js
-# (whose request-body handling stops at 10 MB when its middleware runs) and is the only route allowed above 50 MB.
+# which forwards /api/* to the API on the private Compose network, with TWO exceptions: the media uploads
+# (PUT /api/episodes/<id>/audio and PUT /api/publish-packs/import, up to 250 MB of video) go straight to the API, so they
+# never pass through Next.js (whose request-body handling stops at 10 MB when its middleware runs) and are the only
+# routes allowed above 50 MB.
 {
 	http_port 80
 	https_port {$PUBLIC_PORT}
@@ -28,7 +29,7 @@ http://{$PUBLIC_HOST} {
 	}
 	@media_upload {
 		method PUT
-		path_regexp ^/api/episodes/[0-9]+/audio$
+		path_regexp ^/api/(episodes/[0-9]+/audio|publish-packs/import)$
 	}
 	handle @media_upload {
 		# audio up to 60 MB, video up to 250 MB (audio-first Stage 1b), plus headroom

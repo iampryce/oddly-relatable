@@ -1,0 +1,29 @@
+{
+ "_note": "Per-platform rules for the publishing packs. cut: tall = 9:16, wide = 16:9. Limits and labels checked by web search on 2026-12-03; entries in 'unverified' had no official source and are set cautiously: check them in the app when uploading.",
+ "platforms": [
+  {"id": "youtube_shorts", "label": "YouTube Shorts", "cut": "tall", "max_seconds": 180,
+   "title": 100, "caption": 5000, "caption_label": "Description", "hashtags": 3, "tags": 500, "pinned_comment": 1000, "cover_text": true, "kids": true,
+   "checklist": ["Upload the tall video in YouTube Studio.", "Audience: answer 'made for kids' as below.", "Altered content: YouTube asks only about content that looks real; answer as below.", "Set the picture as the thumbnail (or pick the same frame).", "Post the pinned comment and pin it."],
+   "unverified": []},
+  {"id": "youtube_long", "label": "YouTube (long)", "cut": "wide", "max_seconds": 43200,
+   "title": 100, "caption": 5000, "caption_label": "Description", "hashtags": 3, "tags": 500, "pinned_comment": 1000, "cover_text": true, "kids": true,
+   "checklist": ["Upload the wide video in YouTube Studio.", "Audience: answer 'made for kids' as below.", "Altered content: YouTube asks only about content that looks real; answer as below.", "Upload the picture as the thumbnail.", "Post the pinned comment and pin it."],
+   "unverified": []},
+  {"id": "tiktok", "label": "TikTok", "cut": "tall", "max_seconds": 600,
+   "title": 0, "caption": 2200, "caption_label": "Caption", "hashtags": 5, "tags": 0, "pinned_comment": 0, "cover_text": false, "kids": false,
+   "checklist": ["Upload the tall video.", "Under More options, set the 'AI-generated content' switch as below.", "Choose the cover frame to match the picture."],
+   "unverified": ["The caption limit in the app may be higher than 2200.", "TikTok publishes no hashtag limit; 5 is advice."]},
+  {"id": "instagram_reels", "label": "Instagram Reels", "cut": "tall", "max_seconds": 180,
+   "title": 0, "caption": 2200, "caption_label": "Caption", "hashtags": 5, "tags": 0, "pinned_comment": 0, "cover_text": false, "kids": false,
+   "checklist": ["Upload the tall video as a Reel.", "If Instagram asks to label AI content, answer as below.", "Use the picture as the cover."],
+   "unverified": ["Reports say the hashtag cap became 5 in December 2025; some guides still say 30.", "How Instagram's AI label is offered at upload was not confirmed."]},
+  {"id": "facebook_reels", "label": "Facebook Reels", "cut": "tall", "max_seconds": 180,
+   "title": 0, "caption": 2200, "caption_label": "Description", "hashtags": 3, "tags": 0, "pinned_comment": 0, "cover_text": false, "kids": false,
+   "checklist": ["Upload the tall video as a Reel on the Page.", "If Facebook asks to label AI content, answer as below.", "Use the picture as the cover."],
+   "unverified": ["The caption limit comes from a third-party source.", "How Facebook's AI label is offered at upload was not confirmed.", "Maximum Reel length differs between sources."]},
+  {"id": "facebook_video", "label": "Facebook video", "cut": "wide", "max_seconds": 14400,
+   "title": 100, "caption": 2200, "caption_label": "Description", "hashtags": 3, "tags": 0, "pinned_comment": 0, "cover_text": true, "kids": false,
+   "checklist": ["Upload the wide video on the Page.", "Add the title and the picture as the thumbnail.", "If Facebook asks to label AI content, answer as below."],
+   "unverified": ["Facebook may now share every video as a Reel.", "Title and caption limits come from third-party sources.", "How Facebook's AI label is offered at upload was not confirmed."]}
+ ]
+}

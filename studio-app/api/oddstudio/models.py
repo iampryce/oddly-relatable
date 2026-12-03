@@ -446,3 +446,26 @@ class KitRenderJob(Timestamps, Base):
     job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     artifact_key: Mapped[str] = mapped_column(String(500), default="")
     build_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
+class PublishPack(Timestamps, Base):
+    """One finished project to publish: its tall and/or wide video (publish_pack.py). Nothing here posts."""
+    __tablename__ = "publish_packs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), default="")
+    source: Mapped[str] = mapped_column(String(10), default="import")   # import | kit
+    videos: Mapped[dict] = mapped_column(JSON, default=dict)            # {"tall"|"wide": {key, seconds, width, height}}
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PublishPost(Timestamps, Base):
+    """One platform of a pack: its own text, cover picture and the owner's approval."""
+    __tablename__ = "publish_posts"
+    __table_args__ = (UniqueConstraint("pack_id", "platform", name="uq_publish_post"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    pack_id: Mapped[int] = mapped_column(Integer, index=True)
+    platform: Mapped[str] = mapped_column(String(30))
+    fields: Mapped[dict] = mapped_column(JSON, default=dict)
+    cover_key: Mapped[str] = mapped_column(String(500), default="")
+    cover_at: Mapped[float | None] = mapped_column(Float, nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

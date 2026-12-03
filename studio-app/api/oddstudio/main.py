@@ -128,6 +128,8 @@ from .blender_director import routes as blender_routes  # noqa: E402  (Blender d
 app.include_router(blender_routes.router)
 from . import kit_video  # noqa: E402  (kit video pipeline)
 app.include_router(kit_video.router)
+from . import publish_pack  # noqa: E402  (publishing packs; nothing here posts)
+app.include_router(publish_pack.router)
 from . import shot_chat  # noqa: E402
 app.include_router(shot_chat.router)
 from . import assembly, autopilot, clip_qa  # noqa: E402  (guided steps 10-11 and "Make whole episode")
