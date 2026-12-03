@@ -41,8 +41,9 @@ def main(argv=None) -> int:
         return poll_database(qkey)
     with new_session() as db:
         n = recover(db, qkey)
-    from .gpu import start_sweeper
-    start_sweeper(log=log.info)          # idle shutdown, lifetime, cap and orphan pods (self-hosted GPU)
+    if args.queue == "default":          # one sweeper: idle shutdown, lifetime, cap and orphan pods (self-hosted GPU)
+        from .gpu import start_sweeper
+        start_sweeper(log=log.info)
     log.info("worker started (queue=%s, env=%s, storage=%s); re-announced %d queued job(s)", args.queue, s.env, s.storage_backend, n)
     while not _stop:
         item = r.brpop(qkey, timeout=5)

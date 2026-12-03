@@ -10,7 +10,7 @@
 #             running container uses. "Previous" is the deploy order: $ROOT/releases.log (deploy.sh and rollback.sh
 #             write it), then the order the release images were built, then the folders' age. A folder that never
 #             ran (a deploy that failed before building) is not a previous release.
-#   images    kept: every image a container uses, the live and the previous release's oddstudio-api/web images (so
+#   images    kept: every image a container uses, the live and the previous release's oddstudio-api/web/blender images (so
 #             rollback.sh works for the previous release) and $KEEP_IMAGES (tool images the scripts run, default
 #             alpine:3.20). Every other image is removed with `docker image rm`, and dangling ones with
 #             `docker image prune`: never by deleting files under /var/lib/docker or /var/lib/containerd.
@@ -100,7 +100,7 @@ current=$(basename "$(readlink -f "$ROOT/current")")
 [[ -n "$current" && -d "$ROOT/releases/$current" ]] || { echo "maintenance: cannot resolve the current release; stopping" >&2; exit 1; }
 declare -A running=()      # release tags of oddstudio images that a container uses (running or stopped)
 while read -r tag; do [[ -n "$tag" ]] && running[$tag]=1; done < <(
-  docker ps -a --format '{{.Image}}' | sed -n 's/^oddstudio-\(api\|web\):\(.*\)$/\2/p' | sort -u)
+  docker ps -a --format '{{.Image}}' | sed -n 's/^oddstudio-\(api\|web\|blender\):\(.*\)$/\2/p' | sort -u)
 # the deploy order, most recent first: the release log, then the order the images were built (docker lists the newest
 # first), then the folders' age; the live release and folders that no longer exist are left out
 declare -A seen=()
@@ -141,14 +141,14 @@ while read -r i; do [[ -n "$i" ]] && used[$i]=1; done < <(docker ps -a --format 
 declare -A tool=()
 for i in $KEEP_IMAGES; do tool[$i]=1; done
 if docker_steps; then
-  for repo in oddstudio-api oddstudio-web; do
+  for repo in oddstudio-api oddstudio-web oddstudio-blender; do
     while IFS='|' read -r tag size; do
       [[ -z "$tag" || "$tag" == "$current" || "$tag" == "$rollback" || -n "${running[$tag]:-}" || -n "${used[$repo:$tag]:-}" ]] && continue
       remove "image $repo:$tag${size:+ ($size, shared layers counted once below)}" docker image rm "$repo:$tag"
     done < <(docker images "$repo" --format '{{.Tag}}|{{.Size}}')
   done
   while IFS='|' read -r ref size; do
-    [[ -z "$ref" || "$ref" == oddstudio-api:* || "$ref" == oddstudio-web:* || "$ref" == *"<none>"* ]] && continue
+    [[ -z "$ref" || "$ref" == oddstudio-api:* || "$ref" == oddstudio-web:* || "$ref" == oddstudio-blender:* || "$ref" == *"<none>"* ]] && continue
     [[ -n "${used[$ref]:-}" || -n "${tool[$ref]:-}" ]] && continue
     remove "unused image $ref${size:+ ($size)}" docker image rm "$ref"
   done < <(docker image ls --format '{{.Repository}}:{{.Tag}}|{{.Size}}')

@@ -1,6 +1,13 @@
 # API and worker image. Build context: the repository root (the worker runs the existing Node production engine).
-#   docker build -f studio-app/api/Dockerfile -t oddstudio-api .
-FROM node:22-trixie-slim
+#   docker build -f studio-app/api/Dockerfile --target app -t oddstudio-api .
+# Two images from this file: `app` (api and worker) and `blender` (the app plus Blender as a Python module, for the kit video pipeline).
+# Blender (bpy, GPL) and what the kit needs, installed apart so that a code change never downloads them again. bpy 5.2 LTS has a
+# wheel for this image's Python 3.13; the shared libraries it needs are already in the app image. Inter is the kit's font (SIL OFL).
+FROM node:22-trixie-slim AS blender-pkgs
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv fonts-inter && rm -rf /var/lib/apt/lists/*
+RUN python3 -m venv /tmp/v && /tmp/v/bin/pip install --no-cache-dir --target /opt/blender-pkgs bpy==5.2.5 scipy==1.18.1 opencv-python-headless==5.1.0.95 numpy==2.5.1
+
+FROM node:22-trixie-slim AS app
 # xvfb + Mesa (libgl1, libglx-mesa0, libgl1-mesa-dri, libxi6): the Studio 3D rig animator's headless-gl draws in software
 # on a virtual display (no GPU, nothing shown). openssh-client: talking shots read the actor's pose points with MediaPipe
 # on the rented GPU over SSH (pose_remote.py; MediaPipe 0.10.14 has no wheel for this image's Python 3.13).
@@ -49,6 +56,8 @@ RUN /venv/bin/python -c "import cairo; s=cairo.ImageSurface(cairo.FORMAT_RGB24,1
 w=lambda f:(c.select_font_face(f,0,1),c.set_font_size(46),c.text_extents('PERFECTIONIST').width)[2]; \
 a,b=w('Poppins'),w('NoSuchFontXyz'); print('Poppins', a, 'fallback', b); assert abs(a-b)>1"
 COPY studio-app/api/ studio-app/api/
+# The kit video pipeline (code, character art, story); its jobs run on the blender image below.
+COPY studio-app/kit/ studio-app/kit/
 ENV PATH=/venv/bin:$PATH PYTHONUNBUFFERED=1 ODD_REPO_ROOT=/app ODD_WORK_DIR=/data/work FFMPEG=/usr/bin/ffmpeg FFPROBE=/usr/bin/ffprobe \
     PIPER_BIN=/venv/bin/piper PIPER_VOICES_DIR=/app/voices CODEX_HOME=/data/codex \
     RHUBARB_BIN=/opt/rhubarb/rhubarb WHISPER_CACHE=/data/models KOKORO_DIR=/data/models/kokoro LOCAL_VLM_DIR=/data/models/vlm \
@@ -58,3 +67,13 @@ USER studio
 WORKDIR /app/studio-app/api
 EXPOSE 8000
 CMD ["sh", "-c", "alembic upgrade head && uvicorn oddstudio.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*'"]
+
+FROM app AS blender
+COPY --from=blender-pkgs /opt/blender-pkgs /opt/blender-pkgs
+COPY --from=blender-pkgs /usr/share/fonts/opentype/inter /usr/share/fonts/opentype/inter
+# A .pth file, not PYTHONPATH: the kit runs its scripts with `python -I`, which ignores PYTHONPATH.
+USER root
+RUN echo /opt/blender-pkgs > "$(/venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')/blender-pkgs.pth"
+USER studio
+RUN python -I -c "import bpy, cv2, scipy; print('bpy', bpy.app.version_string)"
+CMD ["python", "-m", "oddstudio.worker", "--queue", "blender"]

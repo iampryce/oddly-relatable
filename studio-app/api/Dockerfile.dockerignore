@@ -7,4 +7,5 @@ handoff-AP74
 studio
 studio-app/web
 **/*.mp4
+studio-app/kit/reference
 **/tests/fixtures/*.mp4

@@ -1,0 +1,571 @@
+{
+ "schema_version": 1,
+ "idea": "Perfectionism vs consistency: one builder perfects one block, the other just builds.",
+ "title": "Perfectionist vs Consistency",
+ "style": "code_vector",
+ "layout": "stack",
+ "set": "construction_sunset",
+ "music_mood": "inspirational",
+ "characters": {
+  "perf": {
+   "spec_version": 1,
+   "name": "The perfectionist builder",
+   "body": {
+    "width": 0.9,
+    "height": 1.0
+   },
+   "skin_tone": "#FFFFFF",
+   "hair": {
+    "type": "none"
+   },
+   "headgear": {
+    "type": "hard_hat",
+    "colour": "#F4F4F2"
+   },
+   "top": {
+    "colour": "#FFFFFF",
+    "neckline": "v"
+   },
+   "shoes": {
+    "colour": "#111111",
+    "size": 1.0
+   },
+   "hands": {
+    "colour": "#FFFFFF"
+   },
+   "accessories": [
+    "glasses"
+   ]
+  },
+  "cons": {
+   "spec_version": 1,
+   "name": "The consistent builder",
+   "body": {
+    "width": 1.18,
+    "height": 1.0
+   },
+   "skin_tone": "#FFFFFF",
+   "hair": {
+    "type": "none"
+   },
+   "headgear": {
+    "type": "hard_hat",
+    "colour": "#F5C518"
+   },
+   "top": {
+    "colour": "#FFFFFF",
+    "neckline": "v"
+   },
+   "shoes": {
+    "colour": "#111111",
+    "size": 1.1
+   },
+   "hands": {
+    "colour": "#FFFFFF"
+   },
+   "accessories": [],
+   "signature_prop": "block",
+   "face": {
+    "mc": 0.6,
+    "brow": 0.25
+   }
+  }
+ },
+ "panels": [
+  {
+   "id": "top",
+   "label": "PERFECTIONIST",
+   "cast": [
+    "perf"
+   ],
+   "scene": {
+    "piles": [
+     {
+      "id": "heap",
+      "prop": "block",
+      "count": 9,
+      "at": "left",
+      "x": -0.46
+     }
+    ],
+    "slots": [
+     {
+      "id": "wall",
+      "prop": "block",
+      "cols": 3,
+      "rows": 3,
+      "at": "right",
+      "x0off": 0.2
+     }
+    ],
+    "start_x": -0.9
+   },
+   "camera": {
+    "zoom": 1.0
+   }
+  },
+  {
+   "id": "bottom",
+   "label": "CONSISTENCY",
+   "cast": [
+    "cons"
+   ],
+   "scene": {
+    "piles": [
+     {
+      "id": "heap",
+      "prop": "block",
+      "count": 9,
+      "at": "left",
+      "x": -0.46
+     }
+    ],
+    "slots": [
+     {
+      "id": "wall",
+      "prop": "block",
+      "cols": 3,
+      "rows": 3,
+      "at": "right",
+      "x0off": 0.2
+     }
+    ],
+    "start_x": -0.9
+   },
+   "camera": {
+    "zoom": 1.0
+   }
+  }
+ ],
+ "beats": [
+  {
+   "beat": 1,
+   "seconds": 11,
+   "steps": {
+    "top": [
+     {
+      "who": "perf",
+      "action": "bring_bag",
+      "emotion": "calm",
+      "seconds": 3.6
+     },
+     {
+      "who": "perf",
+      "action": "unpack_bag",
+      "emotion": "calm",
+      "seconds": 3.0
+     },
+     {
+      "who": "perf",
+      "action": "pick_up",
+      "emotion": "calm",
+      "target": "heap",
+      "detail": "picks the first block"
+     },
+     {
+      "who": "perf",
+      "action": "place",
+      "emotion": "calm",
+      "target": "wall"
+     },
+     {
+      "who": "perf",
+      "action": "measure_tape",
+      "emotion": "unsure",
+      "detail": "measures it"
+     }
+    ],
+    "bottom": [
+     {
+      "who": "cons",
+      "action": "walk_to",
+      "emotion": "calm",
+      "target": "heap",
+      "seconds": 2.8
+     },
+     {
+      "who": "cons",
+      "action": "pick_up",
+      "emotion": "calm",
+      "target": "heap",
+      "seconds": 1.1
+     },
+     {
+      "who": "cons",
+      "action": "carry",
+      "emotion": "calm",
+      "target": "wall",
+      "seconds": 0.6
+     },
+     {
+      "who": "cons",
+      "action": "place",
+      "emotion": "calm",
+      "target": "wall",
+      "seconds": 0.9
+     },
+     {
+      "who": "cons",
+      "action": "pick_up",
+      "emotion": "satisfied",
+      "target": "heap",
+      "seconds": 1.1
+     },
+     {
+      "who": "cons",
+      "action": "carry",
+      "emotion": "satisfied",
+      "target": "wall",
+      "seconds": 0.6
+     },
+     {
+      "who": "cons",
+      "action": "place",
+      "emotion": "satisfied",
+      "target": "wall",
+      "seconds": 0.9
+     },
+     {
+      "who": "cons",
+      "action": "pick_up",
+      "emotion": "calm",
+      "target": "heap",
+      "seconds": 1.1
+     },
+     {
+      "who": "cons",
+      "action": "carry",
+      "emotion": "calm",
+      "target": "wall",
+      "seconds": 0.6
+     },
+     {
+      "who": "cons",
+      "action": "place",
+      "emotion": "calm",
+      "target": "wall",
+      "seconds": 0.9
+     }
+    ]
+   }
+  },
+  {
+   "beat": 2,
+   "seconds": 6,
+   "steps": {
+    "top": [
+     {
+      "who": "perf",
+      "action": "spirit_level",
+      "emotion": "unsure",
+      "detail": "the bubble won't settle"
+     },
+     {
+      "who": "perf",
+      "action": "nudge",
+      "emotion": "frustrated"
+     },
+     {
+      "who": "perf",
+      "action": "spirit_level",
+      "emotion": "unsure"
+     }
+    ],
+    "bottom": [
+     {
+      "who": "cons",
+      "action": "pick_up",
+      "emotion": "calm",
+      "target": "heap",
+      "seconds": 1.1
+     },
+     {
+      "who": "cons",
+      "action": "carry",
+      "emotion": "calm",
+      "target": "wall",
+      "seconds": 0.6
+     },
+     {
+      "who": "cons",
+      "action": "place",
+      "emotion": "calm",
+      "target": "wall",
+      "seconds": 0.9
+     },
+     {
+      "who": "cons",
+      "action": "pick_up",
+      "emotion": "satisfied",
+      "target": "heap",
+      "seconds": 1.1
+     },
+     {
+      "who": "cons",
+      "action": "carry",
+      "emotion": "satisfied",
+      "target": "wall",
+      "seconds": 0.6
+     },
+     {
+      "who": "cons",
+      "action": "place",
+      "emotion": "satisfied",
+      "target": "wall",
+      "seconds": 0.9
+     }
+    ]
+   }
+  },
+  {
+   "beat": 3,
+   "seconds": 6,
+   "steps": {
+    "top": [
+     {
+      "who": "perf",
+      "action": "sigh",
+      "emotion": "tired"
+     },
+     {
+      "who": "perf",
+      "action": "measure_tape",
+      "emotion": "unsure"
+     }
+    ],
+    "bottom": [
+     {
+      "who": "cons",
+      "action": "pick_up",
+      "emotion": "calm",
+      "target": "heap",
+      "seconds": 1.1
+     },
+     {
+      "who": "cons",
+      "action": "carry",
+      "emotion": "calm",
+      "target": "wall",
+      "seconds": 0.6
+     },
+     {
+      "who": "cons",
+      "action": "place",
+      "emotion": "calm",
+      "target": "wall",
+      "seconds": 0.9
+     },
+     {
+      "who": "cons",
+      "action": "pick_up",
+      "emotion": "happy",
+      "target": "heap",
+      "seconds": 1.1
+     },
+     {
+      "who": "cons",
+      "action": "carry",
+      "emotion": "happy",
+      "target": "wall",
+      "seconds": 0.6
+     },
+     {
+      "who": "cons",
+      "action": "place",
+      "emotion": "happy",
+      "target": "wall",
+      "seconds": 0.9
+     }
+    ]
+   }
+  },
+  {
+   "beat": 4,
+   "seconds": 6,
+   "steps": {
+    "top": [
+     {
+      "who": "perf",
+      "action": "measure_tape",
+      "emotion": "frustrated",
+      "times": 4,
+      "detail": "again and again"
+     },
+     {
+      "who": "perf",
+      "action": "frown",
+      "emotion": "frustrated"
+     }
+    ],
+    "bottom": [
+     {
+      "who": "cons",
+      "action": "pick_up",
+      "emotion": "calm",
+      "target": "heap",
+      "seconds": 1.1
+     },
+     {
+      "who": "cons",
+      "action": "carry",
+      "emotion": "calm",
+      "target": "wall",
+      "seconds": 0.6
+     },
+     {
+      "who": "cons",
+      "action": "place",
+      "emotion": "calm",
+      "target": "wall",
+      "seconds": 0.9,
+      "crooked": true
+     },
+     {
+      "who": "cons",
+      "action": "shrug",
+      "emotion": "happy",
+      "detail": "a crooked block, so what"
+     },
+     {
+      "who": "cons",
+      "action": "pick_up",
+      "emotion": "calm",
+      "target": "heap",
+      "seconds": 1.1
+     },
+     {
+      "who": "cons",
+      "action": "carry",
+      "emotion": "calm",
+      "target": "wall",
+      "seconds": 0.6
+     },
+     {
+      "who": "cons",
+      "action": "place",
+      "emotion": "satisfied",
+      "target": "wall",
+      "seconds": 0.9
+     }
+    ]
+   }
+  },
+  {
+   "beat": 5,
+   "seconds": 6,
+   "steps": {
+    "top": [
+     {
+      "who": "perf",
+      "action": "pick_up",
+      "emotion": "tired",
+      "target": "heap",
+      "detail": "finally a second block"
+     },
+     {
+      "who": "perf",
+      "action": "slump",
+      "emotion": "tired"
+     }
+    ],
+    "bottom": [
+     {
+      "who": "cons",
+      "action": "pick_up",
+      "emotion": "happy",
+      "target": "heap",
+      "seconds": 1.1
+     },
+     {
+      "who": "cons",
+      "action": "carry",
+      "emotion": "happy",
+      "target": "wall",
+      "seconds": 0.6
+     },
+     {
+      "who": "cons",
+      "action": "place",
+      "emotion": "happy",
+      "target": "wall",
+      "seconds": 0.9
+     },
+     {
+      "who": "cons",
+      "action": "proud_pose",
+      "emotion": "proud"
+     }
+    ]
+   }
+  }
+ ],
+ "end_card": {
+  "lines": [
+   "Consistency beats",
+   "perfection.",
+   "Just start."
+  ],
+  "seconds": 2,
+  "style": "classic"
+ },
+ "thumbnail": {
+  "hook": "Perfect vs Done"
+ },
+ "caption": {
+  "text": "One block, perfect. Nine blocks, a wall.",
+  "hashtags": [
+   "#consistency",
+   "#perfectionism",
+   "#motivation"
+  ]
+ },
+ "kit": {
+  "master": "char_master_flatcap_s72.png",
+  "actors": {
+   "perf": {
+    "look": {
+     "cap": "light",
+     "glasses": 1,
+     "shirt": [
+      88,
+      140,
+      214
+     ]
+    },
+    "torso": 0.8,
+    "badge": "badge_perf.png"
+   },
+   "cons": {
+    "look": {
+     "shirt": [
+      240,
+      140,
+      40
+     ]
+    },
+    "torso": 1.0,
+    "badge": "badge_cons.png"
+   }
+  },
+  "typing": {
+   "lines": [
+    "Consistency beats perfection.",
+    "Just start."
+   ],
+   "start": 30.6,
+   "cps": 13
+  },
+  "brand": {
+   "name": "Mister Archibald",
+   "follow": "Follow for more",
+   "logo": "profile_archibald_800.png",
+   "seconds": 2
+  },
+  "music": {
+   "file": "atlasaudio-inspirational-636499.mp3",
+   "volume": 0.45,
+   "fade_in": 1.2,
+   "fade_out": 3
+  }
+ }
+}

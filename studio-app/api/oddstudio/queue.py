@@ -15,7 +15,7 @@ from .models import Event, Job, now
 QUEUE_KEY = "oddstudio:jobs"
 # Job kinds that must NOT run in the default worker (they need a heavy dependency): each has its own queue and its own worker container
 # (python -m oddstudio.worker --queue blender). The default worker never sees them, so a missing dependency cannot fail them there.
-QUEUES = {"blender_director": "oddstudio:jobs:blender"}
+QUEUES = {"blender_director": "oddstudio:jobs:blender", "kit_build": "oddstudio:jobs:blender"}
 QUEUE_NAMES = {"default": QUEUE_KEY, "blender": "oddstudio:jobs:blender"}
 
 
