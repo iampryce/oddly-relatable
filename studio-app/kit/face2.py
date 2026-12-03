@@ -1,4 +1,5 @@
 # Faceless head bases + procedural face layers for every head view (tutorial: head layer + eye / pupil / mouth layers)
+import os
 import cv2,numpy as np,math
 from PIL import Image,ImageDraw,ImageChops
 INK=(18,18,22); SKIN=(253,253,254); K=4
@@ -60,12 +61,14 @@ _cache={}
 def head(view,emo,blink=False,path_dir='heads',variant=None):
     variant=variant or {}; key=(view,emo,blink,tuple(sorted(variant.items())))
     if key in _cache: return _cache[key]
-    cfg=V[view]; e=EMO[emo]; base=Image.fromarray(cv2.imread(f'heads_fl/{view}.png')[:-24][:,:,::-1]).convert('RGBA')   # generated faceless base: nothing to erase
+    cfg=V[view]; e=EMO[emo]; base=Image.fromarray(cv2.imread(f"{os.environ.get('HEADS','heads_fl')}/{view}.png")[:-24][:,:,::-1]).convert('RGBA')   # generated faceless base: nothing to erase
     if variant.get('cap')=='light':   # same cap, light colourway (the Perfectionist's white hat)
         arr=np.array(base).astype(int); R,G,B=arr[:,:,0],arr[:,:,1],arr[:,:,2]; g=(R+G+B)//3; m=((R-B)>22)&(g<200)
         for c in range(3): arr[:,:,c]=np.where(m,np.clip(g*0.55+135+(0 if c!=2 else 8),0,255),arr[:,:,c])
         base=Image.fromarray(arr.astype(np.uint8),'RGBA')
 
+    if os.environ.get('STYLE')=='round':
+        sk=tuple(int(v) for v in os.environ.get('SKIN','244,200,160').split(',')); arr=np.array(base); m=(arr[:,:,:3].min(2)>238); arr[m,0],arr[m,1],arr[m,2]=sk; base=Image.fromarray(arr,'RGBA')
     for i,(cx,cy,rx,ry) in enumerate(cfg['eyes']):
         lid=1.0 if blink else e['lid']; far=(i==0 and cfg['eyes'][0][2]<cfg['eyes'][-1][2]) or (i==1 and len(cfg['eyes'])>1 and cfg['eyes'][1][2]<cfg['eyes'][0][2])
         pup=(e['pup'][0]+cfg['look'],e['pup'][1]+(0.6 if cfg.get('down') else 0))
@@ -80,7 +83,7 @@ def head(view,emo,blink=False,path_dir='heads',variant=None):
     mx,my,mw,tl=cfg['mouth']; ms=mouth_sprite(e['mouth']); ms=ms.resize((int(mw),int(mw*0.6)),Image.LANCZOS).rotate(-tl,expand=True,resample=Image.BICUBIC)
     base.alpha_composite(ms,(int(mx-ms.width/2),int(my-ms.height/2)))
     from draw_master import load_head
-    al=load_head(f'heads_fl/{view}.png').split()[3]; base.putalpha(ImageChops.lighter(al,Image.new('L',base.size,0)))
+    al=load_head(f"{os.environ.get('HEADS','heads_fl')}/{view}.png").split()[3]; base.putalpha(ImageChops.lighter(al,Image.new('L',base.size,0)))
     _cache[key]=base; return base
 if __name__=='__main__':
     views=['front','three_left','side_left','three_right','down']; emos=['calm','happy','frustrated','tired','proud']

@@ -1,0 +1,209 @@
+{
+ "schema_version": 1,
+ "idea": "Small achievement: overwhelmed by a messy room, he tidies one item at a time and is proud, while most of the mess remains.",
+ "title": "The Small Achievement",
+ "style": "code_vector",
+ "layout": "single",
+ "set": "bedroom_evening",
+ "music_mood": "gentle",
+ "characters": {
+  "me": {
+   "spec_version": 1,
+   "name": "Mister Archibald",
+   "body": {
+    "width": 1.0,
+    "height": 1.0
+   },
+   "skin_tone": "#FFFFFF",
+   "hair": {
+    "type": "none"
+   },
+   "headgear": {
+    "type": "flat_cap",
+    "colour": "#7A5A3C"
+   },
+   "top": {
+    "colour": "#4FA39A",
+    "neckline": "v"
+   },
+   "shoes": {
+    "colour": "#111111",
+    "size": 1.0
+   },
+   "hands": {
+    "colour": "#FFFFFF"
+   },
+   "accessories": []
+  }
+ },
+ "panels": [
+  {
+   "id": "main",
+   "label": "",
+   "cast": [
+    "me"
+   ],
+   "scene": {
+    "piles": [
+     {
+      "id": "heap",
+      "prop": "clutter",
+      "count": 9,
+      "at": "left",
+      "x": -0.6
+     }
+    ],
+    "slots": [
+     {
+      "id": "shelf",
+      "prop": "clutter",
+      "cols": 3,
+      "rows": 2,
+      "at": "right",
+      "x0off": 0.0,
+      "colstep": 0.26
+     }
+    ],
+    "start_x": -0.05
+   },
+   "camera": {
+    "zoom": 1.0
+   }
+  }
+ ],
+ "beats": [
+  {
+   "beat": 1,
+   "seconds": 7,
+   "steps": {
+    "main": [
+     {
+      "who": "me",
+      "action": "idle",
+      "emotion": "tired",
+      "seconds": 1.2
+     },
+     {
+      "who": "me",
+      "action": "sigh",
+      "emotion": "tired",
+      "seconds": 2.6
+     },
+     {
+      "who": "me",
+      "action": "slump",
+      "emotion": "tired",
+      "seconds": 1.8
+     },
+     {
+      "who": "me",
+      "action": "think",
+      "emotion": "unsure",
+      "seconds": 1.4
+     }
+    ]
+   }
+  },
+  {
+   "beat": 2,
+   "seconds": 5.5,
+   "steps": {
+    "main": [
+     {
+      "who": "me",
+      "action": "pick_up",
+      "emotion": "unsure",
+      "target": "heap"
+     },
+     {
+      "who": "me",
+      "action": "carry",
+      "emotion": "unsure",
+      "target": "shelf"
+     },
+     {
+      "who": "me",
+      "action": "place",
+      "emotion": "calm",
+      "target": "shelf"
+     }
+    ]
+   }
+  },
+  {
+   "beat": 3,
+   "seconds": 8,
+   "steps": {
+    "main": [
+     {
+      "who": "me",
+      "action": "pick_up",
+      "emotion": "calm",
+      "target": "heap"
+     },
+     {
+      "who": "me",
+      "action": "carry",
+      "emotion": "calm",
+      "target": "shelf"
+     },
+     {
+      "who": "me",
+      "action": "place",
+      "emotion": "happy",
+      "target": "shelf"
+     },
+     {
+      "who": "me",
+      "action": "pick_up",
+      "emotion": "happy",
+      "target": "heap"
+     },
+     {
+      "who": "me",
+      "action": "carry",
+      "emotion": "happy",
+      "target": "shelf"
+     },
+     {
+      "who": "me",
+      "action": "place",
+      "emotion": "happy",
+      "target": "shelf"
+     }
+    ]
+   }
+  },
+  {
+   "beat": 4,
+   "seconds": 5,
+   "steps": {
+    "main": [
+     {
+      "who": "me",
+      "action": "walk_to",
+      "emotion": "satisfied",
+      "target": "heap",
+      "seconds": 1.4
+     },
+     {
+      "who": "me",
+      "action": "proud_pose",
+      "emotion": "proud",
+      "seconds": 2.4
+     },
+     {
+      "who": "me",
+      "action": "shrug",
+      "emotion": "satisfied",
+      "seconds": 1.2
+     }
+    ]
+   }
+  }
+ ],
+ "end_card": {
+  "text": "Start somewhere."
+ },
+ "caption": "Start somewhere."
+}

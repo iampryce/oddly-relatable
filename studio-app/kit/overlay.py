@@ -4,7 +4,7 @@ Calibration maps Blender pixels to the clip's pixels: p' = s*p + (ox, oy). Ident
 Everything is derived from the data: heap/wall positions come from where the wrists are at grab/release events."""
 import json, sys, subprocess, argparse, math, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import tools_art, sets
+import tools_art, sets, props_art
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
@@ -14,7 +14,7 @@ ap.add_argument("--s", type=float, default=1.0); ap.add_argument("--ox", type=fl
 ap.add_argument("--bw", type=float, default=80); ap.add_argument("--bh", type=float, default=60)
 ap.add_argument("--endcard", default=""); ap.add_argument("--endsecs", type=float, default=2.0)
 ap.add_argument("--logo", default=""); ap.add_argument("--brand", default=""); ap.add_argument("--follow", default="Follow for more"); ap.add_argument("--logosecs", type=float, default=2.0); ap.add_argument("--w", type=int, default=720); ap.add_argument("--h", type=int, default=960)
-ap.add_argument("--start", type=int, default=0); ap.add_argument("--fps", type=float, default=24); ap.add_argument("--set", default="construction_sunset"); ap.add_argument("--key", default=""); ap.add_argument("--front", default="")   # directory of per-frame RGBA layers drawn above the props (the hands)
+ap.add_argument("--theme", default="block"); ap.add_argument("--first", type=int, default=0); ap.add_argument("--fps", type=float, default=24); ap.add_argument("--set", default="construction_sunset"); ap.add_argument("--key", default=""); ap.add_argument("--front", default="")   # directory of per-frame RGBA layers drawn above the props (the hands)
 a = ap.parse_args()
 
 plan = json.load(open(a.plan)); tr = json.load(open(a.track)); ev = plan["events"]
@@ -27,7 +27,8 @@ def at(t):  # nearest track frame
 def mid(f): return ((f["wrL"][0] + f["wrR"][0]) / 2, (f["wrL"][1] + f["wrR"][1]) / 2)
 
 ground = max(f["feetL"][1] for f in tr)
-grabs = [e for e in ev if e["type"] == "grab" and e.get("obj", "block") == "block"]; rels = [e for e in ev if e["type"] == "release" and e.get("obj", "block") == "block"]
+THEME = a.theme; OBJ = "clutter" if THEME == "clutter" else "block"
+grabs = [e for e in ev if e["type"] == "grab" and e.get("obj", "block") == OBJ]; rels = [e for e in ev if e["type"] == "release" and e.get("obj", "block") == OBJ]
 bag_rel = [e for e in ev if e["type"] == "release" and e.get("obj") == "bag"]; bag_open_t = next((e["t"] for e in ev if e["type"] == "bag_open"), None)
 hx = np.mean([mid(at(e["t"]))[0] for e in grabs]) if grabs else tr[0]["root"][0] - 200
 count = next((t["count"] for t in plan["targets"].values() if t.get("kind") == "pile"), len(grabs))
@@ -66,6 +67,8 @@ def make_heap(n, cx, base):
         k += m; r += 1
     return out
 HEAP = make_heap(count, hx, ground)
+_PK = list(props_art.KINDS); random.Random(5).shuffle(_PK)
+for _i, _hb in enumerate(HEAP): _hb["kind"] = _PK[_i % len(_PK)]; _hb["tint"] = _i
 HEAP_ORDER = sorted(range(len(HEAP)), key=lambda i: HEAP[i]["y"])   # the topmost block is taken first
 
 def block(d, c, fill=(196, 138, 84), s=1.0, ang=0.0):
@@ -85,55 +88,69 @@ from scipy import ndimage
 KEY = np.array([int(v) for v in a.key.split(",")]) if a.key else None
 def char_mask(raw):
     src = np.asarray(raw).astype(int)
-    if KEY is not None: return ((src - KEY) ** 2).sum(axis=2) > 1600            # chroma key (distance over 40): exact cut-out, no guessing from white
+    if KEY is not None: return np.sqrt(((src - KEY) ** 2).sum(axis=2)) > 40      # chroma key: exact cut-out, no guessing from white
     white = (np.abs(src - 255).sum(axis=2) <= 12); lab, n = ndimage.label(white)
     edge = set(np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))) - {0}
     return ~np.isin(lab, list(edge))
 
+INKC = (28, 22, 26)
+def itm(c, kind, tint, ang):
+    """paste one clutter item centred on c (track pixels), like block() does for bricks"""
+    spr = props_art.clutter(kind, max(8, int(bw)), max(8, int(bh)), tint)
+    if ang: spr = spr.rotate(-ang, expand=True, resample=Image.BICUBIC)
+    x, y = T(c); _IMG[0].paste(spr, (int(x - spr.width / 2), int(y - spr.height / 2)), spr)
+_IMG = [None]
+def shelf_unit(d, x1, x2, ybase, yg):
+    """a bookcase: drawers underneath, a back panel and a board under every row of slots"""
+    rows_n = next((t_["rows"] for t_ in plan["targets"].values() if t_.get("kind") == "slots"), 2); lw = max(3, int(5 * S)); post = max(10, int(18 * S))
+    ytop = T((0, _by - (rows_n - 1) * PITCH_Y - a.bh / 2 - 12))[1]
+    d.rectangle([x1 - post, ybase, x2 + post, yg], fill=(150, 104, 76), outline=INKC, width=lw)
+    for hx_ in (x1 + (x2 - x1) * 0.25, x1 + (x2 - x1) * 0.75): d.rectangle([hx_ - 16 * S, ybase + (yg - ybase) * 0.45, hx_ + 16 * S, ybase + (yg - ybase) * 0.45 + 7 * S], fill=(230, 200, 140))
+    d.line([(x1 + (x2 - x1) / 2, ybase), (x1 + (x2 - x1) / 2, yg)], fill=INKC, width=max(2, int(3 * S)))
+    d.rectangle([x1 - post, ytop, x2 + post, ybase], fill=(206, 168, 128), outline=INKC, width=lw)
+    d.rectangle([x1 - post, ytop, x1, ybase], fill=(150, 104, 76), outline=INKC, width=lw); d.rectangle([x2, ytop, x2 + post, ybase], fill=(150, 104, 76), outline=INKC, width=lw)
+    d.rectangle([x1 - post, ytop - post * 0.6, x2 + post, ytop], fill=(120, 82, 60), outline=INKC, width=lw)
+    for r in range(1, rows_n): yb = T((0, _by - r * PITCH_Y + a.bh / 2 + 2))[1]; d.rectangle([x1, yb - 4 * S, x2, yb + 8 * S], fill=(150, 104, 76), outline=INKC, width=max(2, int(3 * S)))
+
 def draw(img, i):
     global _BG
-    if _BG is None: _BG = sets.get_set(a.set, W, H, T((0, ground))[1], scale=S)
-    t = i / a.fps; raw = np.asarray(img).copy(); mask = char_mask(img)
+    if _BG is None: _BG = sets.get_set(a.set, W, H, T((0, ground))[1])
+    t = (i + a.first) / a.fps; raw = np.asarray(img).copy(); mask = char_mask(img)
     img = _BG.frame(t, T(at(t)['root'])[0] - ROOTX_MEAN).copy(); d = ImageDraw.Draw(img)
-    n_grabbed = sum(1 for e in grabs if e["t"] <= t)
+    n_grabbed = sum(1 for e in grabs if e["t"] <= t); _IMG[0] = img
     gone = set(HEAP_ORDER[:n_grabbed])
     for i in sorted(range(len(HEAP)), key=lambda i: -HEAP[i]['y']):
-        if i not in gone: hb = HEAP[i]; block(d, (hb['x'], hb['y']), fill=hb['col'], ang=hb['ang'])
+        if i not in gone:
+            hb = HEAP[i]
+            if THEME == "clutter": itm((hb['x'], hb['y']), hb['kind'], hb['tint'], hb['ang'])
+            else: block(d, (hb['x'], hb['y']), fill=hb['col'], ang=hb['ang'])
     x1, y1 = T((min(wcols_x or [cx0]) - a.bw / 2 - 4, row0_c + a.bh / 2 + 2)); x2, y2 = T((max(wcols_x or [cx0]) + a.bw / 2 + 4, ground))
-    d.rectangle([x1, y1, x2, y2], fill=(150, 150, 158), outline=(70, 70, 78), width=max(2, int(3 * S)))
-    for e in rels:
-        if e["t"] <= t: block(d, slot_xy(int(e["row"]), int(e["col"])), fill=(214, 160, 100))
+    if THEME == "clutter": shelf_unit(d, x1, x2, y1, y2)
+    else: d.rectangle([x1, y1, x2, y2], fill=(150, 150, 158), outline=(70, 70, 78), width=max(2, int(3 * S)))
+    for k_, e in enumerate(rels):
+        if e["t"] <= t:
+            if THEME == "clutter": hb = HEAP[HEAP_ORDER[k_]]; itm(slot_xy(int(e["row"]), int(e["col"])), hb["kind"], hb["tint"], 0)
+            else: block(d, slot_xy(int(e["row"]), int(e["col"])), fill=(214, 160, 100))
     ff = at(t); sh = Image.new("RGBA", (W, H), (0, 0, 0, 0)); sd = ImageDraw.Draw(sh); gy2 = T((0, ground))[1]
     for fk in ("feetL", "feetR"):
         fx = T(ff[fk])[0]; sd.ellipse([fx - 34 * S, gy2 - 5 * S, fx + 34 * S, gy2 + 12 * S], fill=(30, 20, 30, 110))
-    box = sh.getbbox()
-    if box:                                                            # blur and lay only the patch around the feet
-        pad = int(16 * S) + 8
-        box = (max(0, box[0] - pad), max(0, box[1] - pad), min(W, box[2] + pad), min(H, box[3] + pad))
-        patch = Image.alpha_composite(img.crop(box).convert("RGBA"), sh.crop(box).filter(ImageFilter.GaussianBlur(4 * S))).convert("RGB")
-        img = img.copy(); img.paste(patch, box[:2])
-    out = np.array(img)
-    ys, xs = np.nonzero(mask)
-    if len(ys):                                                        # only the rectangle holding the character
-        m = 3
-        y0, y1, x0, x1 = max(0, ys.min() - m), min(H, ys.max() + m + 1), max(0, xs.min() - m), min(W, xs.max() + m + 1)
-        mk = mask[y0:y1, x0:x1]; scen = out[y0:y1, x0:x1].astype(float); rawf = raw[y0:y1, x0:x1].astype(float)
-        band = mk & ndimage.binary_dilation(~mk, iterations=2)          # antialiased edge: un-blend from white, then lay over the scenery
-        px = rawf[band]
-        if KEY is not None: al = np.clip(np.sqrt(((px - KEY) ** 2).sum(axis=1)) / 361.0 * 1.15, 0.05, 1.0)[:, None]; bgc = KEY.astype(float)
-        else: al = np.clip(1 - px.min(axis=1) / 255.0, 0.05, 1.0)[:, None]; bgc = 255.0
-        col = np.clip((px - bgc * (1 - al)) / al, 0, 255)
-        inner = mk & ~band; scen[inner] = rawf[inner]
-        scen[band] = col * al + scen[band] * (1 - al)
-        out[y0:y1, x0:x1] = scen.astype(np.uint8)
-    img = Image.fromarray(out); d = ImageDraw.Draw(img)
-    f = at(t)
-    hold = f.get("holding"); K = bw / 80.0
+    img = Image.alpha_composite(img.convert("RGBA"), sh.filter(ImageFilter.GaussianBlur(4))).convert("RGB")
+    scen = np.asarray(img).astype(float); rawf = raw.astype(float)
+    band = mask & ndimage.binary_dilation(~mask, iterations=2)          # antialiased edge: un-blend from white, then lay over the scenery
+    if KEY is not None: al = np.clip(np.sqrt(((rawf - KEY) ** 2).sum(axis=2)) / 361.0 * 1.15, 0.05, 1.0)[..., None]; bgc = KEY.astype(float)
+    else: al = np.clip(1 - rawf.min(axis=2) / 255.0, 0.05, 1.0)[..., None]; bgc = 255.0
+    col = np.clip((rawf - bgc * (1 - al)) / al, 0, 255)
+    inner = mask & ~band; scen[inner] = rawf[inner]
+    scen[band] = (col * al + scen * (1 - al))[band]
+    img = Image.fromarray(scen.astype(np.uint8)); d = ImageDraw.Draw(img)
+    f = at(t); _IMG[0] = img
+    hold = f.get("holding"); K = a.bw / 80.0
     def put(spr, cx, cy, ang=0.0):   # paste a sprite centred on (cx, cy), rotated, scaled by K
         spr = spr.resize((max(2, int(spr.width * K)), max(2, int(spr.height * K))), Image.LANCZOS)
         if ang: spr = spr.rotate(-math.degrees(ang), expand=True, resample=Image.BICUBIC)
         img.paste(spr, (int(cx - spr.width / 2), int(cy - spr.height / 2)), spr)
     if hold == "block": block(d, mid(f))
+    elif hold == "clutter" and n_grabbed: hb = HEAP[HEAP_ORDER[n_grabbed - 1]]; itm(mid(f), hb["kind"], hb["tint"], 0)
     if bag_rel and t >= bag_rel[0]["t"]:          # the bag stands where it was put down, opens, and the tape comes out of it
         rt = bag_rel[0]["t"]; bx = (T(at(rt)["wrL"])[0] + T(at(rt)["wrR"])[0]) / 2; by = T((0, ground))[1]
         oa = 0.0 if bag_open_t is None or t < bag_open_t else min(1.0, (t - bag_open_t) / 0.4)
@@ -198,14 +215,14 @@ def logo_card(logo, brand, follow):
 dec = subprocess.Popen(["ffmpeg", "-v", "error", "-i", a.inp, "-vf", f"scale={W}:{H}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
 enc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(a.fps), "-i", "-",
                         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", a.out], stdin=subprocess.PIPE)
-i = a.start      # the input may be a piece of the video that starts at this frame
+i = 0
 while True:
     buf = dec.stdout.read(W * H * 3)
     if len(buf) < W * H * 3: break
     img = Image.frombuffer("RGB", (W, H), buf, "raw", "RGB", 0, 1).copy()
     img = draw(img, i)
     if a.front:
-        try: fl = Image.open(f"{a.front}/{i:04d}.png").convert("RGBA"); img.paste(fl, (0, 0), fl)
+        try: fl = Image.open(f"{a.front}/{i + a.first:04d}.png").convert("RGBA"); img.paste(fl, (0, 0), fl)
         except FileNotFoundError: pass
     enc.stdin.write(img.tobytes()); i += 1
 if a.endcard:                                   # card 1: the message on its own

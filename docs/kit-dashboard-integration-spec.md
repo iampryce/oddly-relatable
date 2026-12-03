@@ -71,3 +71,38 @@ Prop library (phone, laptop, book, mug, food, furniture); 17 untested everyday a
 - Atlas Audio music licence confirmed by the owner (3 Dec 2026, free to use). AI-content disclosure and channel terms still undecided; do not publish until the owner decides.
 - Chat edits can drift the story if the model is loose: schema validation and versioning are the safety net.
 - Render time on CPU is the main UX risk; keep previews cheap and never auto-run finals.
+
+## Acting engine: the 12 principles of animation, per story (added 3 Dec 2026)
+
+Problem found on episode 2: every story used the same body, the same walk and the same timing, so new videos felt like re-skins. Rule from the owner: **every story gets its own look AND its own performance, unless he chooses otherwise.**
+
+### Engine (kit, already in `studio-app/kit/`: `acting.py`, `make_heads.py`, `draw_exact.py`, `face2.py`, `build_solo.sh`)
+- `python3 acting.py <track_dir> <out_dir> <acting_profile.json>` post-processes the Blender track before drawing. It applies, per frame:
+  - **Anticipation**: a short crouch before each action starts, a stretch as it begins.
+  - **Squash and stretch**: about the feet, volume kept (narrower when taller). Plus a small squash on every grab and release.
+  - **Follow-through / overlap**: spring-damped head and wrists that overshoot and settle. Held items stay locked to the hands.
+  - **Secondary action**: breathing, sway, a joy hop with an arc at a chosen action.
+  - **Exaggeration**: one multiplier `ex` scales all of the above.
+- Profile keys: `ex`, `anticip`, `squash`, `lag`, `breath`, `sway`, `hop_at` (action name), `hop` (px).
+- Appeal (character shape) is set by `STYLE` (`stick` or `round`), `HEADS` (head sheet dir from `make_heads.py` with a hair style), `HS` (head scale), `TORSO` (body width), `VARIANT` shirt colour, `SKIN`, `SHOE`.
+- Not yet engine-level (Blender work): timing per story (retime), arcs on carries, truly different walk cycles (waddle, shuffle, bounce), new secondary gestures.
+
+### Story brief (what the idea source must send with every idea)
+```
+STORY: one-line moment
+EMOTION: the one feeling of the whole video
+CHARACTER SHAPE: stick / round / tall-thin / small-head + one defining trait + hair + colours
+WALK + TEMPO: e.g. heavy, slow, drags feet / bouncy, fast, tiny steps
+SIGNATURE ACTIONS: 2-3 moves only this character does
+ANTICIPATION: what he does right before each main action
+SECONDARY ACTION: the small gesture that shows his mood
+EXAGGERATION: low / medium / high  -> ex 0.6 / 1.0 / 1.5
+ENDING BEAT: last held pose + typed line
+```
+The chat box turns the brief into: a story JSON, an acting profile JSON, a character spec (style, head, colours), and a set + props list.
+
+### Dashboard changes
+1. Story page gets an **Acting** panel with sliders for ex, anticipation, squash, lag, breath, a hop toggle and a character-shape picker (stick / round, hair style, head size, body width, colours), shown before "Make preview".
+2. The chat box asks for the brief above (and fills missing fields itself, showing them for approval) before building.
+3. Presets saved per channel: "Quiet pride", "Nervous", "Heavy and tired", "Bouncy joy" (each a profile plus a character spec). A story picks a different preset by default from the last one used.
+4. Preview lane renders the acting layer too, so the owner sees the performance in the 1-minute preview.
