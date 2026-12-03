@@ -38,6 +38,11 @@ the channel). Publishing is still the owner's separate decision.
 ## Reference
 `studio-app/kit/reference/` holds the accepted Video 1 builds; a rebuild is checked against them (SSIM about 0.99).
 
+## Publishing pack (phase A)
+`/packs` and `/api/publish-packs`: import a finished video (or take Kit studio finals), then per platform (rules in
+`oddstudio/publish_platforms.json`) edit the text, pick the cover frame, approve and download a zip. Nothing posts; there is
+no publish route. Phase B (API posting, YouTube first) and AI drafting of the text are not built.
+
 ## Specs
 `docs/kit-dashboard-integration-spec.md` (phases), `docs/blender-wan-kit-pipeline-lessons.md`, `docs/ai-handoff-latest.md`.
 

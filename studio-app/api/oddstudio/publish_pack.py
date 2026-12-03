@@ -169,6 +169,8 @@ def _attach(db: Session, pack: PublishPack | None, file: Path, ext: str, *, name
     if seconds > MAX_SECONDS:
         raise HTTPException(422, f"the video runs {seconds / 60:.0f} minutes; the limit is {MAX_SECONDS // 60}")
     w, h = dimensions(file)
+    if not (w and h):                                             # never guess the shape: it decides which platforms get the video
+        raise HTTPException(422, "the video's size could not be read: export it again as MP4")
     cut = "tall" if h > w else "wide"
     if pack is None:
         pack = PublishPack(name=name[:200] or "Finished video", source=source, videos={})

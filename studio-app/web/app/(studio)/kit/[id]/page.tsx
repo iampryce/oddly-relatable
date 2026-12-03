@@ -42,7 +42,7 @@ export default function KitProjectPage() {
         </div>
         {progress ? <div aria-live="polite"><div className="progress"><div style={{width: `${Math.round(progress.done * 100)}%`}} /></div>
           <p className="small muted" style={{margin: '6px 0 0'}}>{progress.text}. A preview usually takes about a minute; you can leave this page.</p></div> : null}
-        {latest?.status === 'failed' ? <p className="bad" style={{margin: 0}}>The preview did not finish. Press “Try again”; if it fails twice, send the Details below.</p> : null}
+        {latest?.status === 'failed' ? <div className="bad">The preview did not finish. Press “Try again”; if it fails twice, send the Details below.</div> : null}
         <div className="row"><button className="btn primary" disabled={!!busy || status.tone === 'busy'} onClick={make}>{status.button}{status.tone === 'busy' ? '' : ' · Free'}</button>
           {shown ? <span className="small muted">Preview picture: small and 12 frames a second. The finished video is full size.</span> : null}</div>
         <ErrorBox error={error || loadError} />
