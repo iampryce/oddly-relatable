@@ -14,7 +14,7 @@ import json
 import shutil
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
 from .auth import current_user
@@ -47,6 +47,45 @@ def formats() -> list:
 
 def sample_story() -> dict:
     return json.loads((kit_dir() / SAMPLE).read_text())
+
+
+AS_IS = "none"                                   # a new video that keeps the story's own look and performance
+
+
+def presets() -> list:
+    return json.loads((kit_dir() / "presets.json").read_text())["presets"]
+
+
+def last_preset(db: Session, channel_id) -> str:
+    """The preset the channel's newest story used ("" if none yet). Videos without a channel count together."""
+    q = db.query(KitProject.id).filter(KitProject.channel_id.is_(None) if channel_id is None else KitProject.channel_id == channel_id)
+    for (pid,) in q.order_by(KitProject.id.desc()):                 # deleted videos count too: that look was used
+        used = ((_latest(db, pid).story or {}).get("kit") or {}).get("preset")
+        if used:
+            return used
+    return ""
+
+
+def next_preset(db: Session, channel_id) -> str:
+    """The one after the channel's last, so a new story never defaults to the look and performance just used."""
+    order = [x["id"] for x in presets()]
+    last = last_preset(db, channel_id)
+    return order[(order.index(last) + 1) % len(order)] if last in order else order[0]
+
+
+def with_preset(story: dict, preset_id: str) -> dict:
+    """A copy of the story performed and shaped by a preset. Shirts, badges and glasses stay, so the characters stay apart."""
+    preset = next((x for x in presets() if x["id"] == preset_id), None)
+    if not preset:
+        raise HTTPException(422, f"unknown preset: choose from {', '.join(x['id'] for x in presets())}")
+    out = json.loads(json.dumps(story))
+    cfg = out.setdefault("kit", {})
+    for _, actor in kit_build_module().panels_of(out):
+        a = cfg.setdefault("actors", {}).setdefault(actor, {})
+        a.update(style=preset["style"], hair=preset["hair"], head_scale=preset["head_scale"], acting=preset["acting"],
+                 torso=round(min(2.0, max(0.4, a.get("torso", 1.0) * preset["torso_factor"])), 2))
+    cfg["preset"] = preset_id
+    return out
 
 
 def track_or_none(db: Session, track_id):
@@ -111,6 +150,27 @@ class ProjectIn(BaseModel):
     idea: str = ""
     story: dict | None = None              # none: start from the kit's Video 1 story
     channel_id: int | None = None
+    preset: str | None = None              # none given: the next one for the channel (a story you send is left as it is); "none": as is
+
+
+class CharacterIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    style: str = "stick"                    # stick | round
+    hair: dict | None = None                # {"style", "colour"}; none: the cap of the master art
+    head_scale: float = 1.0
+    torso: float = 1.0
+    shirt: list[int] | None = None
+    skin: list[int] | None = None
+    shoe: list[int] | None = None
+    acting: dict | None = None              # none: no acting layer (the poses as the director made them)
+
+
+BRIEF = ("story", "emotion", "shape", "walk_tempo", "signature_actions", "anticipation", "secondary_action", "exaggeration", "ending")
+
+
+class LookIn(BaseModel):
+    characters: dict[str, CharacterIn]
+    brief: dict[str, str] = {}
 
 
 class RenderIn(BaseModel):
@@ -147,12 +207,18 @@ def _project_out(db: Session, p: KitProject) -> dict:
     v = _latest(db, p.id)
     beats = (v.story or {}).get("beats") or []
     return {"id": p.id, "title": p.title, "idea": p.idea, "set": p.set_name, "formats": p.formats, "version": v.n, "story": v.story,
-            "seconds": sum(b.get("seconds", 0) for b in beats), "beats": len(beats), "renders": _renders(db, p.id)}
+            "seconds": sum(b.get("seconds", 0) for b in beats), "beats": len(beats), "renders": _renders(db, p.id),
+            "preset": ((v.story or {}).get("kit") or {}).get("preset", "")}
 
 
 @router.get("/sample")
 def sample():
     return {"story": sample_story(), "formats": formats(), "cost_usd": 0.0}
+
+
+@router.get("/presets")
+def preset_list(channel_id: int | None = None, db: Session = Depends(get_db)):
+    return {"presets": [{"id": x["id"], "label": x["label"]} for x in presets()], "next": next_preset(db, channel_id), "last": last_preset(db, channel_id)}
 
 
 @router.get("/projects")
@@ -171,12 +237,15 @@ def create(body: ProjectIn, db: Session = Depends(get_db)):
         kit_build_module().check(story)
     except RuntimeError as e:
         raise HTTPException(422, str(e))
+    chosen = body.preset or (next_preset(db, body.channel_id) if body.story is None else AS_IS)
+    if chosen != AS_IS:
+        story = with_preset(story, chosen)
     title = (body.title.strip() or str(story.get("title") or "Untitled"))[:200]
     p = KitProject(title=title, idea=body.idea.strip() or str(story.get("idea") or ""), channel_id=body.channel_id,
                    set_name=str(story.get("set") or "plain")[:60], formats=formats())
     db.add(p)
     db.flush()
-    db.add(KitStoryVersion(project_id=p.id, n=1, story=story, author="user", note="Started from the Video 1 story" if not body.story else "Story given"))
+    db.add(KitStoryVersion(project_id=p.id, n=1, story=story, author="user", note=("Story given" if body.story else "Started from the Video 1 story") + ("" if chosen == AS_IS else f", preset {chosen}")))
     db.commit()
     return _project_out(db, p)
 
@@ -184,6 +253,58 @@ def create(body: ProjectIn, db: Session = Depends(get_db)):
 @router.get("/projects/{pid}")
 def project(pid: int, db: Session = Depends(get_db)):
     return _project_out(db, _project(db, pid))
+
+
+def with_look(story: dict, body: LookIn) -> dict:
+    """A copy of the story with these characters' looks and performances and this brief; everything else untouched."""
+    out = json.loads(json.dumps(story))
+    cfg = out.setdefault("kit", {})
+    actors = cfg.setdefault("actors", {})
+    known = {a for _, a in kit_build_module().panels_of(out)}
+    for actor, c in body.characters.items():
+        if actor not in known:
+            raise HTTPException(422, f"this story has no character called {actor}")
+        a = actors.setdefault(actor, {})
+        d = c.model_dump()
+        for key, plain in (("style", "stick"), ("head_scale", 1.0)):        # the usual value is not written: the story stays as it was
+            if d[key] == plain:
+                a.pop(key, None)
+            else:
+                a[key] = d[key]
+        a["torso"] = d["torso"]
+        for key in ("hair", "skin", "shoe", "acting"):
+            if d[key]:
+                a[key] = d[key]
+            else:
+                a.pop(key, None)
+        if d["shirt"]:
+            a.setdefault("look", {})["shirt"] = d["shirt"]
+    unknown = set(body.brief) - set(BRIEF)
+    if unknown or any(len(v) > 400 for v in body.brief.values()):
+        raise HTTPException(422, "the story brief has the nine questions, each at most 400 characters")
+    brief = {k: body.brief[k].strip() for k in BRIEF if body.brief.get(k, "").strip()}
+    if brief:
+        cfg["brief"] = brief
+    else:
+        cfg.pop("brief", None)
+    return out
+
+
+@router.put("/projects/{pid}/look")
+def look(pid: int, body: LookIn, db: Session = Depends(get_db)):
+    """Save the characters and the brief. A change makes the next story version; the old one stays."""
+    p = _project(db, pid)
+    v = _latest(db, pid)
+    story = with_look(v.story, body)
+    try:
+        kit_build_module().check(story)
+    except RuntimeError as e:
+        raise HTTPException(422, str(e))
+    if story != v.story:
+        db.add(KitStoryVersion(project_id=pid, n=v.n + 1, story=story, author="user", note="Characters, acting or brief changed"))
+        p.updated_at = now()
+        db.commit()
+    return _project_out(db, p)
 
 
 @router.post("/projects/{pid}/render")

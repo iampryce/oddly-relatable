@@ -75,8 +75,8 @@ class KitApiTests(unittest.TestCase):
         self.c = self.env.client
         self.addCleanup(self.env.close)
 
-    def make(self):
-        r = self.c.post("/api/kit/projects", json={})
+    def make(self, **body):
+        r = self.c.post("/api/kit/projects", json={"preset": "none", **body})
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()
 
@@ -103,6 +103,45 @@ class KitApiTests(unittest.TestCase):
         self.assertIn("no file called", r.json()["detail"])
         self.assertEqual(self.c.get("/api/kit/projects/999").status_code, 404)
 
+    def test_a_new_story_defaults_to_a_different_preset_than_the_channels_last(self):
+        def new(**body):
+            r = self.c.post("/api/kit/projects", json=body)
+            self.assertEqual(r.status_code, 200, r.text)
+            return r.json()
+        self.assertEqual(self.c.get("/api/kit/presets").json()["next"], "quiet_pride")
+        used = [new()["preset"] for _ in range(6)]
+        self.assertEqual(used, ["quiet_pride", "nervous", "heavy_tired", "bouncy_joy", "quiet_pride", "nervous"])
+        self.assertEqual([a for a, b in zip(used, used[1:]) if a == b], [])
+        self.assertEqual(new(channel_id=7)["preset"], "quiet_pride")                        # each channel has its own turn
+        self.assertEqual(new(preset="bouncy_joy")["preset"], "bouncy_joy")                  # the owner may choose
+        self.assertEqual(new()["preset"], "quiet_pride")                                    # and the next turn follows the choice
+        self.assertEqual(new(preset="none")["preset"], "")                                  # as Video 1
+        self.assertEqual(new()["preset"], "nervous")                                        # an "as is" video does not reset the turn
+        self.assertEqual(new(story=story())["preset"], "")                                  # a story you send keeps its own look
+        self.assertEqual(self.c.post("/api/kit/projects", json={"preset": "angry"}).status_code, 422)
+        heavy = new(preset="heavy_tired")["story"]["kit"]["actors"]
+        self.assertEqual((heavy["perf"]["style"], heavy["perf"]["torso"], heavy["cons"]["torso"], heavy["perf"]["badge"]), ("round", 1.2, 1.5, "badge_perf.png"))
+        self.assertNotEqual(heavy["perf"]["look"]["shirt"], heavy["cons"]["look"]["shirt"])
+        build = load("build")
+        self.assertNotIn("cap", build.variant(heavy["perf"]))                               # the old cap setting must not recolour new hair
+        self.assertEqual(build.variant(story()["kit"]["actors"]["perf"])["cap"], "light")
+        from oddstudio.kit_video import with_preset, presets
+        for x in presets():
+            build.check(with_preset(story(), x["id"]))
+
+    def test_nothing_in_the_kit_or_the_packs_can_post_or_call_a_provider(self):
+        import ast
+        from oddstudio import kit_video, publish_pack
+        for mod in (kit_video, publish_pack):
+            tree = ast.parse(Path(mod.__file__).read_text())
+            names = {n for x in ast.walk(tree) if isinstance(x, ast.ImportFrom) for n in [x.module or ""] + [a.name for a in x.names]}
+            names |= {a.name for x in ast.walk(tree) if isinstance(x, ast.Import) for a in x.names}
+            self.assertEqual(names & {"providers", "youtube", "httpx", "requests", "openai", "anthropic", "runpod", "fal"}, set(), mod.__name__)
+        for path in Path(kit_video.kit_dir()).glob("*.py"):
+            self.assertNotRegex(path.read_text(), r"(?m)^\s*(import|from)\s+(httpx|requests|urllib|openai|anthropic)", path.name)
+        routes = [r.path for r in kit_video.router.routes + publish_pack.router.routes]
+        self.assertEqual([r for r in routes if r.rstrip("/").split("/")[-1] in ("publish", "post", "upload")], [])
+
     def test_a_preview_has_its_own_queue_and_a_final_needs_a_finished_preview(self):
         from oddstudio import queue
         self.assertEqual(queue.queue_key("kit_preview"), queue.QUEUE_NAMES["preview"])
@@ -127,6 +166,48 @@ class KitApiTests(unittest.TestCase):
             self.env.run_jobs()
         self.assertEqual([c[:2] for c in calls], [("landscape", False), ("shorts", False)])
         self.assertEqual(len(self.c.get(f"{url}/artifacts").json()["artifacts"]), 3)
+
+    def test_characters_acting_and_brief_make_a_new_version_and_the_old_one_stays(self):
+        p = self.make()
+        url = f"/api/kit/projects/{p['id']}"
+        k = p["story"]["kit"]["actors"]
+        same = {"characters": {a: {"torso": k[a]["torso"], "shirt": k[a]["look"]["shirt"]} for a in k}}
+        self.assertEqual(self.c.put(f"{url}/look", json=same).json()["version"], 1)          # nothing changed: no new version, nothing added
+        act = {"ex": 1.5, "anticip": 1, "squash": 0.8, "lag": 1, "breath": 1, "sway": 1, "hop_at": "proud_pose", "hop": 46}
+        body = {"characters": {"cons": {"style": "round", "hair": {"style": "spiky", "colour": [62, 40, 30]}, "head_scale": 0.8, "torso": 1.5,
+                                        "shirt": [226, 150, 62], "skin": [244, 200, 160], "acting": act}},
+                "brief": {"emotion": "bouncy joy", "exaggeration": "high", "story": ""}}
+        r = self.c.put(f"{url}/look", json=body)
+        self.assertEqual(r.status_code, 200, r.text)
+        v2 = r.json()
+        cons = v2["story"]["kit"]["actors"]["cons"]
+        self.assertEqual((v2["version"], cons["style"], cons["acting"]["ex"], cons["look"]["shirt"], cons["badge"]), (2, "round", 1.5, [226, 150, 62], "badge_cons.png"))
+        self.assertEqual(v2["story"]["kit"]["brief"], {"emotion": "bouncy joy", "exaggeration": "high"})
+        self.assertEqual(v2["story"]["kit"]["actors"]["perf"], p["story"]["kit"]["actors"]["perf"])     # the other character is untouched
+        from oddstudio.db import new_session
+        from oddstudio.kit_video import version_of
+        with new_session() as db:
+            self.assertNotIn("style", version_of(db, p["id"], 1).story["kit"]["actors"]["cons"])
+        for bad in ({"cons": {"style": "square"}}, {"cons": {"torso": 9}}, {"cons": {"hair": {"style": "mohawk", "colour": [1, 2, 3]}}},
+                    {"cons": {"acting": {"ex": 5}}}, {"cons": {"acting": {"speed": 1}}}, {"nobody": {}}, {"cons": {"shoe": [1, 2]}}):
+            self.assertEqual(self.c.put(f"{url}/look", json={"characters": bad}).status_code, 422, bad)
+        self.assertEqual(self.c.put(f"{url}/look", json={"characters": {}, "brief": {"colour": "x"}}).status_code, 422)
+
+    def test_the_build_runs_the_acting_layer_and_new_heads_only_when_the_story_asks(self):
+        import tempfile
+        build = load("build")
+        ran = []
+        build.run = lambda cmd, env=None, what="": ran.append((Path(str(cmd[1])).name, [str(c) for c in cmd[2:]])) or ""
+        work = Path(tempfile.mkdtemp())
+        self.assertEqual(build.perform("cons", {}, work / "full_cons", work, print), work / "full_cons")
+        self.assertEqual(build.appearance("cons", {}, work, print), {"HEADS": "heads_fl", "STYLE": "stick", "HS": "1.0"})
+        self.assertEqual(ran, [])
+        look = {"acting": {"ex": 1.2}, "hair": {"style": "bob", "colour": [10, 20, 30]}, "style": "round", "skin": [1, 2, 3], "head_scale": 0.8}
+        self.assertEqual(build.perform("cons", look, work / "full_cons", work, lambda s: None), work / "acted_cons")
+        env = build.appearance("cons", look, work, lambda s: None)
+        self.assertEqual((env["STYLE"], env["HS"], env["SKIN"], Path(env["HEADS"]).name), ("round", "0.8", "1,2,3", "heads_cons_bob_10-20-30"))
+        self.assertEqual([n for n, _ in ran], ["acting.py", "make_heads.py"])
+        self.assertEqual(ran[1][1][1:], ["bob", "10,20,30"])
 
     def test_a_failed_render_says_why_and_bad_requests_are_refused(self):
         p = self.make()

@@ -1,0 +1,13 @@
+{
+ "_note": "Acting presets (spec 'Acting engine'): each is an acting profile plus a character shape, applied to every character of a story. Each character keeps its own shirt, badge and glasses; torso_factor multiplies its own body width. Order matters: a new story takes the one after the channel's last. Starting values, to be tuned by eye.",
+ "presets": [
+  {"id": "quiet_pride", "label": "Quiet pride", "style": "stick", "hair": {"style": "messy", "colour": [62, 40, 30]}, "head_scale": 1.0, "torso_factor": 1.0,
+   "acting": {"ex": 0.8, "anticip": 0.6, "squash": 0.5, "lag": 0.8, "breath": 1.0, "sway": 0.5, "hop_at": "proud_pose", "hop": 0}},
+  {"id": "nervous", "label": "Nervous", "style": "stick", "hair": {"style": "spiky", "colour": [30, 28, 32]}, "head_scale": 1.1, "torso_factor": 0.8,
+   "acting": {"ex": 1.0, "anticip": 1.0, "squash": 0.7, "lag": 1.0, "breath": 1.0, "sway": 1.0, "hop_at": "proud_pose", "hop": 0}},
+  {"id": "heavy_tired", "label": "Heavy and tired", "style": "round", "hair": {"style": "buzz", "colour": [90, 84, 82]}, "head_scale": 0.85, "torso_factor": 1.5,
+   "acting": {"ex": 1.0, "anticip": 0.5, "squash": 1.0, "lag": 1.0, "breath": 1.0, "sway": 0.8, "hop_at": "proud_pose", "hop": 0}},
+  {"id": "bouncy_joy", "label": "Bouncy joy", "style": "round", "hair": {"style": "bob", "colour": [150, 80, 40]}, "head_scale": 0.9, "torso_factor": 1.2,
+   "acting": {"ex": 1.5, "anticip": 1.0, "squash": 1.0, "lag": 1.0, "breath": 1.0, "sway": 1.0, "hop_at": "proud_pose", "hop": 50}}
+ ]
+}

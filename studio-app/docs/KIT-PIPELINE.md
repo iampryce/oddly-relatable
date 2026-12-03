@@ -38,6 +38,13 @@ the channel). Publishing is still the owner's separate decision.
 ## Reference
 `studio-app/kit/reference/` holds the accepted Video 1 builds; a rebuild is checked against them (SSIM about 0.99).
 
+## Acting and character styles
+Per character, in the story's `kit.actors`: `acting` (profile for `acting.py`), `style` (stick|round), `hair` (a new head sheet
+from `make_heads.py`), `head_scale`, `torso`, `skin`, `shoe`. All optional: without them Video 1 is unchanged. `presets.json`
+holds four starting presets; a new project takes the one after its channel's last. The story brief is saved with the story;
+only its exaggeration answer changes the picture. Not built: drafting from the brief, owner-edited presets per channel.
+Engine limits are in `kit/ENGINE-HANDOFF.md`; `build_solo.sh` (one-person layout) is not used by the dashboard.
+
 ## Publishing pack (phase A)
 `/packs` and `/api/publish-packs`: import a finished video (or take Kit studio finals), then per platform (rules in
 `oddstudio/publish_platforms.json`) edit the text, pick the cover frame, approve and download a zip. Nothing posts; there is

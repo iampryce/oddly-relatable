@@ -39,6 +39,51 @@ def asset(name):
     return p
 
 
+STYLES = ("stick", "round")
+HAIR = ("messy", "spiky", "bob", "buzz", "bald")
+ACTING = {"ex": (0, 2), "anticip": (0, 1), "squash": (0, 1), "lag": (0, 1), "breath": (0, 1), "sway": (0, 1), "hop": (0, 120)}
+
+
+def number(v, lo, hi, what):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
+        raise RuntimeError(f"{what} must be a number from {lo} to {hi}")
+
+
+def colour(v, what):
+    if not (isinstance(v, list) and len(v) == 3 and all(isinstance(c, int) and 0 <= c <= 255 for c in v)):
+        raise RuntimeError(f"{what} must be a colour [red, green, blue]")
+
+
+def check_actor(actor, a):
+    """The look and the performance a story gives one character (all optional)."""
+    if a.get("style", "stick") not in STYLES:
+        raise RuntimeError(f"{actor}: the body style is stick or round")
+    if a.get("hair"):
+        if a["hair"].get("style") not in HAIR:
+            raise RuntimeError(f"{actor}: the hair style is one of {', '.join(HAIR)}")
+        colour(a["hair"].get("colour"), f"{actor}: the hair colour")
+    for key, lo, hi in (("head_scale", 0.5, 1.6), ("torso", 0.4, 2.0)):
+        if key in a:
+            number(a[key], lo, hi, f"{actor}: {key.replace('_', ' ')}")
+    for key in ("skin", "shoe"):
+        if key in a:
+            colour(a[key], f"{actor}: the {key} colour")
+    look = a.get("look") or {}
+    if set(look) - {"cap", "glasses", "shirt"} or look.get("cap") not in (None, "light"):
+        raise RuntimeError(f"{actor}: the look may set cap (light), glasses and shirt")
+    if "shirt" in look:
+        colour(look["shirt"], f"{actor}: the shirt colour")
+    acting = a.get("acting")
+    if acting:
+        if set(acting) - set(ACTING) - {"hop_at"}:
+            raise RuntimeError(f"{actor}: unknown acting setting")
+        for key, (lo, hi) in ACTING.items():
+            if key in acting:
+                number(acting[key], lo, hi, f"{actor}: {key}")
+        if not NAME.match(str(acting.get("hop_at", "proud_pose"))):
+            raise RuntimeError(f"{actor}: the hop names an action")
+
+
 def check(story):
     """What must hold before anything is built (used by the API too)."""
     if not isinstance(story, dict) or not story.get("beats"):
@@ -56,6 +101,10 @@ def check(story):
     for n in names:
         if n:
             asset(n)
+    for actor, a in (cfg.get("actors") or {}).items():
+        check_actor(actor, a)
+    if cfg.get("theme", "block") not in ("block", "clutter"):
+        raise RuntimeError("the prop theme is block or clutter")
     return pairs
 
 
@@ -82,6 +131,48 @@ def direct(story_path, work, log=print):
         list(pool.map(one, todo))
 
 
+def perform(actor, look, full, work, log):
+    """The track the character is drawn from: the director's, or the same after the acting layer (acting.py)."""
+    if not look.get("acting"):
+        return full
+    acted, profile = work / f"acted_{actor}", work / f"acting_{actor}.json"
+    wanted = json.dumps(look["acting"], sort_keys=True)
+    if not ((acted / "track.json").is_file() and profile.is_file() and profile.read_text() == wanted):
+        log(f"acting: {actor}")
+        profile.write_text(wanted)
+        run([sys.executable, KIT / "acting.py", full, acted, profile], what=f"acting ({actor})")
+    return acted
+
+
+def variant(look):
+    """The shirt, cap and glasses settings for the drawing. The light cap is a recolour of the brown cap, so with a new
+    hairstyle it is left out (it would turn brown hair grey)."""
+    v = dict(look.get("look") or {})
+    if look.get("hair"):
+        v.pop("cap", None)
+    return v
+
+
+def appearance(actor, look, work, log):
+    """The drawing settings of one character's look; a new hairstyle gets its own head sheet (make_heads.py)."""
+    env = {}
+    if look.get("hair"):
+        rgb = ",".join(str(c) for c in look["hair"]["colour"])
+        heads = work / f"heads_{actor}_{look['hair']['style']}_{rgb.replace(',', '-')}"
+        if not (heads / "down.png").is_file():
+            log(f"new head: {actor}")
+            run([sys.executable, KIT / "make_heads.py", heads, look["hair"]["style"], rgb], what=f"new head ({actor})")
+        env["HEADS"] = str(heads)
+    else:
+        env["HEADS"] = "heads_fl"
+    env["STYLE"] = look.get("style", "stick")
+    env["HS"] = str(look.get("head_scale", 1.0))
+    for key, name in (("skin", "SKIN"), ("shoe", "SHOE")):
+        if key in look:
+            env[name] = ",".join(str(c) for c in look[key])
+    return env
+
+
 def build(story_path, fmt, out, work, music=None, log=print, skip_draw=False, preview=False):
     from PIL import Image
     t0 = time.time()
@@ -106,8 +197,18 @@ def build(story_path, fmt, out, work, music=None, log=print, skip_draw=False, pr
 
     # Each panel is cut into pieces (one for a full build): draw the character, then set and props, as many pieces at once as there are cores.
     workers = int(os.environ.get("KIT_WORKERS") or min(4, os.cpu_count() or 2))
-    pieces = workers if preview else 1
+    pieces = max(1, workers // len(pairs)) if preview else 1                 # each piece costs a few seconds to start
     jobs, parts, badges = [], {}, []
+    notes = []                                                              # said from this thread afterwards: the log writes to the database
+
+    def prepare(actor):                                                     # the acting layer and the new head, for both characters at once
+        look = (cfg.get("actors") or {}).get(actor, {})
+        return perform(actor, look, work / f"full_{actor}", work, notes.append), appearance(actor, look, work, notes.append)
+
+    with ThreadPoolExecutor(max_workers=len(pairs)) as pool:
+        prepared = dict(zip([a for _, a in pairs], pool.map(prepare, [a for _, a in pairs])))
+    for line in sorted(notes):
+        log(line)
     for panel, actor in pairs:
         look = (cfg.get("actors") or {}).get(actor, {})
         full, frames = work / f"full_{actor}", work / f"draw_{actor}_{tag}"
@@ -116,7 +217,8 @@ def build(story_path, fmt, out, work, music=None, log=print, skip_draw=False, pr
         total_frames = min(int(round(beats * FPS)), len(json.loads((full / "track.json").read_text())))
         n = len(range(0, total_frames, step))
         cuts = [round(n * c / pieces) for c in range(pieces + 1)]
-        env = {"PW": str(F["panel_w"]), "PH": str(F["panel_h"]), "BGC": KEY, "SCALE": str(F["scale"]), "CENTER": F["center"], "VARIANT": json.dumps(look.get("look", {})),
+        track_dir, appear = prepared[actor]
+        env = {**appear, "PW": str(F["panel_w"]), "PH": str(F["panel_h"]), "BGC": KEY, "SCALE": str(F["scale"]), "CENTER": F["center"], "VARIANT": json.dumps(variant(look)),
                "TORSO": str(look.get("torso", 1.0)), "DRAW_SCALE": str(k), "DRAW_SS": "1.5" if preview else "2", "DRAW_STEP": str(step)}
         parts[actor] = []
         for c in range(pieces):
@@ -124,17 +226,17 @@ def build(story_path, fmt, out, work, music=None, log=print, skip_draw=False, pr
             if b > a:
                 ov = work / f"ov_{actor}_{tag}_{c}.mp4"
                 parts[actor].append(ov)
-                jobs.append((actor, full, frames, env, a, b, c, ov, min(b * step, total_frames)))
+                jobs.append((actor, full, track_dir, frames, env, a, b, c, ov, min(b * step, total_frames)))
 
     def piece(job):
-        actor, full, frames, env, a, b, c, ov, end = job
+        actor, full, track_dir, frames, env, a, b, c, ov, end = job
         if not (skip_draw and (frames / f"{b - 1:04d}.png").is_file()):
-            run([sys.executable, KIT / "draw_exact.py", full / "track.json", master, "heads", frames, a, end if step == 1 else b, "1.25", full / "plan.json"], env=env, what=f"drawing ({actor})")
+            run([sys.executable, KIT / "draw_exact.py", track_dir / "track.json", master, "heads", frames, a, end if step == 1 else b, "1.25", full / "plan.json"], env=env, what=f"drawing ({actor})")
         raw = work / f"raw_{actor}_{tag}_{c}.mp4"
         ffmpeg("-framerate", str(fps), "-start_number", str(a), "-i", frames / "%04d.png", "-frames:v", str(b - a), "-c:v", "libx264", "-pix_fmt", "yuv444p",
                "-crf", "12" if preview else "0", "-preset", "ultrafast" if preview else "veryfast", raw, what=f"frames ({actor})")
         run([sys.executable, "-I", KIT / "overlay.py", raw, full / "plan.json", frames / "track_draw.json", ov, "--w", size(F["panel_w"]), "--h", size(F["panel_h"]), "--fps", fps,
-             "--start", a, "--s", k, "--bw", F["block_w"], "--bh", F["block_h"], "--key", KEY, "--front", frames / "front", "--set", story.get("set", "plain")], what=f"overlay ({actor})")
+             "--start", a, "--s", k, "--bw", F["block_w"], "--bh", F["block_h"], "--key", KEY, "--front", frames / "front", "--set", story.get("set", "plain"), "--theme", cfg.get("theme", "block")], what=f"overlay ({actor})")
 
     log(f"drawing both panels ({tag}, {len(jobs)} pieces, {workers} at a time)")
     with ThreadPoolExecutor(max_workers=workers) as pool:

@@ -85,7 +85,7 @@ class ConstructionSunset:
     """Layered dusk construction site with a little life: layers drift against the character's walk (parallax), clouds creep, the sun glow breathes, the crane hook sways.
     frame(t, camx) -> RGB image; camx = character's horizontal offset in px from where he spends most of the video."""
     def __init__(self, W, H, gy):
-        self.W, self.H, self.gy = W, H, gy; W2 = W + 2 * PAD; rnd = random.Random(11); hz = (250, 196, 150)
+        self.k = 1.0; self.W, self.H, self.gy = W, H, gy; W2 = W + 2 * PAD; rnd = random.Random(11); hz = (250, 196, 150)
         self.sky = _grad(W2, H, gy, [(0, (96, 108, 160)), (0.22, (196, 128, 150)), (0.5, (246, 160, 112)), (0.8, (255, 205, 140)), (1.0, (255, 232, 176))]).convert("RGBA")
         sx, sy = int(PAD + W * 0.76), int(gy - 345); gl = Image.new("RGBA", (W2, H), (0, 0, 0, 0)); gd = ImageDraw.Draw(gl)
         for r, al in ((330, 18), (240, 26), (170, 38), (110, 60)): gd.ellipse([sx - r, sy - r, sx + r, sy + r], fill=(255, 236, 184, al))
@@ -139,16 +139,27 @@ class ConstructionSunset:
         yy, xx = np.mgrid[0:H, 0:W]; r = np.sqrt(((xx - W / 2) / (W * 0.75)) ** 2 + ((yy - H * 0.45) / (H * 0.8)) ** 2)
         self.vig = (1 - 0.22 * np.clip(r - 0.35, 0, 1))[..., None].astype(np.float32); self.grain = np.random.RandomState(5).normal(0, 2.2, (H, W, 1)).astype(np.float32)
     def frame(self, t, camx=0.0):
-        W, H, gy = self.W, self.H, self.gy; clip = lambda v: int(max(-PAD + 2, min(PAD - 2, v)))
-        im = self.sky.crop((PAD, 0, PAD + W, H)).copy()
-        glow = self.glow.crop((PAD + clip(-camx * 0.02), 0, PAD + clip(-camx * 0.02) + W, H)); k = 0.88 + 0.12 * math.sin(t * 0.9)
-        a = np.asarray(glow).astype(np.float32); a[..., 3] *= k; im.alpha_composite(Image.fromarray(a.astype(np.uint8), "RGBA"))
+        k = self.k; W, H, gy = self.W, self.H, self.gy; PADk = int(round(PAD * k)); clip = lambda v: int(max(-PADk + 2, min(PADk - 2, v)))
+        im = self.sky.crop((PADk, 0, PADk + W, H)).copy()
+        glow = self.glow.crop((PADk + clip(-camx * 0.02), 0, PADk + clip(-camx * 0.02) + W, H)); pulse = 0.88 + 0.12 * math.sin(t * 0.9)
+        a = np.asarray(glow).astype(np.float32); a[..., 3] *= pulse; im.alpha_composite(Image.fromarray(a.astype(np.uint8), "RGBA"))
         for lay, fac, drift in ((self.clouds, 0.03, -3.0), (self.far, 0.06, 0.0), (self.near, 0.11, 0.0), (self.tower, 0.17, 0.0)):
-            dx = clip(-camx * fac + drift * t); im.alpha_composite(lay.crop((PAD - dx, 0, PAD - dx + W, H)))
-        d = ImageDraw.Draw(im); dxT = clip(-camx * 0.17); hx = self.crane_x - PAD + dxT + 270 + 5 * math.sin(t * 0.8); top = gy - 548; ln = 98 + 3 * math.sin(t * 1.3)
-        d.line([(self.crane_x - PAD + dxT + 270, top), (hx, top + ln)], fill=(60, 44, 56, 255), width=2); d.rectangle([hx - 16, top + ln, hx + 16, top + ln + 26], fill=(228, 168, 74, 255))
+            dx = clip(-camx * fac + drift * k * t); im.alpha_composite(lay.crop((PADk - dx, 0, PADk - dx + W, H)))
+        d = ImageDraw.Draw(im); dxT = clip(-camx * 0.17); hx = self.crane_x * k - PADk + dxT + (270 + 5 * math.sin(t * 0.8)) * k; top = gy - 548 * k; ln = (98 + 3 * math.sin(t * 1.3)) * k
+        d.line([(self.crane_x * k - PADk + dxT + 270 * k, top), (hx, top + ln)], fill=(60, 44, 56, 255), width=max(1, int(round(2 * k)))); d.rectangle([hx - 16 * k, top + ln, hx + 16 * k, top + ln + 26 * k], fill=(228, 168, 74, 255))
         im.alpha_composite(self.fg); arr = np.asarray(im.convert("RGB")).astype(np.float32) * self.vig + self.grain
         return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
+
+    def shrink(self, k):
+        """The same picture at k times the size (previews)."""
+        size = lambda im: im.resize((int(round(im.width * k)), int(round(im.height * k))), Image.LANCZOS)
+        for name in ("sky", "glow", "clouds", "far", "near", "tower", "fg"):
+            setattr(self, name, size(getattr(self, name)))
+        self.W, self.H, self.gy, self.k = self.fg.width, self.fg.height, self.gy * k, k
+        for name in ("vig", "grain"):
+            layer = getattr(self, name)[..., 0]
+            setattr(self, name, np.asarray(Image.fromarray(layer, "F").resize((self.W, self.H)), np.float32)[..., None])
+        return self
 
 class StaticSet:
     def __init__(self, img): self.img = img
@@ -158,9 +169,6 @@ def plain(W, H, gy):
     return Image.new("RGB", (W, H), (255, 255, 255))
 
 SETS = {"construction_sunset": ConstructionSunset, "plain": lambda W, H, gy: StaticSet(plain(W, H, gy))}
-def get_set(name, W, H, gy): return SETS.get(name, SETS["plain"])(W, H, int(gy))
-
-
 class BedroomEvening:
     """Warm evening bedroom: striped wall, window onto a dusk sky (clouds drift, curtains sway), unmade bed, bedside lamp that breathes,
     wall clock with a moving second hand, poster, plant, wooden floor and rug. Same interface as ConstructionSunset: frame(t, camx)."""
@@ -245,3 +253,22 @@ class BedroomEvening:
         return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
 
 SETS["bedroom_evening"] = BedroomEvening
+
+
+class Shrunk:
+    """A set with no shrink() of its own: each frame is drawn at full size, then made smaller (previews)."""
+    RATE = 3                                                       # new pictures a second; the same moment always gives the same one
+    def __init__(self, full, W, H, k): self.full, self.size, self.k, self._last = full, (W, H), k, (None, None)
+    def frame(self, t, camx=0.0):
+        key = (int(t * self.RATE), int(round(camx / self.k / 25.0)))
+        if self._last[0] != key:
+            self._last = (key, self.full.frame(key[0] / self.RATE, key[1] * 25.0).resize(self.size, Image.LANCZOS))
+        return self._last[1]
+
+def get_set(name, W, H, gy, scale=1.0):
+    """The set for a W x H frame with its ground at gy. scale < 1: W, H and gy are already shrunk by it."""
+    make = SETS.get(name, SETS["plain"])
+    if scale == 1.0:
+        return make(W, H, int(gy))
+    s = make(int(round(W / scale)), int(round(H / scale)), int(gy / scale))
+    return s.shrink(scale) if hasattr(s, "shrink") else Shrunk(s, W, H, scale)
