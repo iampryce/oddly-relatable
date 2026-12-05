@@ -100,14 +100,6 @@
   "master": "char_master_flatcap_s72.png",
   "actors": {
    "man": {
-    "hair": {
-     "style": "buzz",
-     "colour": [
-      120,
-      86,
-      60
-     ]
-    },
     "look": {
      "shirt": [
       236,
@@ -127,19 +119,12 @@
     }
    },
    "woman": {
-    "hair": {
-     "style": "bob",
-     "colour": [
-      92,
-      64,
-      48
-     ]
-    },
     "look": {
+     "cap": "light",
      "shirt": [
       240,
-      226,
-      226
+      214,
+      220
      ]
     },
     "torso": 0.85,
