@@ -32,6 +32,17 @@ Updated 2026-11-28. Longer detail lives in the docs linked in section 5; this fi
 - `docs/RIVET-STYLE-GUIDE.md` and `studio-app/api/oddstudio/house_style.py` still describe the old look; update
   them to this style (not done yet).
 
+## 3b. Acting rules: part of EVERY story (owner, 2026-12-05)
+- **All 12 principles of animation** are planned in every story: squash and stretch, anticipation, staging,
+  straight-ahead vs pose-to-pose, follow-through and overlapping action, slow in and slow out, arcs, secondary action,
+  timing, exaggeration, solid drawing, appeal. Every beat plan, keyframe sheet, motion prompt and clip review says
+  where each one appears. Template: `studio-app/kit/prompts/acting_brief.md`.
+- **Expressions controlled**: each mood change is a keyframe the owner approves; prompts give mood, face (eyes, brows,
+  mouth) and body per second for every character. Only eyes, brows and mouth change; no talking unless voiced.
+- **Restraint**: minimal smiles, no big laughs; the emotional peak is carried by the body, not by grinning.
+- **No drift**: characters only from approved sheets; sets are approved plates that are never redrawn; characters are
+  drawn on green and composited onto the plate by code; keyframes close together; set changes happen on cuts.
+
 ## 4. Current status (updated 2026-11-29, night)
 **Live on main / production:** engine layer (`studio-app/api/oddstudio/engines.py`, `engine_adapters.py`): one interface,
 capability data, spend guard (estimate first, per-run ceiling ODD_ENGINE_RUN_CEILING_USD $10, daily ODD_ENGINE_DAILY_CEILING_USD
