@@ -53,3 +53,23 @@ def bag(open_amt=0.0,tape_in=True,w=150,h=104):
     d.rounded_rectangle([x0+int(w*S4*0.42),yt+int(34*S4),x0+int(w*S4*0.58),yt+int(56*S4)],radius=int(4*S4),fill=(235,200,60,255),outline=INK,width=int(2.5*S4))   # buckle
     if open_amt>0: d.arc([x0+int(8*S4),yt-int(12*S4*open_amt),x1-int(8*S4),yt+int(18*S4)],180,360,fill=INK,width=lw)
     return im.resize((Wd//S4,Hd//S4),Image.LANCZOS)
+
+
+def drill(L=96, H_=54):
+    """Cordless drill pointing right: yellow body with a black grip and battery, chuck and bit. Drawn at 4x."""
+    Wd, Hd = int(L * SS), int(H_ * SS); im = Image.new('RGBA', (Wd, Hd), (0, 0, 0, 0)); d = ImageDraw.Draw(im); w = int(2.6 * SS)
+    d.rounded_rectangle([int(Wd*0.06), int(Hd*0.08), int(Wd*0.62), int(Hd*0.44)], radius=int(7*SS), fill=(245, 200, 40, 255), outline=INK, width=w)   # motor
+    d.polygon([(int(Wd*0.30), int(Hd*0.40)), (int(Wd*0.48), int(Hd*0.40)), (int(Wd*0.44), int(Hd*0.86)), (int(Wd*0.26), int(Hd*0.86))], fill=(48, 48, 54, 255), outline=INK)     # grip
+    d.rounded_rectangle([int(Wd*0.16), int(Hd*0.84), int(Wd*0.52), int(Hd*0.98)], radius=int(3*SS), fill=(70, 70, 78, 255), outline=INK, width=int(2*SS))               # battery
+    d.rectangle([int(Wd*0.62), int(Hd*0.16), int(Wd*0.80), int(Hd*0.36)], fill=(90, 90, 98, 255), outline=INK, width=int(2.2*SS))                                      # chuck
+    d.rectangle([int(Wd*0.80), int(Hd*0.23), int(Wd*0.98), int(Hd*0.29)], fill=(205, 208, 214, 255), outline=INK, width=int(1.6*SS))                                    # bit
+    return im.resize((Wd // SS, Hd // SS), Image.LANCZOS)
+
+def board(L=260, H_=34, shade=0):
+    """A long wooden board seen from the side: flat fill, grain lines, dark ends."""
+    Wd, Hd = int(L * SS), int(H_ * SS); im = Image.new('RGBA', (Wd, Hd), (0, 0, 0, 0)); d = ImageDraw.Draw(im); w = int(3 * SS)
+    d.rounded_rectangle([int(2*SS), int(2*SS), Wd - int(2*SS), Hd - int(2*SS)], radius=int(4*SS), fill=(222 - shade, 170 - shade, 104 - shade // 2, 255), outline=INK, width=w)
+    for fy, x0, x1 in ((0.38, 0.06, 0.62), (0.62, 0.30, 0.94), (0.5, 0.70, 0.88)):
+        d.line([(int(Wd*x0), int(Hd*fy)), (int(Wd*x1), int(Hd*fy))], fill=(186, 134, 78, 255), width=int(1.8*SS))
+    d.ellipse([int(Wd*0.82), int(Hd*0.30), int(Wd*0.88), int(Hd*0.70)], outline=(186, 134, 78, 255), width=int(1.8*SS))
+    return im.resize((Wd // SS, Hd // SS), Image.LANCZOS)

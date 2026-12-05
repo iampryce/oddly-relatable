@@ -312,4 +312,46 @@ def a_think(tl,t0,d,tgt,em,A):
     tl.P(t0,t0+0.25,yaw=0); tl.yaw=0
     tl.P(t0,t0+0.35*d,aR=75,eR=125,aL=50,eL=95,aoL=-10,np=-6,nr=8,ny=15,gR=0.5)
     tl.osc('ny',t0+0.35*d,t0+d,15,4,0.35)
+# ---------------- working together (supportive build): hold a board steady, drive a screw
+def face(tl, t0, tgt, default=0):
+    """turn to the side the story names ("face": "left"|"right" on the step); no step value keeps the current facing"""
+    side = (tgt or {}).get('side', default)
+    if side:
+        y = 35 * sgn(side)                                  # three-quarter view: the head sheet's side-on view is rough on new hairstyles
+        if y != tl.yaw: tl.P(t0, t0 + 0.25, yaw=y); tl.yaw = y
+@action('brace_board',2.4,1.0)
+def a_brace_board(tl,t0,d,tgt,em,A):
+    """both hands take a long board and hold it level in front of the body, leaning in a little"""
+    face(tl, t0, tgt)
+    tl.ev(t0, type='grab', obj='board', src=None); tl.hold = 'board'
+    tl.P(t0, t0+0.3*d, aL=50, aR=50, eL=40, eR=40, aoL=-4, aoR=-4, gL=1, gR=1, bend=8, np=12, swing=0)
+    tl.osc('np', t0+0.4*d, t0+d, 12, 2*A, 0.7)                  # eyes stay on the board: the head barely moves
+@action('steady_board',1.1,0.6)
+def a_steady_board(tl,t0,d,tgt,em,A):
+    """the board shifts; a quick correction pulls it back and it is still again"""
+    tl.ev(t0+0.05, type='wobble', dur=0.75, amp=4.0)
+    tl.P(t0, t0+0.2*d, aL=54, aR=54, eL=36, eR=36, bend=11, np=16)
+    tl.P(t0+0.25*d, t0+0.5*d, aL=46, aR=46, eL=44, eR=44, bend=6)          # the pull back
+    tl.P(t0+0.5*d, t0+d, aL=50, aR=50, eL=40, eR=40, bend=8, np=12)
+@action('drive_screw',1.8,0.8)
+def a_drive_screw(tl,t0,d,tgt,em,A):
+    """a drill in the right hand goes to the board, leans in, and stays there while the screw goes in"""
+    face(tl, t0, tgt)
+    tl.ev(t0, type='tool_in_hand', tool='drill'); tl.ev(t0+0.15*d, type='tool_on', tool='drill')
+    tl.P(t0, t0+0.25*d, aR=62, eR=56, aoR=-2, aL=22, eL=30, gR=1, gL=0.8, bend=12, np=16, swing=0)
+    tl.osc('wR', t0+0.3*d, t0+0.95*d, 0, 5*A, 9.0)               # the drill's buzz in the hand
+    tl.P(t0+0.3*d, t0+0.95*d, bend=15, np=19)
+    tl.P(t0+0.95*d, t0+d, aR=54, eR=60, bend=10)
+@action('finish_screw',1.0,0.6)
+def a_finish_screw(tl,t0,d,tgt,em,A):
+    """the board shifts and settles; the drill comes away and goes down by the side"""
+    tl.ev(t0+0.05, type='wobble', dur=0.75, amp=4.0)
+    tl.P(t0, t0+0.35*d, aR=56, eR=52, bend=14, np=18)
+    tl.P(t0+0.5*d, t0+0.85*d, aR=30, eR=40, bend=4, np=8)
+    tl.ev(t0+0.85*d, type='tool_off', tool='drill')
+@action('glance',1.0,0.4,'camera')
+def a_glance(tl,t0,d,tgt,em,A):
+    """a small turn of the head toward the other person, a nod, held"""
+    tl.P(t0, t0+0.3*d, ny=-18*sgn((tgt or {}).get('side', 1)), np=4, bend=0)
+    tl.osc('np', t0+0.35*d, t0+0.8*d, 4, 6*A, 1.6)
 def default_dur(name): return DEF.get(name,(1.5,0.5,'target'))[0]

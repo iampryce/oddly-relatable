@@ -27,7 +27,7 @@ def at(t):  # nearest track frame
 def mid(f): return ((f["wrL"][0] + f["wrR"][0]) / 2, (f["wrL"][1] + f["wrR"][1]) / 2)
 
 ground = max(f["feetL"][1] for f in tr)
-THEME = a.theme; OBJ = "clutter" if THEME == "clutter" else "block"
+THEME = a.theme; OBJ = {"clutter": "clutter", "work": "board"}.get(THEME, "block")
 grabs = [e for e in ev if e["type"] == "grab" and e.get("obj", "block") == OBJ]; rels = [e for e in ev if e["type"] == "release" and e.get("obj", "block") == OBJ]
 bag_rel = [e for e in ev if e["type"] == "release" and e.get("obj") == "bag"]; bag_open_t = next((e["t"] for e in ev if e["type"] == "bag_open"), None)
 hx = np.mean([mid(at(e["t"]))[0] for e in grabs]) if grabs else tr[0]["root"][0] - 200
@@ -66,7 +66,7 @@ def make_heap(n, cx, base):
             sh = rnd.randint(-14, 14); out.append(dict(x=x, y=y, ang=ang, col=(196 + sh, 138 + sh, 84 + sh // 2), r=r))
         k += m; r += 1
     return out
-HEAP = make_heap(count, hx, ground)
+HEAP = make_heap(0 if THEME == "work" else count, hx, ground)
 _PK = list(props_art.KINDS); random.Random(5).shuffle(_PK)
 for _i, _hb in enumerate(HEAP): _hb["kind"] = _PK[_i % len(_PK)]; _hb["tint"] = _i
 HEAP_ORDER = sorted(range(len(HEAP)), key=lambda i: HEAP[i]["y"])   # the topmost block is taken first
@@ -126,6 +126,7 @@ def draw(img, i):
             else: block(d, (hb['x'], hb['y']), fill=hb['col'], ang=hb['ang'])
     x1, y1 = T((min(wcols_x or [cx0]) - a.bw / 2 - 4, row0_c + a.bh / 2 + 2)); x2, y2 = T((max(wcols_x or [cx0]) + a.bw / 2 + 4, ground))
     if THEME == "clutter": shelf_unit(d, x1, x2, y1, y2)
+    elif THEME == "work": pass                                       # the working set has no wall of blocks
     else: d.rectangle([x1, y1, x2, y2], fill=(150, 150, 158), outline=(70, 70, 78), width=max(2, int(3 * S)))
     for k_, e in enumerate(rels):
         if e["t"] <= t:
@@ -161,6 +162,23 @@ def draw(img, i):
         spr = spr.resize((max(2, int(spr.width * K)), max(2, int(spr.height * K))), Image.LANCZOS)
         if ang: spr = spr.rotate(-math.degrees(ang), expand=True, resample=Image.BICUBIC)
         img.paste(spr, (int(cx - spr.width / 2), int(cy - spr.height / 2)), spr)
+    if THEME == "work":                           # a board held in both hands; a drill in the right hand with the board it is driven into
+        wob = 0.0
+        for e in ev:
+            if e["type"] == "wobble" and e["t"] <= t < e["t"] + e["dur"]: wob += e["amp"] * math.sin(2 * math.pi * 7 * (t - e["t"])) * (1 - (t - e["t"]) / e["dur"])
+        if hold == "board":
+            cx, cy = T(mid(f)); put(tools_art.board(), cx, cy - 4 * K, math.radians(wob))
+        dr = [e for e in ev if e["type"] == "tool_in_hand" and e["tool"] == "drill" and e["t"] <= t]
+        if dr:
+            off = next((x["t"] for x in ev if x["type"] == "tool_off" and x["tool"] == "drill" and x["t"] > dr[-1]["t"]), 1e9)
+            if t <= off + 0.7:
+                sx = 1 if f.get("yaw", 0) > 0 else -1; wx, wy = T(f["wrR"]); spr = tools_art.drill(); buzz = 0.0
+                if any(e["type"] == "tool_on" and e["tool"] == "drill" and e["t"] <= t for e in ev) and t <= off: buzz = 1.2 * K * math.sin(t * 2 * math.pi * 24)
+                if sx < 0: spr = spr.transpose(Image.FLIP_LEFT_RIGHT)
+                cxp, cyp = wx + sx * 0.13 * spr.width * K, wy - 0.15 * spr.height * K + buzz
+                tipx = cxp + sx * 0.48 * spr.width * K; tipy = cyp - 0.24 * spr.height * K
+                if t <= off: put(tools_art.board(), tipx + sx * 17 * K, tipy + 36 * K, math.radians(90 + wob))     # the post the screw goes into
+                put(spr, cxp, cyp)
     if hold == "block": block(d, mid(f))
     elif hold == "clutter" and n_grabbed: hb = HEAP[HEAP_ORDER[(n_grabbed - 1) % len(HEAP_ORDER)]]; itm(mid(f), hb["kind"], hb["tint"], 0)
     if bag_rel and t >= bag_rel[0]["t"]:          # the bag stands where it was put down, opens, and the tape comes out of it

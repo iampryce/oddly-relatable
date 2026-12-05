@@ -26,6 +26,7 @@ def build(story,panel_id,actor):
             d=s.get('seconds') or max(E.DEF.get(s['action'],(1,0.4,0))[1],E.default_dur(s['action'])/w*room if w else 1.0)
             em=E.EM.get(s.get('emotion','calm'),E.EM['calm']); tl.post=em['post']; A=em['amp']
             tgt=dict(tg[s['target']]) if s.get('target') in tg else None
+            if s.get('face'): tgt=dict(tgt or {}); tgt.setdefault('kind','face'); tgt['side']=1 if s['face']=='right' else -1     # which way this step faces
             if tgt and tgt['kind']=='slots' and s['action']=='place':
                 n=slots[tgt['id']]; slots[tgt['id']]+=1; r=n//tgt['cols']; c=tgt['cols']-1-n%tgt['cols']; tgt.update(slot=n,col=c,rowi=r,x=tgt['x0']+c*tgt['colstep'])  # the actor walks along the wall: one block per column
             if tgt and tgt['kind']=='slots' and s['action']=='place': lastp=dict(tgt)

@@ -265,6 +265,35 @@ class Shrunk:
             self._last = (key, self.full.frame(key[0] / self.RATE, key[1] * 25.0).resize(self.size, Image.LANCZOS))
         return self._last[1]
 
+class WorkshopWarm:
+    """A warm carpenter's workshop: cream wall, a window onto the day, bunting, a plant, sawhorses and stacked boards, a plank floor.
+    Everything is sized by the ground line, so a closer shot (ground lower in the frame) shows a bigger workshop. Same interface as the other sets."""
+    def __init__(self, W, H, gy):
+        self.W, self.H, self.gy = W, H, gy; s = self.s = max(0.3, gy / 1000.0); rnd = random.Random(31)
+        gyc = int(min(gy, H - 2))
+        im = _grad(W, H, max(gyc, 4), [(0, (252, 236, 206)), (0.6, (248, 222, 184)), (1.0, (236, 204, 164))]).convert("RGBA"); d = ImageDraw.Draw(im)
+        wx0, wy0 = int(W * 0.56), int(gy * 0.12 - 120 * s); ww, wh = int(300 * s), int(380 * s)
+        d.rectangle([wx0, wy0, wx0 + ww, wy0 + wh], fill=(170, 210, 232, 255), outline=(150, 100, 64, 255), width=max(4, int(10 * s)))
+        d.line([(wx0 + ww // 2, wy0), (wx0 + ww // 2, wy0 + wh)], fill=(150, 100, 64, 255), width=max(3, int(8 * s))); d.line([(wx0, wy0 + wh // 2), (wx0 + ww, wy0 + wh // 2)], fill=(150, 100, 64, 255), width=max(3, int(8 * s)))
+        d.polygon([(wx0 + ww * 0.1, wy0 + wh), (wx0 + ww * 0.5, wy0 + wh), (wx0 + ww * 0.1 + 120 * s, wy0 + wh + 160 * s)], fill=(255, 240, 200, 70))
+        for i in range(0, W + int(60 * s), max(20, int(64 * s))):          # bunting along the top
+            c = ((226, 90, 80), (244, 190, 60), (90, 160, 210), (110, 180, 110))[(i // max(20, int(64 * s))) % 4]
+            y = int(30 * s + 14 * s * math.sin(i / (80 * s))); d.polygon([(i, y), (i + int(50 * s), y), (i + int(25 * s), y + int(52 * s))], fill=c + (255,), outline=(60, 44, 40, 255))
+        for k in range(4):                                                  # boards leaning on the back wall
+            x = int(W * (0.04 + 0.05 * k)); d.polygon([(x, gy), (x + int(46 * s), gy), (x + int(60 * s) + k * 6, gy - int(520 * s)), (x + int(14 * s) + k * 6, gy - int(520 * s))], fill=(212 - 6 * k, 160 - 5 * k, 96, 255), outline=(60, 44, 40, 255))
+        px, py = int(W * 0.84), gy                                          # plant in a pot
+        d.polygon([(px - 30 * s, py), (px + 30 * s, py), (px + 22 * s, py - 60 * s), (px - 22 * s, py - 60 * s)], fill=(204, 120, 90, 255), outline=(60, 44, 40, 255))
+        for ang, ln in ((-50, 90), (-15, 120), (20, 110), (55, 80), (0, 140)): d.line([(px, py - 60 * s), (px + math.sin(math.radians(ang)) * ln * s, py - 60 * s - math.cos(math.radians(ang)) * ln * s)], fill=(84, 150, 96, 255), width=max(6, int(18 * s)))
+        if gy < H + 40:                                                     # floor: planks and a baseboard
+            d.rectangle([0, gyc, W, H], fill=(200, 150, 104, 255)); y = gyc; k = 0
+            while y < H: d.line([(0, y), (W, y)], fill=(160, 112, 76, 255), width=2); y += max(8, int(40 * s)) + k * 5; k += 1
+            d.rectangle([0, gyc - int(20 * s), W, gyc + 3], fill=(250, 244, 236, 255)); d.rectangle([0, gyc + 3, W, gyc + 7], fill=(150, 110, 84, 255))
+        a = np.asarray(im.convert("RGB")).astype(np.float32); yy, xx = np.mgrid[0:H, 0:W]; r = np.sqrt(((xx - W / 2) / (W * 0.8)) ** 2 + ((yy - H * 0.45) / (H * 0.8)) ** 2)
+        a *= (1 - 0.18 * np.clip(r - 0.35, 0, 1))[..., None]; self.base = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8))
+    def frame(self, t, camx=0.0): return self.base
+
+SETS["workshop_warm"] = WorkshopWarm
+
 def get_set(name, W, H, gy, scale=1.0):
     """The set for a W x H frame with its ground at gy. scale < 1: W, H and gy are already shrunk by it."""
     make = SETS.get(name, SETS["plain"])

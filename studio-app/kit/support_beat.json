@@ -1,0 +1,199 @@
+{
+ "schema_version": 1,
+ "title": "Support beat (test)",
+ "idea": "Test of the cut-based build: a woman braces a board while a man drives one screw; the board shifts, she steadies it, they share a look.",
+ "set": "workshop_warm",
+ "characters": {
+  "man": {
+   "name": "The builder"
+  },
+  "woman": {
+   "name": "His partner"
+  }
+ },
+ "panels": [
+  {
+   "id": "shop",
+   "label": "",
+   "cast": [
+    "man",
+    "woman"
+   ],
+   "scene": {
+    "start_x": 0.0
+   },
+   "camera": {
+    "zoom": 1.0
+   }
+  }
+ ],
+ "beats": [
+  {
+   "beat": 1,
+   "seconds": 5,
+   "steps": {
+    "shop": [
+     {
+      "who": "woman",
+      "action": "brace_board",
+      "emotion": "calm",
+      "seconds": 2.4,
+      "face": "left"
+     },
+     {
+      "who": "woman",
+      "action": "steady_board",
+      "emotion": "unsure",
+      "seconds": 1.1
+     },
+     {
+      "who": "woman",
+      "action": "glance",
+      "emotion": "happy",
+      "seconds": 0.8,
+      "face": "right"
+     },
+     {
+      "who": "woman",
+      "action": "nod",
+      "emotion": "happy",
+      "seconds": 0.7
+     },
+     {
+      "who": "man",
+      "action": "idle",
+      "emotion": "calm",
+      "seconds": 0.7,
+      "face": "right"
+     },
+     {
+      "who": "man",
+      "action": "drive_screw",
+      "emotion": "calm",
+      "seconds": 1.8,
+      "face": "right"
+     },
+     {
+      "who": "man",
+      "action": "finish_screw",
+      "emotion": "calm",
+      "seconds": 1.0
+     },
+     {
+      "who": "man",
+      "action": "glance",
+      "emotion": "happy",
+      "seconds": 0.8,
+      "face": "left"
+     },
+     {
+      "who": "man",
+      "action": "nod",
+      "emotion": "happy",
+      "seconds": 0.7
+     }
+    ]
+   }
+  }
+ ],
+ "kit": {
+  "master": "char_master_flatcap_s72.png",
+  "actors": {
+   "man": {
+    "hair": {
+     "style": "buzz",
+     "colour": [
+      120,
+      86,
+      60
+     ]
+    },
+    "look": {
+     "shirt": [
+      236,
+      230,
+      220
+     ]
+    },
+    "torso": 1.0,
+    "acting": {
+     "ex": 1.0,
+     "anticip": 0.7,
+     "squash": 0.6,
+     "lag": 1.0,
+     "breath": 1.0,
+     "sway": 0.5,
+     "hop": 0
+    }
+   },
+   "woman": {
+    "hair": {
+     "style": "bob",
+     "colour": [
+      92,
+      64,
+      48
+     ]
+    },
+    "look": {
+     "shirt": [
+      240,
+      226,
+      226
+     ]
+    },
+    "torso": 0.85,
+    "acting": {
+     "ex": 1.0,
+     "anticip": 0.7,
+     "squash": 0.6,
+     "lag": 1.0,
+     "breath": 1.0,
+     "sway": 0.5,
+     "hop": 0
+    }
+   }
+  },
+  "cuts": {
+   "theme": "work",
+   "size": [
+    720,
+    1280
+   ],
+   "shots": [
+    {
+     "actor": "woman",
+     "t0": 0.0,
+     "t1": 1.0,
+     "focus": "body"
+    },
+    {
+     "actor": "man",
+     "t0": 1.0,
+     "t1": 2.5,
+     "focus": "upper"
+    },
+    {
+     "actor": "woman",
+     "t0": 2.5,
+     "t1": 3.4,
+     "focus": "hands",
+     "zoom": 0.75
+    },
+    {
+     "actor": "man",
+     "t0": 3.4,
+     "t1": 4.2,
+     "focus": "upper"
+    },
+    {
+     "actor": "woman",
+     "t0": 4.2,
+     "t1": 5.0,
+     "focus": "head",
+     "zoom": 0.8
+    }
+   ]
+  }
+ }
+}
