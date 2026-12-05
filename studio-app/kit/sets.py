@@ -169,6 +169,7 @@ def plain(W, H, gy):
     return Image.new("RGB", (W, H), (255, 255, 255))
 
 SETS = {"construction_sunset": ConstructionSunset, "plain": lambda W, H, gy: StaticSet(plain(W, H, gy))}
+SETS["key"] = lambda W, H, gy: StaticSet(Image.new("RGB", (W, H), (255, 0, 255)))   # flat chroma key: a second character's layer in a two-shot
 class BedroomEvening:
     """Warm evening bedroom: striped wall, window onto a dusk sky (clouds drift, curtains sway), unmade bed, bedside lamp that breathes,
     wall clock with a moving second hand, poster, plant, wooden floor and rug. Same interface as ConstructionSunset: frame(t, camx)."""

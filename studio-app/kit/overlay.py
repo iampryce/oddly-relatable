@@ -133,7 +133,7 @@ def draw(img, i):
             if THEME == "clutter": hb = HEAP[HEAP_ORDER[k_ % len(HEAP_ORDER)]]; itm(slot_xy(int(e["row"]), int(e["col"])), hb["kind"], hb["tint"], 0)
             else: block(d, slot_xy(int(e["row"]), int(e["col"])), fill=(214, 160, 100))
     ff = at(t); sh = Image.new("RGBA", (W, H), (0, 0, 0, 0)); sd = ImageDraw.Draw(sh); gy2 = T((0, ground))[1]
-    for fk in ("feetL", "feetR"):
+    for fk in (() if a.set == "key" else ("feetL", "feetR")):           # no foot shadow on a key layer (it would not key out)
         fx = T(ff[fk])[0]; sd.ellipse([fx - 34 * S, gy2 - 5 * S, fx + 34 * S, gy2 + 12 * S], fill=(30, 20, 30, 110))
     box = sh.getbbox()
     if box:                                                            # blur and lay only the patch around the feet
@@ -244,7 +244,7 @@ def logo_card(logo, brand, follow):
 
 dec = subprocess.Popen(["ffmpeg", "-v", "error", "-i", a.inp, "-vf", f"scale={W}:{H}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
 enc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(a.fps), "-i", "-",
-                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", a.out], stdin=subprocess.PIPE)
+                        *(["-c:v", "ffv1", "-pix_fmt", "bgr0"] if a.set == "key" else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]), a.out], stdin=subprocess.PIPE)   # key layers lossless: clean edges
 i = a.start      # the input may be a piece of the video that starts at this frame
 while True:
     buf = dec.stdout.read(W * H * 3)

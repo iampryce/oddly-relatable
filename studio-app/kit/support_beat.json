@@ -141,36 +141,39 @@
    ],
    "shots": [
     {
-     "actor": "woman",
+     "actors": [
+      "man",
+      "woman"
+     ],
+     "focus": "wide",
+     "x": [
+      0.3,
+      0.7
+     ],
+     "height": 0.4,
      "t0": 0.0,
-     "t1": 1.0,
-     "focus": "body"
-    },
-    {
-     "actor": "man",
-     "t0": 1.0,
-     "t1": 2.5,
-     "focus": "upper"
+     "t1": 2.5
     },
     {
      "actor": "woman",
      "t0": 2.5,
      "t1": 3.4,
-     "focus": "hands",
-     "zoom": 0.75
+     "focus": "upper",
+     "zoom": 0.7
     },
     {
-     "actor": "man",
+     "actors": [
+      "man",
+      "woman"
+     ],
+     "focus": "wide",
+     "x": [
+      0.3,
+      0.7
+     ],
+     "height": 0.4,
      "t0": 3.4,
-     "t1": 4.2,
-     "focus": "upper"
-    },
-    {
-     "actor": "woman",
-     "t0": 4.2,
-     "t1": 5.0,
-     "focus": "head",
-     "zoom": 0.8
+     "t1": 5.0
     }
    ]
   }

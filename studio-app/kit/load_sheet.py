@@ -15,7 +15,7 @@ Z, TW, TH = 1.7, 2048, 1900                                    # make_template.p
 VIEWS = ("front", "three_left", "side_left", "three_right", "down")
 W5 = (2048 - 24 * 6) // 5
 Y0 = 110 + int(250 * Z) + 120
-HAND_W, SHOE_W = 34, 44                                        # the master's hand and shoe widths (draw_master.Char cuts)
+HAND_W, SHOE_W = 28, 44                                        # hands a little under the master's 34 px so they do not hide what they hold
 
 
 def background(rgb):
