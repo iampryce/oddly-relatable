@@ -2,7 +2,7 @@
 import os
 import cv2,numpy as np,math
 from PIL import Image,ImageDraw,ImageChops
-INK=(18,18,22); SKIN=(253,253,254); K=4
+INK=(18,18,22); SKIN=tuple(int(v) for v in os.environ.get('FACE_SKIN','253,253,254').split(',')); K=4   # FACE_SKIN: the eyelid colour, the head's skin
 # per view (px in the cut head image, stub already removed): eyes (cx,cy,rx,ry), mouth (cx,cy,w,tilt deg), look = pupil shift direction (-1 left .. 1 right), mirror flag handled by the caller
 V=dict(
  front=dict(eyes=[(82,123,26,26),(158,124,26,26)],mouth=(115,178,70,0),look=0.0),
@@ -75,7 +75,11 @@ def head(view,emo,blink=False,path_dir='heads',variant=None):
         sp=eye_sprite(lid,pup).resize((int(2*rx*K*1.0*1.0)//1 or 1,int(2*ry*K)),Image.LANCZOS) if False else eye_sprite(lid,pup)
         sp=sp.resize((max(2,int(2*rx*1.06)),max(2,int(2*ry*1.06))),Image.LANCZOS); base.alpha_composite(sp,(int(cx*1-sp.width/2),int(cy-sp.height/2)))
         t,rz=e['brow']; bs=brow_sprite(t if i==0 else -t,rz); bs=bs.resize((max(4,int(2*rx*1.0)),max(4,int(30*rx/35.0))),Image.LANCZOS)
-        base.alpha_composite(bs,(int(cx-bs.width/2),int(cy-ry-16-rz*0.5-bs.height/2)))
+        bx,by=int(cx-bs.width/2),int(cy-ry-16-rz*0.5-bs.height/2)
+        if 'FACE_SKIN' in os.environ:   # a sheet character: brows only on bare skin, never painted over the hair
+            reg=np.array(base.crop((bx,by,bx+bs.width,by+bs.height)).convert('RGB')).astype(int); on=(np.abs(reg-np.array(SKIN)).sum(2)<45)
+            a=np.array(bs.split()[3]); a=np.where(on,a,0).astype(np.uint8); bs.putalpha(Image.fromarray(a))
+        base.alpha_composite(bs,(bx,by))
     if variant.get('glasses'):
         gd=ImageDraw.Draw(base)
         for cx,cy,rx,ry in cfg['eyes']: gd.ellipse([cx-rx-6,cy-ry-6,cx+rx+6,cy+ry+6],outline=INK+(255,),width=3)

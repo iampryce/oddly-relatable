@@ -148,15 +148,21 @@ def variant(look):
     """The shirt, cap and glasses settings for the drawing. The light cap is a recolour of the brown cap, so with a new
     hairstyle it is left out (it would turn brown hair grey)."""
     v = dict(look.get("look") or {})
-    if look.get("hair"):
+    if look.get("hair") or look.get("pack"):
         v.pop("cap", None)
+    if look.get("pack") and "shirt" not in v:                      # the sheet's body is bare skin: the torso takes the pack's skin colour
+        v["shirt"] = json.loads((KIT / "chars" / look["pack"] / "pack.json").read_text())["skin"]
     return v
 
 
 def appearance(actor, look, work, log):
     """The drawing settings of one character's look; a new hairstyle gets its own head sheet (make_heads.py)."""
     env = {}
-    if look.get("hair"):
+    if look.get("pack"):                                           # a character cut from its own model sheet (load_sheet.py)
+        pack = KIT / "chars" / look["pack"]
+        skin = json.loads((pack / "pack.json").read_text())["skin"]
+        env.update(HEADS=str(pack / "heads"), CHAR_PACK=str(pack), FACE_SKIN=",".join(str(c) for c in skin))
+    elif look.get("hair"):
         rgb = ",".join(str(c) for c in look["hair"]["colour"])
         heads = work / f"heads_{actor}_{look['hair']['style']}_{rgb.replace(',', '-')}"
         if not (heads / "down.png").is_file():

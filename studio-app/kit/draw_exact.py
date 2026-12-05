@@ -90,6 +90,8 @@ def render(c,p,S):
 if __name__=='__main__':
     import os; VARIANT=json.loads(os.environ.get('VARIANT','{}')); TORSO=float(os.environ.get('TORSO','1.0'))
     trk=json.load(open(sys.argv[1])); PLAN=json.load(open(sys.argv[8]))['plan'] if len(sys.argv)>8 else None; c=Char(sys.argv[2],sys.argv[3]); out=sys.argv[4]; a,b=int(sys.argv[5]),int(sys.argv[6]); S=float(sys.argv[7]) if len(sys.argv)>7 else 1.25
+    if os.environ.get('CHAR_PACK'):   # a character cut from its model sheet (load_sheet.py): its own hands and shoes; the heads come in through HEADS
+        pk=os.environ['CHAR_PACK']; c.hand={sd:Image.open(f'{pk}/hand_{sd}.png').convert('RGBA') for sd in 'LR'}; c.shoe={sd:Image.open(f'{pk}/shoe_{sd}.png').convert('RGBA') for sd in 'LR'}
     K_=float(os.environ.get('SCALE','1.0')); CX,CY=[float(v) for v in os.environ.get('CENTER','280,760').split(',')]
     if K_!=1.0:   # fit the whole walk and wall in the panel: scale every joint about a ground point, and the sprites with it
         keys=('head','neck','root','shL','shR','elL','elR','wrL','wrR','hpL','hpR','knL','knR','feetL','feetR')

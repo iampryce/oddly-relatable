@@ -119,14 +119,7 @@
     }
    },
    "woman": {
-    "look": {
-     "cap": "light",
-     "shirt": [
-      240,
-      214,
-      220
-     ]
-    },
+    "look": {},
     "torso": 0.85,
     "acting": {
      "ex": 1.0,
@@ -136,7 +129,8 @@
      "breath": 1.0,
      "sway": 0.5,
      "hop": 0
-    }
+    },
+    "pack": "woman_bun"
    }
   },
   "cuts": {
