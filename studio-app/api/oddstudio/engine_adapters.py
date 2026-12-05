@@ -9,7 +9,7 @@ import base64
 import mimetypes
 from pathlib import Path
 
-from .engines import Adapter, Capabilities, EngineRefused, Price, Terms, register
+from .engines import Adapter, Capabilities, EngineRefused, Estimate, Price, Request, Terms, estimate_cost, register
 
 ASPECTS_SEEDANCE = ("16:9", "9:16", "4:3", "3:4", "1:1", "21:9")
 
@@ -62,6 +62,141 @@ class WaveSpeedSeedance20Reference(Adapter):
                                  ctx.get("log") or print)
         return {"job_id": tm.get("request_id"), "output": out, "actual_usd": None, "seed": None, "provider_data": {
             "output_url": tm.get("output_url"), "seconds": tm.get("seconds")}}
+
+
+
+# ------------------------------------------------------------------ AI shots (keyframe image, then a clip from it)
+# Both checked 2026-12-05 against WaveSpeed's live model schemas and price quotes (owner, WaveSpeed MCP in the chat
+# session). Budgeted at LIST price (WaveSpeed shows about 5-10% off). Terms unknown: off until the owner names them in
+# ODD_ENGINES_ENABLED.
+ASPECTS_SEEDREAM = ("1:1", "1:2", "2:1", "1:3", "3:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9",
+                    "9:21", "21:9")
+ASPECTS_WAN3 = ("16:9", "9:16", "1:1", "4:3", "3:4")
+
+
+@register
+class WaveSpeedSeedream55Edit(Adapter):
+    """Seedream 5.5 edit on WaveSpeed: the KEYFRAME maker (one full-frame still from 1-10 reference images: the owner's
+    sheet, a previous keyframe). Live schema 2026-12-05: required prompt, images (array, max 10); optional aspect_ratio,
+    resolution 1k (default) | 1.5k | 2k | 3k, output_format png (default) | jpeg, background auto | transparent | opaque.
+    No seed field. Billed per image, not per second: duration_s is ignored (send 1).
+    Price: live quote 2 images, 9:16, 1k = $0.036 list ($0.0342 discounted). The split behind it (a $0.02 output fee plus
+    $0.008 per reference image) is from the web page and NOT verified for other counts; 1.5k is priced as 1k per the web
+    page; 2k and 3k are refused until their prices are confirmed."""
+    id = "wavespeed-seedream-5.5-edit"
+    provider = "wavespeed"
+    model = "bytedance/seedream-v5.5/edit"
+    label = "Seedream 5.5 edit: keyframe image (WaveSpeed)"
+    caps = Capabilities(modes=("reference",), max_refs=10, min_seconds=0, max_seconds=1, resolutions=("1k", "1.5k"),
+                        aspect_ratios=ASPECTS_SEEDREAM, audio_off=True, audio_on=False)
+    OUTPUT_FEE = 0.02          # per image (1k and 1.5k)
+    PER_REFERENCE = 0.008      # per input image (web page; the live quote confirms only the 2-image total)
+    price = Price(per_second={"1k": OUTPUT_FEE, "1.5k": OUTPUT_FEE},
+                  unit="per image: $0.02 output fee + $0.008 per reference image (list)",
+                  source="WaveSpeed live quote via the WaveSpeed MCP (2 images, 9:16, 1k = $0.036 list) + "
+                         "https://wavespeed.ai/models/bytedance/seedream-v5.5/edit",
+                  checked="2026-12-05",
+                  note="only the 2-reference 1k total is verified live; 2k/3k not offered until confirmed")
+    terms = Terms("unknown", note="ByteDance Seedream output terms via WaveSpeed not checked yet")
+    key_name, key_env = "wavespeed_api_key", "WAVESPEED_API_KEY"
+    implemented = True
+
+    def estimate(self, req):
+        n = len(req.references)
+        usd = round(self.OUTPUT_FEE + self.PER_REFERENCE * n, 4)
+        return Estimate(usd=usd, billed_seconds=0, rate=0.0, basis=f"1 image + {n} reference(s)", assumptions=[
+            f"{self.provider} {self.model}", f"1 image at {req.resolution}, {req.aspect_ratio}, {n} reference image(s)",
+            f"${self.OUTPUT_FEE:.3f} output fee + {n} x ${self.PER_REFERENCE:.3f} per reference (list; "
+            f"source {self.price.source}, checked {self.price.checked})", self.price.note])
+
+    def body(self, req, urls: list[str]) -> dict:
+        return {"prompt": req.prompt, "images": urls, "aspect_ratio": req.aspect_ratio, "resolution": req.resolution,
+                "output_format": "png"}
+
+    def submit(self, req, ctx):
+        from . import wavespeed
+        urls = [wavespeed.upload(Path(p)) for p in req.references]       # uploads are free (not generations)
+        est = self.estimate(req).usd
+        out = _out(ctx, req, "png")
+        data, tm = wavespeed.run(_db(ctx), self.model, self.body(req, urls), est, req.note or self.id, out,
+                                 ctx.get("log") or print)
+        return {"job_id": tm.get("request_id"), "output": out, "actual_usd": None, "seed": None, "provider_data": {
+            "output_url": tm.get("output_url"), "seconds": tm.get("seconds")}}
+
+
+@register
+class WaveSpeedWan30Image(Adapter):
+    """Wan 3.0 image-to-video on WaveSpeed: the CLIP maker. Live schema 2026-12-05: required image (first frame),
+    prompt; optional last_image (first+last frame control), resolution 480p | 720p (default) | 1080p, aspect_ratio
+    16:9 | 9:16 | 1:1 | 4:3 | 3:4, duration integer 2-30 (default 5; 1 is rejected by the API), enable_prompt_expansion
+    (default false), generate_audio (DEFAULT TRUE: we always send false), seed (-1 = random).
+    Modes: "image" = references [first frame]; "first_last" = references [first frame, last frame].
+    Price: live quote 5 s at 720p = $0.50 list ($0.45 discounted); $0.05 / $0.10 / $0.20 per second (480p/720p/1080p)."""
+    id = "wavespeed-wan-3.0-image"
+    provider = "wavespeed"
+    model = "alibaba/wan-3.0/image-to-video"
+    label = "Wan 3.0 image-to-video, first (+ last) frame, audio off (WaveSpeed)"
+    caps = Capabilities(modes=("image", "first_last"), max_refs=2, min_seconds=2, max_seconds=30,
+                        resolutions=("480p", "720p", "1080p"), aspect_ratios=ASPECTS_WAN3, audio_off=True, audio_on=False)
+    price = Price(per_second={"480p": 0.05, "720p": 0.10, "1080p": 0.20},
+                  unit="per output second, whole seconds, 2-30 s (list)",
+                  source="WaveSpeed live quote via the WaveSpeed MCP (5 s 720p = $0.50 list) + "
+                         "https://wavespeed.ai/models/alibaba/wan-3.0/image-to-video",
+                  checked="2026-12-05", minimum_seconds=2,
+                  note="WaveSpeed shows about 10% off ($0.45 for 5 s 720p); budgeted at list")
+    terms = Terms("unknown", note="Alibaba Wan output terms via WaveSpeed not checked yet")
+    key_name, key_env = "wavespeed_api_key", "WAVESPEED_API_KEY"
+    implemented = True
+
+    def extra_checks(self, req):
+        need = {"image": 1, "first_last": 2}.get(req.mode)
+        if need is not None and len(req.references) != need:
+            return [f"mode {req.mode!r} needs exactly {need} image(s) (first frame{', last frame' if need == 2 else ''}),"
+                    f" got {len(req.references)}"]
+        return []
+
+    def body(self, req, urls: list[str]) -> dict:
+        b = {"prompt": req.prompt, "image": urls[0], "resolution": req.resolution, "aspect_ratio": req.aspect_ratio,
+             "duration": int(req.duration_s), "generate_audio": False, "enable_prompt_expansion": False}
+        if req.mode == "first_last":
+            b["last_image"] = urls[1]
+        if req.seed is not None:
+            b["seed"] = int(req.seed)
+        return b
+
+    def submit(self, req, ctx):
+        from . import wavespeed
+        urls = [wavespeed.upload(Path(p)) for p in req.references]       # uploads are free (not generations)
+        est = round(self.price.per_second[req.resolution] * self.billed_seconds(req), 4)
+        out = _out(ctx, req)
+        data, tm = wavespeed.run(_db(ctx), self.model, self.body(req, urls), est, req.note or self.id, out,
+                                 ctx.get("log") or print)
+        return {"job_id": tm.get("request_id"), "output": out, "actual_usd": None, "seed": req.seed, "provider_data": {
+            "output_url": tm.get("output_url"), "seconds": tm.get("seconds")}}
+
+
+KEYFRAME_ENGINE, CLIP_ENGINE = WaveSpeedSeedream55Edit.id, WaveSpeedWan30Image.id
+
+
+def estimate_beat(seconds: int, resolution: str = "720p", aspect_ratio: str = "9:16", keyframe_refs: int | None = None,
+                  keyframe_resolution: str = "1k", last_frame: bool = False) -> dict:
+    """Price of ONE beat of an AI shot list, before anything exists (free; never calls a provider).
+    keyframe_refs=None: the keyframe already exists (an accepted one is reused, $0); otherwise a new keyframe is made from
+    that many reference images. The clip is `seconds` long from the keyframe (plus a last frame when last_frame).
+    Returns {"usd", "lines": [{"what", "usd", "text"}], "text"}; refusals (bad duration, tier, aspect) raise EngineRefused."""
+    lines = []
+    if keyframe_refs is not None:
+        kf = Request(engine=KEYFRAME_ENGINE, mode="reference", prompt="", duration_s=1, resolution=keyframe_resolution,
+                     aspect_ratio=aspect_ratio, references=[f"ref{i + 1}" for i in range(int(keyframe_refs))])
+        e = estimate_cost(kf, check_files=False)
+        lines.append({"what": "keyframe", "usd": e.usd, "text": e.text()})
+    clip = Request(engine=CLIP_ENGINE, mode="first_last" if last_frame else "image", prompt="", duration_s=int(seconds),
+                   resolution=resolution, aspect_ratio=aspect_ratio,
+                   references=["first", "last"] if last_frame else ["first"])
+    e = estimate_cost(clip, check_files=False)
+    lines.append({"what": "clip", "usd": e.usd, "text": e.text()})
+    usd = round(sum(x["usd"] for x in lines), 4)
+    return {"usd": usd, "lines": lines, "text": f"${usd:.3f}: " + " + ".join(f"{x['what']} ${x['usd']:.3f}" for x in lines)}
 
 
 @register

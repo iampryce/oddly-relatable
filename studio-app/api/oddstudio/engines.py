@@ -97,8 +97,11 @@ class Estimate:
     billed_seconds: int
     rate: float
     assumptions: list
+    basis: str = ""                  # set by a price hook not billed per second (e.g. "1 image + 2 references")
 
     def text(self) -> str:
+        if self.basis:                   # small per-image prices: 3 decimals ($0.036, not $0.04)
+            return f"${self.usd:.3f} ({self.basis}); " + "; ".join(self.assumptions)
         return f"${self.usd:.2f} ({self.billed_seconds} s x ${self.rate:.4f}/s); " + "; ".join(self.assumptions)
 
 
@@ -129,6 +132,14 @@ class Adapter:
 
     def billed_seconds(self, req: Request) -> int:
         return max(req.duration_s, self.price.minimum_seconds if self.price else 0)
+
+    def extra_checks(self, req: Request) -> list:
+        """Optional: problems the declared capabilities cannot express (e.g. how many images a mode needs). Default none."""
+        return []
+
+    def estimate(self, req: Request) -> "Estimate | None":
+        """Optional price hook for engines not billed per output second (e.g. per image). None = the per-second table."""
+        return None
 
     def submit(self, req: Request, ctx: dict) -> dict:
         """Run the paid call. Returns {"job_id", "output", "actual_usd", "seed", ...}. Only called by generate()."""
@@ -177,7 +188,7 @@ def enabled(adapter: Adapter) -> tuple[bool, str]:
 
 
 # ------------------------------------------------------------------ capability check and estimate
-def validate(adapter: Adapter, req: Request) -> None:
+def validate(adapter: Adapter, req: Request, check_files: bool = True) -> None:
     c = adapter.caps
     problems = []
     if req.mode not in c.modes:
@@ -199,17 +210,24 @@ def validate(adapter: Adapter, req: Request) -> None:
         problems.append("audio requested but the engine cannot generate it")
     if not req.audio and not c.audio_off:
         problems.append("the engine cannot switch audio off")
-    for p in req.references:
+    for p in req.references if check_files else ():
         if not Path(p).is_file():
             problems.append(f"reference not found: {p}")
+    problems += list(adapter.extra_checks(req))
     if problems:
         raise EngineRefused(f"{adapter.id}: " + "; ".join(problems))
 
 
-def estimate_cost(req: Request, adapter: Adapter | None = None) -> Estimate:
-    """Price of the request from the adapter's declared table. Free: never calls a provider."""
+def estimate_cost(req: Request, adapter: Adapter | None = None, check_files: bool = True) -> Estimate:
+    """Price of the request from the adapter's declared table (or its own price hook). Free: never calls a provider.
+    check_files=False prices a plan whose reference images are not downloaded yet (only their count matters)."""
     a = adapter or get(req.engine)
-    validate(a, req)
+    validate(a, req, check_files)
+    custom = a.estimate(req)
+    if custom is not None:
+        if a.terms.commercial != "yes":
+            custom.assumptions.append(f"commercial-use terms: {a.terms.commercial}")
+        return custom
     if a.price is None or req.resolution not in a.price.per_second:
         raise EngineRefused(f"{a.id}: no price for {req.resolution}")
     rate = float(a.price.per_second[req.resolution])
