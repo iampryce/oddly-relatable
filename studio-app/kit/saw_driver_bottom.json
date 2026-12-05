@@ -1,0 +1,95 @@
+{
+ "schema_version": 1,
+ "title": "Saw driver (alone)",
+ "idea": "Test of the cut-based build: a woman braces a board while a man drives one screw; the board shifts, she steadies it, they share a look.",
+ "set": "plain",
+ "characters": {
+  "man": {
+   "name": "builder"
+  }
+ },
+ "panels": [
+  {
+   "id": "shop",
+   "label": "",
+   "cast": [
+    "man"
+   ],
+   "scene": {
+    "start_x": 0.0
+   },
+   "camera": {
+    "zoom": 1.0
+   }
+  }
+ ],
+ "beats": [
+  {
+   "beat": 1,
+   "seconds": 5,
+   "steps": {
+    "shop": [
+     {
+      "who": "man",
+      "action": "idle",
+      "emotion": "frustrated",
+      "seconds": 0.3,
+      "face": "right"
+     },
+     {
+      "who": "man",
+      "action": "saw_rough",
+      "emotion": "frustrated",
+      "seconds": 3.2
+     },
+     {
+      "who": "man",
+      "action": "shake_hand",
+      "emotion": "tired",
+      "seconds": 1.5
+     }
+    ]
+   }
+  }
+ ],
+ "kit": {
+  "master": "char_master_flatcap_s72.png",
+  "actors": {
+   "man": {
+    "look": {
+     "shirt": [
+      255,
+      255,
+      255
+     ]
+    },
+    "torso": 1.0,
+    "acting": {
+     "ex": 1.0,
+     "anticip": 0.7,
+     "squash": 0.6,
+     "lag": 1.0,
+     "breath": 1.0,
+     "sway": 0.5,
+     "hop": 0
+    }
+   }
+  },
+  "cuts": {
+   "theme": "work",
+   "size": [
+    720,
+    720
+   ],
+   "shots": [
+    {
+     "actor": "man",
+     "t0": 0.0,
+     "t1": 5,
+     "focus": "body",
+     "zoom": 0.8
+    }
+   ]
+  }
+ }
+}

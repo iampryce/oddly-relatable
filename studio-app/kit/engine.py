@@ -354,4 +354,37 @@ def a_glance(tl,t0,d,tgt,em,A):
     """a small turn of the head toward the other person, a nod, held"""
     tl.P(t0, t0+0.3*d, ny=-18*sgn((tgt or {}).get('side', 1)), np=4, bend=0)
     tl.osc('np', t0+0.35*d, t0+0.8*d, 4, 6*A, 1.6)
+@action('saw',3.0,1.2)
+def a_saw(tl,t0,d,tgt,em,A):
+    """hand saw through a plank on a sawhorse: the left hand presses the plank, the right arm pushes and pulls in long
+    strokes (anticipation: a pull back first), the body rocks with each stroke, the head stays on the cut line"""
+    tl.P(t0, t0+0.25, yaw=90); tl.yaw = 90                            # side view: the strokes read left-right on screen
+    tl.ev(t0, type='tool_in_hand', tool='saw')
+    tl.P(t0, t0+0.2*d, aL=38, eL=58, aoL=-4, gL=1, aR=30, eR=95, aoR=-2, gR=1, bend=18, np=22, swing=0)   # set up + pull back
+    hz = 1.3
+    tl.osc('aR', t0+0.2*d, t0+0.9*d, 48, 24*A, hz)                   # the stroke: shoulder swings forward and back
+    tl.osc('eR', t0+0.2*d, t0+0.9*d, 55, -38*A, hz)                  # elbow opens on the push, closes on the pull
+    tl.osc('bend', t0+0.2*d, t0+0.9*d, 20, 6*A, hz, 0.6)             # the body rocks a beat behind the arm (overlap)
+    tl.osc('sway', t0+0.2*d, t0+0.9*d, 0, 1.5*A, hz, 0.6)
+    tl.P(t0+0.9*d, t0+d, aR=30, eR=40, bend=8, np=14)                  # the piece drops: the saw comes up and away
+@action('saw_rough',3.0,1.2)
+def a_saw_rough(tl,t0,d,tgt,em,A):
+    """sawing alone with a knee on the plank: short, uneven, effortful strokes; the plank jumps and he wobbles"""
+    tl.P(t0, t0+0.25, yaw=90); tl.yaw = 90
+    tl.ev(t0, type='tool_in_hand', tool='saw')
+    tl.P(t0, t0+0.2*d, aL=30, eL=40, gL=1, aR=36, eR=80, gR=1, bend=24, np=24, **crouch(14), swing=0)
+    tl.osc('aR', t0+0.2*d, t0+0.55*d, 46, 16*A, 2.2)                  # short choppy strokes
+    tl.osc('eR', t0+0.2*d, t0+0.55*d, 56, -28*A, 2.2)
+    tl.ev(t0+0.55*d, type='wobble', dur=0.6, amp=7.0)                  # the plank jumps
+    tl.P(t0+0.55*d, t0+0.65*d, sway=-4, bend=12, np=12, aL=50, eL=20)   # he wobbles, the free arm flies out for balance
+    tl.P(t0+0.65*d, t0+0.8*d, sway=0, bend=20, np=22, aL=30, eL=40)
+    tl.osc('aR', t0+0.8*d, t0+d, 44, 7*A, 2.4)
+@action('shake_hand',1.2,0.6,'camera')
+def a_shake_hand(tl,t0,d,tgt,em,A):
+    """drops the tool and shakes the sore right hand, shoulders sagging"""
+    tl.ev(t0, type='tool_off', tool='saw')
+    tl.P(t0, t0+0.2*d, aR=40, eR=70, bend=4, np=6, shL=-.02, shR=-.02)
+    tl.osc('wR', t0+0.2*d, t0+0.8*d, 0, 22*A, 5.0)
+    tl.osc('eR', t0+0.2*d, t0+0.8*d, 70, 10*A, 5.0, 1.0)
+    tl.P(t0+0.8*d, t0+d, aR=12, eR=20, shL=-.03, shR=-.03, np=10)
 def default_dur(name): return DEF.get(name,(1.5,0.5,'target'))[0]
