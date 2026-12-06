@@ -441,6 +441,8 @@ def _adopt_render(db, s: ExplainerShort):
 
 # ---------------------------------------------------------------- music on a short
 def _recent_track_ids(db, exclude_short: int | None = None) -> list[int]:
+    # short_id below 0 is an AI shots run id (the negative run id): it counts here as its own "short" for the no-repeat
+    # rule, and anything that looks up short_id in explainer_shorts must skip negative ids.
     rows = db.query(MusicUsage).order_by(MusicUsage.used_at.desc()).limit(50).all()
     out, seen = [], set()
     for u in rows:

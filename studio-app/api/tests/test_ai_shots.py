@@ -298,6 +298,31 @@ class RunTests(unittest.TestCase):
         v = self.get(rid)
         self.assertEqual((v["status"], v["steps"][0]["status"]), ("keyframes_ready", "done"))
 
+    def test_approval_changed_while_a_job_runs_stops_the_next_send(self):
+        run = self.create(stack_list())
+        rid = run["id"]
+        self.c.post(f"/api/ai-shots/runs/{rid}/approve", json={"usd": run["estimate_usd"]})
+        from oddstudio.db import new_session
+        from oddstudio.models import AiShotRun
+        real = self.fake_run
+
+        def revoke_after_first(endpoint, body, out):          # the approval is withdrawn in the database mid-job
+            r = real(endpoint, body, out)
+            with new_session() as s:
+                row = s.get(AiShotRun, rid)
+                row.approved_at, row.approved_usd = None, None
+                s.commit()
+            return r
+        from oddstudio import wavespeed
+        wavespeed.set_test_run(revoke_after_first)
+        self.assertEqual(self.c.post(f"/api/ai-shots/runs/{rid}/start").status_code, 200)
+        self.env.run_jobs()
+        self.assertEqual(len(self.calls), 1)                  # the second paid keyframe was never sent
+        v = self.get(rid)
+        self.assertEqual(v["status"], "failed")
+        self.assertIn("approve the price first", v["error"])
+        self.assertIn("not sent", v["error"])
+
     def test_failed_clip_is_not_retried_by_itself(self):
         sl = single_list(); sl["shots"][0]["panels"][0] = panel(2)
         run = self.approve_and_start(sl)

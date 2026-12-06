@@ -221,6 +221,10 @@ def do_step(ctx: Ctx, run, step, folder: Path) -> None:
         step.prediction_id, step.status = str(task_id), "submitted"
         ctx.db.commit()
 
+    ctx.db.refresh(run)                                                        # a fresh read: the approval may have changed while this job ran
+    why = approval_problem(run)
+    if why:                                                                    # also covers every retry send (same path)
+        raise Stop(f"{label}: not sent, {why}")
     try:
         rec = E.generate(req, ctx={"db": ctx.db, "out": out, "log": ctx.log, "accepted": accepted, "max_bytes": limit})
     except E.EngineRefused as e:                                               # nothing was sent
@@ -448,6 +452,8 @@ def ai_shots_export(ctx: Ctx) -> dict:
     if track:
         # music_usage.short_id holds Explainer Short ids; an AI shots run is stored as its NEGATIVE id so the two never
         # collide, and the no-repeat rule (last 5 uses) still sees the track
+        # short_id below 0 is an AI shots run id (the negative run id), not an Explainer Short: anything that looks up
+        # short_id in explainer_shorts must skip negative ids.
         ctx.db.add(MusicUsage(track_id=track.id, short_id=-run.id, offset=run.music_offset, used_at=now(), platform_ids={}))
     ctx.db.commit()
     return {"run_id": run.id, "final_key": run.final_key, "thumbnail_key": run.thumbnail_key,
