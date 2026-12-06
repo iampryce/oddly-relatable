@@ -85,6 +85,33 @@ class SchemaAndPriceTests(unittest.TestCase):
         uneven = alist([apanel(anim(3)), apanel(anim(4))])
         self.assertTrue(any("same clip seconds" in f for f in self.flags(uneven)))
 
+    def test_a_base_prompt_must_be_neutral(self):
+        from oddstudio import ai_shots as A
+        def with_prompt(prompt, an=None):
+            sl = alist([apanel(an or two_variants())], layout="single")
+            sl["shots"][0]["panels"][0]["keyframe"]["prompt"] = prompt
+            return sl
+        self.assertEqual(self.flags(with_prompt("one scene, same characters, neutral face, arms at sides")), [])
+        got = self.flags(with_prompt("He is Smiling with sweat on his forehead, raised eyebrows"))
+        self.assertEqual(len(got), 1, got)
+        for word in ("'smiling'", "'sweat'", "'eyebrows'", "must be neutral", "Move expression words into a variant"):
+            self.assertIn(word, got[0])
+        self.assertTrue(got[0].startswith("shots[0].panels[0].keyframe.prompt: "))
+        self.assertEqual(A.expression_words("a frowning man, frown again, SAD"), ["frowning", "frown", "sad"])
+        self.assertEqual(A.expression_words("a happyish bedroom, assad street, tearoom"), [])       # whole words only
+        # the prompt is never edited, and variants (and clip panels) are free to say anything
+        sl = with_prompt("neutral stance", anim(4, [variant("a", "same frame, big smile, sweat drops, arms raised")],
+                                                [{"t": 1, "variant": "a"}]))
+        self.assertEqual(self.flags(sl), [])
+        self.assertEqual(sl["shots"][0]["panels"][0]["keyframe"]["prompt"], "neutral stance")
+        clip = single_clip = {"version": 1, "title": "t", "layout": "single", "seconds_per_clip_max": 5, "music": {"track_id": None},
+                              "end_card": {"style": "channel"},
+                              "shots": [{"id": "b", "caption": "", "panels": [panel(2)]}]}
+        clip["shots"][0]["panels"][0]["keyframe"]["prompt"] = "he smiles"
+        self.assertEqual(self.flags(single_clip), [])
+        reused = alist([{"keyframe": {"reuse_url": "https://cdn.test/a.png"}, "animation": anim(3)}], layout="single")
+        self.assertEqual(self.flags(reused), [])                                                    # no prompt to judge
+
     def test_prices_variants_are_their_own_line(self):
         from oddstudio import ai_shots as A
         sl = alist([apanel(two_variants())], layout="single")
@@ -306,11 +333,15 @@ class RunTests(unittest.TestCase):
         self.assertIn("face variant", price["text"])
         self.assertEqual(self.c.post(f"/api/ai-shots/runs/{rid}/steps/{base['id']}/retry", json={"usd": 0.036}).status_code, 409)
         n = len(self.calls)
-        r = self.c.post(f"/api/ai-shots/runs/{rid}/steps/{base['id']}/retry", json={"usd": 0.064, "prompt": "flatter brows"})
+        no = self.c.post(f"/api/ai-shots/runs/{rid}/steps/{base['id']}/retry", json={"usd": 0.064, "prompt": "he is smiling"})
+        self.assertEqual(no.status_code, 422)                                           # a new base prompt is held to the rule too
+        self.assertIn("must be neutral", no.json()["detail"])
+        self.assertEqual((len(self.calls), self.get(rid)["status"]), (n, "keyframes_ready"))
+        r = self.c.post(f"/api/ai-shots/runs/{rid}/steps/{base['id']}/retry", json={"usd": 0.064, "prompt": "flatter stance"})
         self.assertEqual(r.status_code, 200, r.text)
         self.env.run_jobs()
         self.assertEqual(len(self.calls), n + 2)                                        # the base, then its variant
-        self.assertEqual(self.calls[n][1]["prompt"], "flatter brows")
+        self.assertEqual(self.calls[n][1]["prompt"], "flatter stance")
         self.assertEqual(self.get(rid)["status"], "keyframes_ready")                    # back to waiting for Continue
         # a variant alone is its own price
         var = [s for s in self.get(rid)["steps"] if s["kind"] == "variant"][0]

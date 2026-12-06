@@ -15,6 +15,9 @@ Shot list v1
    The base picture is the panel's keyframe held; each variant is a whole-picture edit of that base (kind "variant"
    step, made after its base); the timeline hard-cuts between them. An empty variants/timeline is a still shot (the base
    held, with the optional push-in). Not allowed on a stacked keyframe (flag). Both panels of a shot are equally long.
+   Neutral base rule: the prompt of an animation panel's base picture must not mention expression (smile, sweat, angry,
+   eyebrows, ...): that is a flag the author sees, never an automatic edit. Variants change only the face, its
+   expression elements and optionally the pose.
    "music": {"track_id": null}, "end_card": {"style": "channel" | "none"}}
 Rules: panels = 1 for single, 2 for stack2, exactly 1 (the combined prompt) when stacked_keyframe (stack2 only);
 references 1-10 (none when reuse_url is given: the keyframe is reused, $0); keyframe resolution 1k or 1.5k; clip
@@ -46,6 +49,33 @@ VARIANT = {"id", "prompt", "reference_urls"}
 TIMELINE = {"t", "variant"}
 MAX_VARIANTS = 12
 STILL_SECONDS = 3
+# House rule: the base picture of an animation panel is neutral. Anything expression-related belongs to a variant (which
+# may change the face, its expression elements and the pose). Whole words, any case; the author is told, nothing is edited.
+EXPRESSION_WORDS = (
+    "smile", "smiles", "smiling", "smiley", "grin", "grinning", "smirk", "smirking", "frown", "frowning", "scowl",
+    "scowling", "laugh", "laughs", "laughing", "giggle", "giggling", "cry", "cries", "crying", "tear", "tears", "sob",
+    "sobbing", "sweat", "sweats", "sweating", "sweaty", "blush", "blushing", "angry", "anger", "furious", "mad", "sad",
+    "sadness", "happy", "happiness", "joy", "joyful", "glad", "excited", "surprised", "surprise", "shocked", "shock",
+    "worried", "worry", "anxious", "nervous", "scared", "afraid", "fear", "fearful", "terrified", "annoyed", "irritated",
+    "disgusted", "disgust", "embarrassed", "proud", "confused", "puzzled", "shy", "wink", "winking", "squint",
+    "squinting", "grimace", "grimacing", "pout", "pouting", "gasp", "gasping", "expression", "expressions",
+    "expressive", "emotion", "emotions", "emotional", "eyebrow", "eyebrows", "furrowed", "open-mouthed")
+_EXPR = re.compile(r"(?<![A-Za-z])(" + "|".join(sorted(EXPRESSION_WORDS, key=len, reverse=True)) + r")(?![A-Za-z])", re.I)
+
+
+def expression_words(prompt) -> list[str]:
+    """The expression words in a base prompt (in order, once each), so the author can move them into a variant."""
+    seen: list[str] = []
+    for m in _EXPR.finditer(prompt or ""):
+        w = m.group(1).lower()
+        if w not in seen:
+            seen.append(w)
+    return seen
+
+
+def neutral_base_message(words: list[str]) -> str:
+    return ("the base picture must be neutral: its prompt mentions " + ", ".join(repr(w) for w in words) +
+            ". Move expression words into a variant (a variant may change the face, its expression and the pose)")
 MUSIC = {"track_id"}
 END_CARD = {"style"}
 URL = re.compile(r"^https://[A-Za-z0-9.-]+(:\d+)?/\S*$")
@@ -223,6 +253,7 @@ def validate(shot_list) -> list[dict]:
                 continue
             _unknown(flags, p, PANEL, pw)
             kf, cl = p.get("keyframe"), p.get("clip")
+            animated = p.get("animation") is not None and cl is None
             if not isinstance(kf, dict):
                 _flag(flags, f"{pw}.keyframe", "the keyframe is missing")
             else:
@@ -238,6 +269,8 @@ def validate(shot_list) -> list[dict]:
                 else:
                     if not isinstance(kf.get("prompt"), str) or not kf.get("prompt", "").strip():
                         _flag(flags, f"{pw}.keyframe.prompt", "the keyframe prompt is missing")
+                    elif animated and expression_words(kf["prompt"]):
+                        _flag(flags, f"{pw}.keyframe.prompt", neutral_base_message(expression_words(kf["prompt"])))
                     if not isinstance(refs, list) or not 1 <= len(refs) <= MAX_REFS:
                         _flag(flags, f"{pw}.keyframe.reference_urls", f"give 1 to {MAX_REFS} reference pictures")
                     else:

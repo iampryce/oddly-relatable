@@ -261,6 +261,13 @@ def retry(rid: int, sid: int, body: RetryIn, db: Session = Depends(get_db)):
     why = _retry_rule(r, s)
     if why:
         raise HTTPException(409, why)
+    if s.kind == "keyframe" and body.prompt and body.prompt.strip():     # the neutral-base rule holds for a new prompt too
+        shot = next((x for x in r.shot_list["shots"] if x["id"] == s.shot_id), {})
+        panels = shot.get("panels") or []
+        panel = panels[s.panel] if 0 <= s.panel < len(panels) else {}
+        words = A.expression_words(body.prompt) if panel.get("animation") is not None else []
+        if words:
+            raise HTTPException(422, A.neutral_base_message(words)[0].upper() + A.neutral_base_message(words)[1:])
     price = _retry_usd(db, r, s)
     if abs(round(body.usd, 4) - price) > 1e-6:
         raise HTTPException(409, f"the price is ${price:.3f}, not ${body.usd:.3f}: approve the shown price")
