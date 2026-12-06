@@ -279,6 +279,12 @@ def thumbnail(scene: dict, t: float, hook: str) -> cairo.ImageSurface:
     s = frame(scene, t)
     if not hook:
         return s
+    return draw_hook(s, hook)
+
+
+def draw_hook(s: cairo.ImageSurface, hook: str) -> cairo.ImageSurface:
+    """The thumbnail's hook line in a big white box across the upper third, drawn onto any surface (a code-engine frame
+    or a frame taken from a video). Returns the same surface."""
     W, H = s.get_width(), s.get_height()
     c = cairo.Context(s)
     c.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
