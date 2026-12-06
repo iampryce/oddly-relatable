@@ -19,10 +19,10 @@ from pathlib import Path
 
 from . import ai_shots as A
 from . import engines as E
+from .ai_shots_ffmpeg import (FPS, H, PANEL_H, W, _cover, _encode_args, _ff, _ffrun, animation_segment,  # noqa: F401
+                              duration)
 from .tasks import Ctx, task
 
-W, H, FPS = 1080, 1920, 24
-PANEL_H = H // 2
 MAX_IMAGE_BYTES = 30 * 1024 * 1024
 MAX_VIDEO_BYTES = 300 * 1024 * 1024
 END_CARD_S = 2.0
@@ -80,23 +80,6 @@ def fetch(url: str, dst: Path, kind: str) -> Path:
     return dst
 
 
-def _ff(name: str = "ffmpeg") -> str:
-    from .code_engine.music import _ff as ff
-    return ff(name)
-
-
-def _ffrun(args: list) -> None:
-    r = subprocess.run([_ff(), "-v", "error", "-y", *args], capture_output=True, text=True)
-    if r.returncode != 0:
-        raise RuntimeError("ffmpeg failed: " + r.stderr[-1500:])
-
-
-def duration(path: Path) -> float:
-    r = subprocess.run([_ff("ffprobe"), "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
-                       capture_output=True, text=True, check=True)
-    return float(r.stdout.strip())
-
-
 # ---------------------------------------------------------------- run state
 def steps_of(db, run, kind: str | None = None) -> list:
     from .models import AiShotStep
@@ -135,6 +118,8 @@ def approval_problem(run) -> str | None:
 
 def _file_name(step) -> str:
     where = "stacked" if step.panel < 0 else f"p{step.panel}"
+    if step.kind == "variant":                       # the variant's id is part of the name: one file per variant
+        return f"{step.shot_id}-{where}-variant-{(step.request or {}).get('variant_id', step.id)}.png"
     return f"{step.shot_id}-{where}-{step.kind}{'.png' if step.kind == 'keyframe' else '.mp4'}"
 
 
@@ -156,7 +141,7 @@ def _keyframe_for(db, run, clip) -> object:
 
 def _keep(ctx: Ctx, run, step, out: Path, folder: Path) -> None:
     from .storage import storage
-    kind = "image" if step.kind == "keyframe" else "video"
+    kind = "video" if step.kind == "clip" else "image"
     if not looks_like(out, kind):
         step.status, step.error = "failed", f"WaveSpeed's result is not a {kind}"
         ctx.db.commit()
@@ -172,11 +157,12 @@ def do_step(ctx: Ctx, run, step, folder: Path) -> None:
     from . import wavespeed
     if step.status in ("done", "reused"):
         return
-    label = f"shot {step.shot_id}" + ("" if step.panel < 0 else f" panel {step.panel + 1}")
+    label = f"shot {step.shot_id}" + ("" if step.panel < 0 else f" panel {step.panel + 1}") + \
+        (f" variant {(step.request or {}).get('variant_id')}" if step.kind == "variant" else "")
     if step.status == "failed":
         raise Stop(f"{label} {step.kind} failed: {step.error[:200]}. Retry it (${step.estimated_usd:.2f}) or edit it")
     out = folder / _file_name(step)
-    limit = MAX_IMAGE_BYTES if step.kind == "keyframe" else MAX_VIDEO_BYTES
+    limit = MAX_VIDEO_BYTES if step.kind == "clip" else MAX_IMAGE_BYTES
     if step.status == "submitted" and step.prediction_id:                      # sent before: poll it, never resubmit
         try:
             data, tm = wavespeed.resume(step.prediction_id, out, ctx.log, max_bytes=limit)
@@ -205,6 +191,18 @@ def do_step(ctx: Ctx, run, step, folder: Path) -> None:
         req = E.Request(engine=step.engine, mode="reference", prompt=step.prompt, duration_s=1,
                         resolution=req_data.get("resolution", "1k"), aspect_ratio=req_data["aspect_ratio"],
                         references=[str(p) for p in refs], approve=True, note=f"ai shots run {run.id} {label} keyframe")
+    elif step.kind == "variant":                                               # an edit of this panel's base picture
+        kf = _keyframe_for(ctx.db, run, step)
+        if kf.status not in ("done", "reused"):
+            raise Stop(f"{label}: its base picture is not ready")
+        refs.append(local_copy(kf, folder))
+        for i, u in enumerate(req_data.get("reference_urls") or []):
+            refs.append(fetch(u, folder / "refs" / f"{step.shot_id}-{step.panel}-{req_data['variant_id']}-{i}"
+                                         f"{Path(u.split('?')[0]).suffix or '.png'}", "image"))
+        req = E.Request(engine=step.engine, mode="reference", prompt=step.prompt, duration_s=1,
+                        resolution=req_data.get("resolution", "1k"), aspect_ratio=req_data["aspect_ratio"],
+                        references=[str(p) for p in refs], approve=True,
+                        note=f"ai shots run {run.id} {label} face variant {req_data['variant_id']}")
     else:
         kf = _keyframe_for(ctx.db, run, step)
         if kf.status not in ("done", "reused"):
@@ -239,8 +237,13 @@ def do_step(ctx: Ctx, run, step, folder: Path) -> None:
     _keep(ctx, run, step, out, folder)
 
 
+def _picture_steps(db, run) -> list:
+    """Every picture of the run in plan order: a panel's base first, then its face variants."""
+    return [s for s in steps_of(db, run) if s.kind in ("keyframe", "variant")]
+
+
 def _phase(ctx: Ctx, run, kind: str, folder: Path) -> None:
-    steps = steps_of(ctx.db, run, kind)
+    steps = _picture_steps(ctx.db, run) if kind == "keyframe" else steps_of(ctx.db, run, kind)
     off = A.engines_off([{"engine": s.engine, "kind": s.kind, "request": s.request} for s in steps
                          if s.status not in ("done", "reused")])
     if off:
@@ -276,15 +279,6 @@ def caption_fits(text: str) -> bool:
     return label_box(c, text, W, H, "bottom")[2] <= W - 40
 
 
-def _cover(w: int, h: int) -> str:
-    return (f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps={FPS},format=yuv420p")
-
-
-def _encode_args(out: Path, seconds: float) -> list:
-    return ["-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-r", str(FPS), "-pix_fmt", "yuv420p",
-            "-t", f"{seconds:.3f}", str(out)]
-
-
 def shot_segment(clips: list[Path], seconds: float, caption: Path | None, out: Path) -> Path:
     """One shot: a single 9:16 clip (or a stacked keyframe's clip) covering 1080x1920, or two panel clips covering
     1080x960 each and stacked; held on the last frame if a clip is short, cut to the shot's length, caption on top."""
@@ -313,17 +307,35 @@ def end_card_segment(lines: list, out: Path, folder: Path) -> Path:
     return out
 
 
+def panel_video(ctx: Ctx, run, shot: dict, j: int, folder: Path, size: tuple[int, int]) -> tuple[Path, float]:
+    """One panel's video and its length: the clip's file, or (limited animation) the base held with the variant cuts."""
+    p = shot["panels"][j]
+    key = -1 if shot.get("stacked_keyframe") else j
+    if p.get("animation") is None:
+        clip = next(c for c in steps_of(ctx.db, run, "clip") if c.shot_id == shot["id"] and c.panel == key)
+        return local_copy(clip, folder), float(p["clip"].get("seconds", 5))
+    an = p["animation"]
+    seconds = float(an.get("seconds", A.STILL_SECONDS))
+    base = next(s for s in steps_of(ctx.db, run, "keyframe") if s.shot_id == shot["id"] and s.panel == key)
+    pics = {(v.request or {}).get("variant_id"): local_copy(v, folder)
+            for v in steps_of(ctx.db, run, "variant") if v.shot_id == shot["id"] and v.panel == key}
+    out = folder / f"{shot['id']}-p{key}-animation.mp4"
+    animation_segment(local_copy(base, folder), pics, an.get("timeline") or [], seconds, size,
+                      bool(an.get("push_in")), out)
+    return out, seconds
+
+
 def assemble(ctx: Ctx, run, folder: Path) -> dict:
     """The silent preview: every shot in order, captions burned in, the channel's end card last."""
     from .code_engine import channels as CH
     from .models import Channel
     sl = run.shot_list
-    clips = steps_of(ctx.db, run, "clip")
     segs, starts, t = [], [], 0.0
     for shot in sl["shots"]:
-        mine = sorted((c for c in clips if c.shot_id == shot["id"]), key=lambda c: c.panel)
-        files = [local_copy(c, folder) for c in mine]
-        seconds = float(mine[0].request["seconds"])
+        n = len(shot["panels"])
+        size = (W, PANEL_H) if (n == 2) else (W, H)
+        made = [panel_video(ctx, run, shot, j, folder, size) for j in range(n)]
+        files, seconds = [m[0] for m in made], made[0][1]
         cap = None
         if (shot.get("caption") or "").strip():
             cap = caption_png(shot["caption"].strip(), folder / f"{shot['id']}-caption.png")
@@ -380,7 +392,7 @@ def ai_shots_render(ctx: Ctx) -> dict:
             raise Stop(f"unknown phase {phase!r}")
         if run.continued_at is None:
             raise Stop("the pictures are waiting for your Continue")
-        if any(s.status not in ("done", "reused") for s in steps_of(ctx.db, run, "keyframe")):
+        if any(s.status not in ("done", "reused") for s in _picture_steps(ctx.db, run)):
             raise Stop("not every picture is ready: finish the pictures first")
         run.status, run.error = "clips", ""
         ctx.db.commit()

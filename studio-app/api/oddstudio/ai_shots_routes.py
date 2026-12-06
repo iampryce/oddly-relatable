@@ -101,8 +101,8 @@ def _set_list(db, r: AiShotRun, shot_list: dict) -> None:
 
 def view(db, r: AiShotRun) -> dict:
     steps = J.view_steps(db, r)
-    kind = "clip" if r.status in ("clips", "assembling") else "keyframe"
-    mine = [s for s in steps if s["kind"] == kind]
+    kinds = ("clip",) if r.status in ("clips", "assembling") else ("keyframe", "variant")
+    mine = [s for s in steps if s["kind"] in kinds]
     done = sum(1 for s in mine if s["status"] in ("done", "reused"))
     text = A.status_text(r.status, done, len(mine), r.estimate_usd, r.error)
     if r.status == "approved_final" and _job_active(db, r.export_job_id):
@@ -188,7 +188,7 @@ def start(rid: int, db: Session = Depends(get_db)):
         raise HTTPException(409, "this run has already started")
     if A.engines_off(A.plan(r.shot_list)):
         raise HTTPException(409, A.OFF_MESSAGE)
-    kfs = J.steps_of(db, r, "keyframe")
+    kfs = J._picture_steps(db, r)
     kf_ready = bool(kfs) and all(s.status in ("done", "reused") for s in kfs)
     phase = "clips" if (r.continued_at and kf_ready) else "keyframes"   # never past the pictures without Continue
     job = enqueue(db, "ai_shots_render", payload={"run_id": r.id, "phase": phase})
@@ -225,9 +225,21 @@ def _retry_rule(r: AiShotRun, s: AiShotStep) -> str | None:
         return "this picture is reused from a link: change the link in a new run instead"
     if s.status == "failed":
         return None
-    if s.kind == "keyframe" and s.status == "done" and r.status == "keyframes_ready":
+    if s.kind in ("keyframe", "variant") and s.status == "done" and r.status == "keyframes_ready":
         return None                                       # re-make a picture before Continue
     return "only a failed step, or a picture before Continue, can be done again"
+
+
+def _dependents(db, r: AiShotRun, s: AiShotStep) -> list[AiShotStep]:
+    """Making a base picture again makes its face variants stale (they are edits of the old base): they are made again
+    too, and their price is part of the price shown."""
+    if s.kind != "keyframe":
+        return []
+    return [v for v in J.steps_of(db, r, "variant") if v.shot_id == s.shot_id and v.panel == s.panel]
+
+
+def _retry_usd(db, r: AiShotRun, s: AiShotStep) -> float:
+    return round(s.estimated_usd + sum(v.estimated_usd for v in _dependents(db, r, s)), 4)
 
 
 @router.get("/runs/{rid}/steps/{sid}/retry")
@@ -237,7 +249,9 @@ def retry_price(rid: int, sid: int, db: Session = Depends(get_db)):
     why = _retry_rule(r, s)
     if why:
         raise HTTPException(409, why)
-    return {"usd": s.estimated_usd, "text": f"${s.estimated_usd:.3f} at list price for this {s.kind}. {A.REAL_CHARGE_NOTE}"}
+    usd, deps = _retry_usd(db, r, s), _dependents(db, r, s)
+    more = f" and its {len(deps)} face variant(s), which are edits of it" if deps else ""
+    return {"usd": usd, "text": f"${usd:.3f} at list price for this {s.kind}{more}. {A.REAL_CHARGE_NOTE}"}
 
 
 @router.post("/runs/{rid}/steps/{sid}/retry")
@@ -247,8 +261,9 @@ def retry(rid: int, sid: int, body: RetryIn, db: Session = Depends(get_db)):
     why = _retry_rule(r, s)
     if why:
         raise HTTPException(409, why)
-    if abs(round(body.usd, 4) - round(s.estimated_usd, 4)) > 1e-6:
-        raise HTTPException(409, f"the price is ${s.estimated_usd:.3f}, not ${body.usd:.3f}: approve the shown price")
+    price = _retry_usd(db, r, s)
+    if abs(round(body.usd, 4) - price) > 1e-6:
+        raise HTTPException(409, f"the price is ${price:.3f}, not ${body.usd:.3f}: approve the shown price")
     if _job_active(db, r.job_id):
         raise HTTPException(409, "this run is already working: wait for it")
     if A.engines_off(A.plan(r.shot_list)):
@@ -257,9 +272,13 @@ def retry(rid: int, sid: int, body: RetryIn, db: Session = Depends(get_db)):
                                           "result_url": s.result_url, "prompt": s.prompt, "at": now().isoformat()}]
     if body.prompt and body.prompt.strip():
         s.prompt = body.prompt.strip()
-    s.status, s.prediction_id, s.result_url, s.error, s.storage_key = "pending", "", "", "", ""
-    s.retry_approved_usd = s.estimated_usd
-    phase = "keyframes" if s.kind == "keyframe" else "clips"
+    for x in [s, *_dependents(db, r, s)]:                 # a remade base takes its variants with it (price shown above)
+        if x is not s and x.status != "pending":
+            x.history = list(x.history or []) + [{"task_id": x.prediction_id, "status": x.status, "error": x.error,
+                                                  "result_url": x.result_url, "prompt": x.prompt, "at": now().isoformat()}]
+        x.status, x.prediction_id, x.result_url, x.error, x.storage_key = "pending", "", "", "", ""
+        x.retry_approved_usd = x.estimated_usd
+    phase = "keyframes" if s.kind in ("keyframe", "variant") else "clips"
     job = enqueue(db, "ai_shots_render", payload={"run_id": r.id, "phase": phase})
     r.job_id, r.status, r.error = job.id, phase, ""
     db.commit()

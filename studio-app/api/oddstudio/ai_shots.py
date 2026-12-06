@@ -8,6 +8,13 @@ Shot list v1
    "shots": [{"id": "b1", "stacked_keyframe": false, "caption": "...",
               "panels": [{"keyframe": {"prompt", "reference_urls": [...], "reuse_url": null, "resolution": "1k"},
                           "clip": {"prompt", "seconds": 5, "resolution": "720p", "last_image_url": null, "seed": null}}]}],
+   A panel has EITHER a "clip" (image-to-video) OR an "animation" (limited animation, no clip step, no clip cost):
+     "animation": {"seconds": 3, "push_in": false,
+                   "variants": [{"id": "talk_o", "prompt": "...", "reference_urls": []}],
+                   "timeline": [{"t": 1.2, "variant": "talk_o"}, {"t": 1.5, "variant": "base"}]}
+   The base picture is the panel's keyframe held; each variant is a whole-picture edit of that base (kind "variant"
+   step, made after its base); the timeline hard-cuts between them. An empty variants/timeline is a still shot (the base
+   held, with the optional push-in). Not allowed on a stacked keyframe (flag). Both panels of a shot are equally long.
    "music": {"track_id": null}, "end_card": {"style": "channel" | "none"}}
 Rules: panels = 1 for single, 2 for stack2, exactly 1 (the combined prompt) when stacked_keyframe (stack2 only);
 references 1-10 (none when reuse_url is given: the keyframe is reused, $0); keyframe resolution 1k or 1.5k; clip
@@ -31,9 +38,14 @@ END_CARD_STYLES = ("channel", "none")
 MAX_REFS = 10
 TOP = {"version", "title", "layout", "seconds_per_clip_max", "shots", "music", "end_card"}
 SHOT = {"id", "panels", "stacked_keyframe", "caption"}
-PANEL = {"keyframe", "clip"}
+PANEL = {"keyframe", "clip", "animation"}
 KEYFRAME = {"prompt", "reference_urls", "reuse_url", "resolution"}
 CLIP = {"prompt", "seconds", "resolution", "last_image_url", "seed"}
+ANIMATION = {"seconds", "push_in", "variants", "timeline"}
+VARIANT = {"id", "prompt", "reference_urls"}
+TIMELINE = {"t", "variant"}
+MAX_VARIANTS = 12
+STILL_SECONDS = 3
 MUSIC = {"track_id"}
 END_CARD = {"style"}
 URL = re.compile(r"^https://[A-Za-z0-9.-]+(:\d+)?/\S*$")
@@ -71,6 +83,86 @@ def _is_int(v) -> bool:
 
 def _url_ok(v) -> bool:
     return isinstance(v, str) and bool(URL.match(v))
+
+
+def _num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _check_animation(flags: list, an, w: str, lengths: list) -> None:
+    """Limited animation for one panel: seconds, the variants (each a paid picture) and the timeline of cuts."""
+    if not isinstance(an, dict):
+        _flag(flags, w, "animation must be an object")
+        return
+    _unknown(flags, an, ANIMATION, w)
+    sec = an.get("seconds", STILL_SECONDS)
+    sec_ok = _is_int(sec) and 1 <= sec <= 30
+    if not sec_ok:
+        _flag(flags, f"{w}.seconds", "animation seconds must be a whole number from 1 to 30")
+    else:
+        lengths.append(sec)
+    if not isinstance(an.get("push_in", False), bool):
+        _flag(flags, f"{w}.push_in", "push_in must be true or false")
+    variants = an.get("variants", [])
+    ids: set = set()
+    if not isinstance(variants, list):
+        _flag(flags, f"{w}.variants", "variants must be a list")
+        variants = []
+    if len(variants) > MAX_VARIANTS:
+        _flag(flags, f"{w}.variants", f"at most {MAX_VARIANTS} variants per panel (each one is paid for)")
+    for k, v in enumerate(variants):
+        vw = f"{w}.variants[{k}]"
+        if not isinstance(v, dict):
+            _flag(flags, vw, "each variant must be an object")
+            continue
+        _unknown(flags, v, VARIANT, vw)
+        vid = v.get("id")
+        if not isinstance(vid, str) or not re.match(r"^[A-Za-z0-9_-]{1,40}$", vid or ""):
+            _flag(flags, f"{vw}.id", "each variant needs an id (letters, digits, - or _)")
+        elif vid == "base":
+            _flag(flags, f"{vw}.id", "'base' is the held base picture: choose another id")
+        elif vid in ids:
+            _flag(flags, f"{vw}.id", f"variant id {vid!r} is used twice")
+        else:
+            ids.add(vid)
+        if not isinstance(v.get("prompt"), str) or not v.get("prompt", "").strip():
+            _flag(flags, f"{vw}.prompt", "the variant prompt is missing")
+        refs = v.get("reference_urls") or []
+        if not isinstance(refs, list) or len(refs) > MAX_REFS - 1:
+            _flag(flags, f"{vw}.reference_urls", f"0 to {MAX_REFS - 1} extra reference pictures (the base is always one)")
+        else:
+            for r, u in enumerate(refs):
+                if not _url_ok(u):
+                    _flag(flags, f"{vw}.reference_urls[{r}]", "each reference must be an https link")
+    timeline = an.get("timeline", [])
+    if not isinstance(timeline, list):
+        _flag(flags, f"{w}.timeline", "timeline must be a list")
+        timeline = []
+    used, last = set(), -1.0
+    for k, e in enumerate(timeline):
+        ew = f"{w}.timeline[{k}]"
+        if not isinstance(e, dict):
+            _flag(flags, ew, "each timeline entry must be an object like {\"t\": 1.2, \"variant\": \"talk_o\"}")
+            continue
+        _unknown(flags, e, TIMELINE, ew)
+        t = e.get("t")
+        if not _num(t) or t < 0:
+            _flag(flags, f"{ew}.t", "t must be a number of seconds, 0 or more")
+        else:
+            if sec_ok and t >= sec:
+                _flag(flags, f"{ew}.t", f"t is {t} s, at or after the end of the panel ({sec} s)")
+            if t <= last:
+                _flag(flags, f"{ew}.t", "timeline times must go up, one entry per moment")
+            last = max(last, float(t))
+        vid = e.get("variant")
+        if vid != "base" and vid not in ids:
+            _flag(flags, f"{ew}.variant", f"{vid!r} is not 'base' or one of this panel's variants")
+        elif vid in ids:
+            used.add(vid)
+    for k, v in enumerate(variants):
+        if isinstance(v, dict) and v.get("id") in ids and v.get("id") not in used:
+            _flag(flags, f"{w}.variants[{k}]", f"variant {v['id']!r} is never used in the timeline: remove it or use it "
+                                              "(it would be paid for)")
 
 
 def validate(shot_list) -> list[dict]:
@@ -154,8 +246,18 @@ def validate(shot_list) -> list[dict]:
                                 _flag(flags, f"{pw}.keyframe.reference_urls[{k}]", "each reference must be an https link")
                     if kf.get("resolution", "1k") not in KEYFRAME_RES:
                         _flag(flags, f"{pw}.keyframe.resolution", f"keyframe resolution must be {' or '.join(KEYFRAME_RES)}")
+            an = p.get("animation")
+            if cl is not None and an is not None:
+                _flag(flags, pw, "a panel has either a clip or an animation, not both")
+                continue
+            if an is not None:
+                if stacked:
+                    _flag(flags, f"{pw}.animation", "limited animation is not supported on a stacked keyframe: "
+                                                    "give each panel its own picture (stacked_keyframe false) or use a clip")
+                _check_animation(flags, an, f"{pw}.animation", lengths)
+                continue
             if not isinstance(cl, dict):
-                _flag(flags, f"{pw}.clip", "the clip is missing")
+                _flag(flags, f"{pw}.clip", "the clip is missing (or give an animation)")
                 continue
             _unknown(flags, cl, CLIP, f"{pw}.clip")
             if not isinstance(cl.get("prompt"), str) or not cl.get("prompt", "").strip():
@@ -202,32 +304,50 @@ def panel_aspect(shot_list: dict, shot: dict) -> str:
     return "1:1" if shot_list["layout"] == "stack2" and not shot.get("stacked_keyframe") else "9:16"
 
 
+def _picture_usd(aspect: str, refs: int, resolution: str) -> float:
+    """The list price of one Seedream picture made from `refs` reference pictures (free arithmetic)."""
+    beat = estimate_beat(2, "480p", aspect, refs, resolution)
+    return next(x["usd"] for x in beat["lines"] if x["what"] == "keyframe")
+
+
 def plan(shot_list: dict) -> list[dict]:
-    """The paid steps of a VALID list, in order: per shot and panel a keyframe (or a reused one) and a clip. panel -1 =
-    a stacked keyframe (both halves in one picture, one clip)."""
+    """The paid steps of a VALID list, in order: per shot and panel a keyframe (or a reused one), then either its clip or
+    its face variants (limited animation: no clip step). panel -1 = a stacked keyframe (both halves in one picture, one
+    clip; never animated)."""
     steps = []
     for shot in shot_list["shots"]:
         aspect = panel_aspect(shot_list, shot)
         stacked = bool(shot.get("stacked_keyframe"))
         for j, p in enumerate(shot["panels"]):
             panel = -1 if stacked else j
-            kf, cl = p["keyframe"], p["clip"]
+            kf, cl, an = p["keyframe"], p.get("clip"), p.get("animation")
             reuse = kf.get("reuse_url")
             refs = list(kf.get("reference_urls") or [])
-            beat = estimate_beat(int(cl.get("seconds", 5)), cl.get("resolution", "720p"), aspect,
-                                 None if reuse else len(refs), kf.get("resolution", "1k"),
-                                 cl.get("last_image_url") is not None)
-            kf_usd = next((x["usd"] for x in beat["lines"] if x["what"] == "keyframe"), 0.0)
-            clip_usd = next(x["usd"] for x in beat["lines"] if x["what"] == "clip")
+            kf_res = kf.get("resolution", "1k")
+            if cl is not None:
+                beat = estimate_beat(int(cl.get("seconds", 5)), cl.get("resolution", "720p"), aspect,
+                                     None if reuse else len(refs), kf_res, cl.get("last_image_url") is not None)
+                kf_usd = next((x["usd"] for x in beat["lines"] if x["what"] == "keyframe"), 0.0)
+                clip_usd = next(x["usd"] for x in beat["lines"] if x["what"] == "clip")
+            else:
+                kf_usd = 0.0 if reuse else _picture_usd(aspect, len(refs), kf_res)
             steps.append({"shot_id": shot["id"], "panel": panel, "kind": "keyframe", "engine": KEYFRAME_ENGINE,
                           "prompt": kf.get("prompt", ""), "estimated_usd": kf_usd,
                           "request": {"reference_urls": refs, "reuse_url": reuse, "aspect_ratio": aspect,
-                                      "resolution": kf.get("resolution", "1k")}})
-            steps.append({"shot_id": shot["id"], "panel": panel, "kind": "clip", "engine": CLIP_ENGINE,
-                          "prompt": cl["prompt"], "estimated_usd": clip_usd,
-                          "request": {"seconds": int(cl.get("seconds", 5)), "resolution": cl.get("resolution", "720p"),
-                                      "aspect_ratio": aspect, "last_image_url": cl.get("last_image_url"),
-                                      "seed": cl.get("seed")}})
+                                      "resolution": kf_res}})
+            if cl is not None:
+                steps.append({"shot_id": shot["id"], "panel": panel, "kind": "clip", "engine": CLIP_ENGINE,
+                              "prompt": cl["prompt"], "estimated_usd": clip_usd,
+                              "request": {"seconds": int(cl.get("seconds", 5)), "resolution": cl.get("resolution", "720p"),
+                                          "aspect_ratio": aspect, "last_image_url": cl.get("last_image_url"),
+                                          "seed": cl.get("seed")}})
+                continue
+            for v in an.get("variants") or []:       # each is an edit of THIS panel's base picture (base + extras as references)
+                extra = list(v.get("reference_urls") or [])
+                steps.append({"shot_id": shot["id"], "panel": panel, "kind": "variant", "engine": KEYFRAME_ENGINE,
+                              "prompt": v["prompt"], "estimated_usd": _picture_usd(aspect, 1 + len(extra), kf_res),
+                              "request": {"variant_id": v["id"], "reference_urls": extra, "aspect_ratio": aspect,
+                                          "resolution": kf_res}})
     return steps
 
 
@@ -244,20 +364,27 @@ def estimate_shot_list(shot_list) -> dict:
             what = "keyframe reused ($0)"
         elif s["kind"] == "keyframe":
             what = f"keyframe from {len(s['request']['reference_urls'])} reference picture(s)"
+        elif s["kind"] == "variant":
+            what = f"face variant {s['request']['variant_id']} (the base + {len(s['request']['reference_urls'])} reference(s))"
         else:
             r = s["request"]
             what = f"clip {r['seconds']} s at {r['resolution']}" + (" with a last frame" if r["last_image_url"] else "")
-        items.append({"shot_id": s["shot_id"], "panel": s["panel"], "kind": s["kind"], "usd": s["estimated_usd"],
-                      "text": what})
+        item = {"shot_id": s["shot_id"], "panel": s["panel"], "kind": s["kind"], "usd": s["estimated_usd"], "text": what}
+        if s["kind"] == "variant":
+            item["variant_id"] = s["request"]["variant_id"]
+        items.append(item)
     kf = round(sum(i["usd"] for i in items if i["kind"] == "keyframe"), 4)
     clips = round(sum(i["usd"] for i in items if i["kind"] == "clip"), 4)
-    total = round(kf + clips, 4)
+    variants = round(sum(i["usd"] for i in items if i["kind"] == "variant"), 4)
+    total = round(kf + variants + clips, 4)
     ceiling = E.Ceilings.from_env().per_run
     n_kf = sum(1 for s in steps if s["kind"] == "keyframe" and not s["request"]["reuse_url"])
     n_clips = sum(1 for s in steps if s["kind"] == "clip")
-    return {"usd": total, "keyframes_usd": kf, "clips_usd": clips, "items": items, "ceiling_usd": ceiling,
-            "over_ceiling": total > ceiling + 1e-9, "note": REAL_CHARGE_NOTE,
-            "text": f"{n_kf} picture(s) ${kf:.3f} + {n_clips} clip(s) ${clips:.2f} = ${total:.2f} at list price. "
+    n_var = sum(1 for s in steps if s["kind"] == "variant")
+    var_text = f" + {n_var} face variant(s) ${variants:.3f}" if n_var else ""      # unchanged text when there are none
+    return {"usd": total, "keyframes_usd": kf, "variants_usd": variants, "clips_usd": clips, "items": items,
+            "ceiling_usd": ceiling, "over_ceiling": total > ceiling + 1e-9, "note": REAL_CHARGE_NOTE,
+            "text": f"{n_kf} picture(s) ${kf:.3f}{var_text} + {n_clips} clip(s) ${clips:.2f} = ${total:.2f} at list price. "
                     f"{REAL_CHARGE_NOTE}"}
 
 
