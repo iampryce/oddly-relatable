@@ -119,7 +119,7 @@ class WaveSpeedSeedream55Edit(Adapter):
         est = self.estimate(req).usd
         out = _out(ctx, req, "png")
         data, tm = wavespeed.run(_db(ctx), self.model, self.body(req, urls), est, req.note or self.id, out,
-                                 ctx.get("log") or print)
+                                 ctx.get("log") or print, accepted=ctx.get("accepted"), max_bytes=ctx.get("max_bytes"))
         return {"job_id": tm.get("request_id"), "output": out, "actual_usd": None, "seed": None, "provider_data": {
             "output_url": tm.get("output_url"), "seconds": tm.get("seconds")}}
 
@@ -170,7 +170,7 @@ class WaveSpeedWan30Image(Adapter):
         est = round(self.price.per_second[req.resolution] * self.billed_seconds(req), 4)
         out = _out(ctx, req)
         data, tm = wavespeed.run(_db(ctx), self.model, self.body(req, urls), est, req.note or self.id, out,
-                                 ctx.get("log") or print)
+                                 ctx.get("log") or print, accepted=ctx.get("accepted"), max_bytes=ctx.get("max_bytes"))
         return {"job_id": tm.get("request_id"), "output": out, "actual_usd": None, "seed": req.seed, "provider_data": {
             "output_url": tm.get("output_url"), "seconds": tm.get("seconds")}}
 

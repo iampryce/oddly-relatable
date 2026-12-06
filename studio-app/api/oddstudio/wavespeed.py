@@ -30,6 +30,7 @@ POLL_S = 3.0
 GET_TRIES = 5          # a poll or the download: repeated after 429 / 5xx / network errors (GETs only, never billed)
 
 _test_run = None       # tests only: fn(endpoint, body, out) -> {"id", "outputs", ...} (the video already written)
+_test_resume = None    # tests only: fn(task_id, out) -> {"id", "outputs", ...} (the result already written)
 _sleep = time.sleep    # tests replace this
 
 
@@ -37,6 +38,12 @@ def set_test_run(fn) -> None:
     """Tests only: replace the network calls (submit, poll, download) with fn(endpoint, body, out)."""
     global _test_run
     _test_run = fn
+
+
+def set_test_resume(fn) -> None:
+    """Tests only: replace resume()'s polls and download with fn(task_id, out)."""
+    global _test_resume
+    _test_resume = fn
 
 
 def _key() -> str:
@@ -70,10 +77,11 @@ def _get(url: str, headers: dict, what: str, key: str, timeout: int = 60) -> htt
 
 
 def run(db, endpoint: str, body: dict, cost: float, note: str, out: Path, log, progress=None, accepted=None,
-        timeout: int = 1800) -> tuple[dict, dict]:
+        timeout: int = 1800, max_bytes: int | None = None) -> tuple[dict, dict]:
     """Submit ONE task, poll it to completion and download the video to `out`. The estimate is checked against the
     experimental budget before submitting and recorded once WaveSpeed accepts the task (`accepted(task_id)` is called
-    then, so the caller can count it too). Returns (result, timing)."""
+    then, so the caller can store it and later resume() instead of submitting again). max_bytes: refuse a larger
+    result. Returns (result, timing)."""
     from . import fal
     fal.check_budget(db, cost, who="WaveSpeed")
     t0 = time.time()
@@ -102,6 +110,12 @@ def run(db, endpoint: str, body: dict, cost: float, note: str, out: Path, log, p
     if accepted:
         accepted(tid)
     log(f"WaveSpeed: task {tid} accepted, estimated ${cost:.3f}")
+    return _finish(tid, h, key, out, log, progress, t0, timeout, max_bytes)
+
+
+def _finish(tid: str, h: dict, key: str, out: Path, log, progress, t0: float, timeout: int,
+            max_bytes: int | None) -> tuple[dict, dict]:
+    """Poll an accepted task to its end and download its first output (GETs only: never billed)."""
     last, d = None, {}
     while True:
         if time.time() - t0 > timeout:
@@ -121,9 +135,28 @@ def run(db, endpoint: str, body: dict, cost: float, note: str, out: Path, log, p
     outs = d.get("outputs") or []
     if not outs or not isinstance(outs[0], str):
         raise ProviderError(f"WaveSpeed: task {tid} finished without a video", transient=False)
-    out.write_bytes(_get(outs[0], {}, "download", key, timeout=300).content)
+    content = _get(outs[0], {}, "download", key, timeout=300).content
+    if max_bytes is not None and len(content) > max_bytes:
+        raise ProviderError(f"WaveSpeed: task {tid} result is {len(content)} bytes, above the {max_bytes} byte limit "
+                            f"(not saved; the result URL is in the log)", transient=False)
+    out.write_bytes(content)
     return {**d, "id": tid}, {"request_id": tid, "seconds": round(time.time() - t0, 1),
                               "inference_ms": (d.get("timings") or {}).get("inference"), "output_url": outs[0]}
+
+
+def resume(task_id: str, out: Path, log, progress=None, timeout: int = 1800,
+           max_bytes: int | None = None) -> tuple[dict, dict]:
+    """Pick up a task that was ALREADY submitted (its id stored when WaveSpeed accepted it): poll it and download the
+    result. Never submits, never charges and never touches the budget (the submit already counted it)."""
+    t0 = time.time()
+    if _test_resume is not None:
+        data = _test_resume(task_id, out)
+        return data, {"request_id": task_id, "seconds": round(time.time() - t0, 1),
+                      "output_url": (data.get("outputs") or [None])[0]}
+    key = _key()
+    _no_network_in_tests("resume")
+    log(f"WaveSpeed: resuming task {task_id} (no new submit)")
+    return _finish(task_id, {"Authorization": f"Bearer {key}"}, key, out, log, progress, t0, timeout, max_bytes)
 
 
 # ------------------------------------------------------------------ reference uploads and balance (stick pipeline)

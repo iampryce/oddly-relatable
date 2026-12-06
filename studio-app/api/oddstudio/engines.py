@@ -348,6 +348,8 @@ def generate(req: Request, ctx: dict | None = None, ceilings: Ceilings | None = 
         raise
     rec.update(status="done", job_id=res.get("job_id"), output=str(res["output"]) if res.get("output") else None,
                actual_usd=res.get("actual_usd"), seed=res.get("seed", req.seed))
+    if res.get("provider_data"):
+        rec["provider_data"] = res["provider_data"]        # e.g. the provider's result URL (no keys)
     return _write(rec, folder)
 
 
