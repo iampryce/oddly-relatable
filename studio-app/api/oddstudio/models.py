@@ -446,3 +446,57 @@ class KitRenderJob(Timestamps, Base):
     job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     artifact_key: Mapped[str] = mapped_column(String(500), default="")
     build_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
+class AiShotRun(Timestamps, Base):
+    """One AI shots run (ai_shots.py): a shot list -> keyframes (pause for the owner) -> clips -> assembled preview ->
+    final approval -> export. The money gate: approved_usd must equal the shown estimate for THIS list (list_hash)."""
+    __tablename__ = "ai_shot_runs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(200), default="")
+    shot_list: Mapped[dict] = mapped_column(JSON, default=dict)
+    list_hash: Mapped[str] = mapped_column(String(64), default="")
+    flags: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(30), default="draft")
+    error: Mapped[str] = mapped_column(Text, default="")
+    estimate: Mapped[dict] = mapped_column(JSON, default=dict)
+    estimate_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    approved_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    approved_hash: Mapped[str] = mapped_column(String(64), default="")
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    continued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # the owner's Continue after the pictures
+    preview_key: Mapped[str] = mapped_column(String(500), default="")
+    final_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    export_job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    final_key: Mapped[str] = mapped_column(String(500), default="")
+    thumbnail_key: Mapped[str] = mapped_column(String(500), default="")
+    caption: Mapped[str] = mapped_column(Text, default="")
+    music_track_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    music_offset: Mapped[float] = mapped_column(Float, default=0.0)
+    channel_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AiShotStep(Timestamps, Base):
+    """One paid step of a run: a keyframe or a clip of one shot (panel 0/1, or -1 for a stacked keyframe). The WaveSpeed
+    task id is stored the moment WaveSpeed accepts it, so a restart polls it and never submits again."""
+    __tablename__ = "ai_shot_steps"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(Integer, index=True)
+    shot_id: Mapped[str] = mapped_column(String(60))
+    panel: Mapped[int] = mapped_column(Integer, default=0)
+    kind: Mapped[str] = mapped_column(String(20))                    # keyframe | clip
+    engine: Mapped[str] = mapped_column(String(60), default="")
+    prompt: Mapped[str] = mapped_column(Text, default="")
+    request: Mapped[dict] = mapped_column(JSON, default=dict)        # urls, seconds, resolution, aspect, seed, ...
+    estimated_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending | reused | submitted | done | failed
+    prediction_id: Mapped[str] = mapped_column(String(100), default="")
+    result_url: Mapped[str] = mapped_column(String(1000), default="")
+    storage_key: Mapped[str] = mapped_column(String(500), default="")
+    record_id: Mapped[str] = mapped_column(String(64), default="")
+    error: Mapped[str] = mapped_column(Text, default="")
+    retry_approved_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    history: Mapped[list] = mapped_column(JSON, default=list)        # earlier attempts (task id, status, error), kept
