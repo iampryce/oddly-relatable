@@ -36,6 +36,7 @@ import re
 
 from . import actions as A
 from .autoframe import auto_camera, auto_track, crop_report
+from .overlays import SAY_MAX_CHARS, SAY_MAX_WORDS
 from .characters import SKIN_TONES, check as check_character
 from .props import PROPS, get_prop
 from .rig import BODY0, FACE0, auto_blinks
@@ -649,6 +650,11 @@ def compile_story(story: dict, set_override: str | None = None, fps: int = FPS, 
                 if st.get("emotion", "calm") not in A.EMOTIONS:
                     _flag(flags, w, "unknown_emotion", f"emotion {st.get('emotion')!r} not supported "
                           f"({', '.join(A.EMOTIONS)})", st.get("emotion"))
+                if "say" in st:
+                    say = st.get("say")
+                    if not isinstance(say, str) or not say.strip() or len(say.split()) > SAY_MAX_WORDS or len(say) > SAY_MAX_CHARS:
+                        _flag(flags, w, "schema", f"\"say\" is a short line for a speech bubble: 1 to {SAY_MAX_WORDS} words, at most "
+                              f"{SAY_MAX_CHARS} characters (put longer thoughts in the caption)", say)
                 panel = next(p for p in s["panels"] if p.get("id") == pid)
                 who = st.get("who") or (panel.get("cast") or [None])[0]
                 if who not in panel.get("cast", []):
@@ -670,6 +676,7 @@ def compile_story(story: dict, set_override: str | None = None, fps: int = FPS, 
         cast_specs = [specs[c] for c in p.get("cast", [])]
         scene_def = p.get("scene") or _infer_scene(p, beats, cast_specs)
         st = A.PanelState()
+        bubbles: list = []                         # speech bubbles: a step's "say" for as long as the step runs
         pile_members: set = set()                  # ids of the objects that start in a pile (people stand BESIDE a pile)
         z = 0
         where = f"panels[{pi}].scene"
@@ -776,7 +783,9 @@ def compile_story(story: dict, set_override: str | None = None, fps: int = FPS, 
                 actor = actors[cid]
                 for (si, it), d in zip(items, durs):
                     dd = d * k
-                    params = {kk: v for kk, v in it.items() if kk not in ("who", "action", "emotion", "detail", "seconds")}
+                    params = {kk: v for kk, v in it.items() if kk not in ("who", "action", "emotion", "detail", "seconds", "say")}
+                    if it.get("say"):
+                        bubbles.append({"who": cid, "text": it["say"].strip(), "t0": round(cur, 3), "t1": round(cur + dd, 3)})
                     pre = actor.posture
                     try:
                         A.ACTIONS[it["action"]].fn(st, actor, cur, dd, it.get("emotion", "calm"), params)
@@ -798,7 +807,8 @@ def compile_story(story: dict, set_override: str | None = None, fps: int = FPS, 
                                        "blinks": auto_blinks(total + ec_secs, seed=(pi * 31 + k * 7 + 3))}
                                       for k, (cid, a) in enumerate(actors.items())],
                            "objects": objs,
-                           "furniture": [{"id": f.id, "prop": f.prop, "x": f.x} for f in st.furniture.values()]}
+                           "furniture": [{"id": f.id, "prop": f.prop, "x": f.x} for f in st.furniture.values()],
+                           **({"bubbles": bubbles} if bubbles else {})}
 
     for pi, p in enumerate(s["panels"]):
         # natural start positions first; when actors overlap (or one ends up on a desk or bed, or is cropped) at any moment,

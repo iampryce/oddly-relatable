@@ -83,7 +83,8 @@ PROPS: <<PROPS>>
 
 BEATS: 3 to 8 beats, any lengths ("seconds"), total 10 to 60 seconds. Each beat: {"beat", "seconds", "steps": {<panel
 id>: [steps]}}. A step: {"who" (a character id in that panel), "action", "emotion", "target" (optional), "seconds"
-(optional), "detail" (a short note for people; ignored by the renderer)}. One character's steps run one after the
+(optional), "detail" (a short note for people; ignored by the renderer), "say" (optional: a short line, 1 to 8 words, shown in a
+speech bubble over the character while the step runs; use it with the "talk" action, sparingly, for the lines that matter)}. One character's steps run one after the
 other inside the beat; different characters in the same beat act at the same time. Leave room: the steps' default
 lengths (below) should add up to about the beat's seconds.
 "target" is a pile id, a slot group id, "left" | "center" | "right", or left out (actions have sensible defaults).

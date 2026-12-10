@@ -55,6 +55,11 @@ def label_box(c, text, w, h, position="top"):
     return (w - pw) / 2, (36 if position != "bottom" else h - 36 - ph_), pw, ph_, ext
 
 
+def label_at(p: dict, t: float):
+    """The panel label showing at time t (the panel's one label; see the per-beat labels of the compiler)."""
+    return p.get("label")
+
+
 def draw_label(c, text, w, h, position="top"):
     x0, y0, pw, ph_, ext = label_box(c, text, w, h, position)
     c.new_sub_path()
@@ -181,7 +186,10 @@ def draw_panel(c, p: dict, t: float, rect: tuple):
         front = get_prop(fu["prop"]).draw_front
         if front:
             front(c, fu["x"])
-    lab = p.get("label")
+    if p.get("bubbles"):
+        from .overlays import draw_bubbles
+        draw_bubbles(c, p, t, rect)
+    lab = label_at(p, t)
     if lab and lab.get("text"):
         c.identity_matrix()
         c.translate(x, y)
