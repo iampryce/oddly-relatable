@@ -56,6 +56,7 @@ HOLDING_ACTIONS = {"pick_up", "carry", "place"}
 FURN_AT = {"left": 230.0, "center": 500.0, "centre": 500.0, "right": 770.0}   # where furniture and loose items go
 AT_MIN, AT_MAX = A.STAGE_MIN, A.STAGE_MAX    # a numeric "at" must be where a character can stand (nothing cropped)
 # size limits (a pasted story is untrusted input: keep compile and render time bounded)
+LABEL_MAX_CHARS = 32       # a beat label (a time or place pill: "DAY 2", "MON, MAR 3 6:02 PM")
 MAX_STACKED = 2            # panels stacked in a 9:16 video by default (more only with "allow_more_panels": true in the layout)
 LIMITS = {"panels": 4, "characters": 8, "beats": 40, "steps_per_beat": 30, "pile": 30, "slots": 30, "items": 12}
 
@@ -638,6 +639,14 @@ def compile_story(story: dict, set_override: str | None = None, fps: int = FPS, 
             secs = 0.0
         b["_seconds"] = secs
         total += secs
+        bl = b.get("label")
+        if bl is not None:
+            for lpid, txt in (bl.items() if isinstance(bl, dict) else [(None, bl)]):
+                if lpid is not None and lpid not in pids:
+                    _flag(flags, f"beats[{bi}].label", "schema", f"no panel {lpid!r}", lpid)
+                elif not isinstance(txt, str) or not txt.strip() or len(txt) > LABEL_MAX_CHARS:
+                    _flag(flags, f"beats[{bi}].label", "schema", f"a beat label is a short time or place line (1 to {LABEL_MAX_CHARS} "
+                          f"characters), e.g. \"DAY 2\" or \"MON, MAR 3 6:02 PM\"", txt)
         for pid, steps in (b.get("steps") or {}).items():
             if pid not in pids:
                 _flag(flags, f"beats[{bi}].steps.{pid}", "schema", f"no panel {pid!r}")
@@ -801,6 +810,15 @@ def compile_story(story: dict, set_override: str | None = None, fps: int = FPS, 
                  "pile": o.id in pile_members}
                 for o in st.objects.values()]
         label = p.get("label")
+        timed, t_ = [], 0.0                                   # beat labels ("DAY 2"): the pill changes at the beat's start
+        for b in beats:
+            bl = b.get("label")
+            txt = bl if isinstance(bl, str) else (bl.get(pid) if isinstance(bl, dict) else None)
+            if txt:
+                timed.append({"text": txt.strip(), "t0": round(t_, 3), "position": p.get("label_position", "top")})
+            t_ += b["_seconds"]
+        if timed and timed[0]["t0"] > 0:
+            timed.insert(0, {"text": label, "t0": 0.0, "position": p.get("label_position", "top")})
         return {"id": pid, "set": p["_set"], "camera": p.get("camera"),
                            "label": {"text": label, "position": p.get("label_position", "top")} if label else None,
                            "actors": [{"id": cid, "spec": a.spec, "rig": a.rig, "log": a.log,
@@ -808,7 +826,7 @@ def compile_story(story: dict, set_override: str | None = None, fps: int = FPS, 
                                       for k, (cid, a) in enumerate(actors.items())],
                            "objects": objs,
                            "furniture": [{"id": f.id, "prop": f.prop, "x": f.x} for f in st.furniture.values()],
-                           **({"bubbles": bubbles} if bubbles else {})}
+                           **({"bubbles": bubbles} if bubbles else {}), **({"labels": timed} if timed else {})}
 
     for pi, p in enumerate(s["panels"]):
         # natural start positions first; when actors overlap (or one ends up on a desk or bed, or is cropped) at any moment,

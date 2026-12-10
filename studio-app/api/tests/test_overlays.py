@@ -111,5 +111,50 @@ class SpeechBubbleTests(unittest.TestCase):
         self.assertIn('"say"', explainer.build_prompt(NoDb(), "x"))
 
 
+
+@unittest.skipUnless(HAVE_CAIRO, "pycairo is not installed")
+class BeatLabelTests(unittest.TestCase):
+    def two_beats(self, label2, label1=None, panel_label=None):
+        panels = [{"id": "main", "label": panel_label, "cast": ["pat"]}]
+        b1 = {"beat": 1, "seconds": 2, "steps": {"main": [{"who": "pat", "action": "idle", "emotion": "calm"}]}}
+        if label1 is not None:
+            b1["label"] = label1
+        b2 = {"beat": 2, "seconds": 2, "label": label2, "steps": {"main": [{"who": "pat", "action": "idle", "emotion": "calm"}]}}
+        return story(None, panels=panels, beats=[b1, b2])
+
+    def test_the_pill_changes_at_the_beats_start_with_a_hard_cut(self):
+        from oddstudio.code_engine.scene import label_at
+        res = compile_(self.two_beats("DAY 2", label1="DAY 1"))
+        self.assertEqual(res["flags"], [])
+        p = res["scene"]["panels"][0]
+        self.assertEqual([(x["text"], x["t0"]) for x in p["labels"]], [("DAY 1", 0.0), ("DAY 2", 2.0)])
+        self.assertEqual(label_at(p, 1.99)["text"], "DAY 1")
+        self.assertEqual(label_at(p, 2.0)["text"], "DAY 2")
+
+    def test_a_panel_without_a_first_label_shows_none_until_the_beat(self):
+        from oddstudio.code_engine.scene import label_at
+        p = compile_(self.two_beats({"main": "MON, MAR 3 6:02 PM"}))["scene"]["panels"][0]
+        self.assertIsNone(label_at(p, 1.0))
+        self.assertEqual(label_at(p, 3.0)["text"], "MON, MAR 3 6:02 PM")
+
+    def test_bad_labels_are_flagged(self):
+        for bad in ("x" * 40, "", 7, {"nope": "DAY 2"}):
+            f = compile_(self.two_beats(bad))["flags"]
+            self.assertTrue(f, bad)
+            self.assertIn("label", f[0]["where"], bad)
+
+    def test_the_pill_is_drawn_and_changes_in_the_frame(self):
+        from oddstudio.code_engine.scene import frame
+        sc = compile_(self.two_beats("DAY 2", label1="DAY 1"))["scene"]
+        top = (300, 30, 780, 120)
+        a, b = pixels(frame(sc, 1.0), top), pixels(frame(sc, 3.0), top)
+        self.assertNotEqual(a, b)
+        none = compile_(self.two_beats({"main": "DAY 2"}))["scene"]
+        self.assertNotEqual(pixels(frame(none, 3.0), top), pixels(frame(none, 1.0), top))
+
+    def test_stories_without_beat_labels_have_no_labels_key(self):
+        p = compile_(story([{"who": "pat", "action": "idle", "emotion": "calm"}]))["scene"]["panels"][0]
+        self.assertNotIn("labels", p)
+
 if __name__ == "__main__":
     unittest.main()

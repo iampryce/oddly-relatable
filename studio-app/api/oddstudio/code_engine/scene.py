@@ -56,8 +56,16 @@ def label_box(c, text, w, h, position="top"):
 
 
 def label_at(p: dict, t: float):
-    """The panel label showing at time t (the panel's one label; see the per-beat labels of the compiler)."""
-    return p.get("label")
+    """The panel label showing at time t: the panel's one label, or with per-beat labels ("labels": [{"text", "t0", "position"}],
+    a story's beat "label"), the last one that has started (a hard cut; text None = no label from then on)."""
+    labels = p.get("labels")
+    if not labels:
+        return p.get("label")
+    cur = None
+    for lab in labels:
+        if lab["t0"] <= t + 1e-9:
+            cur = lab
+    return {"text": cur["text"], "position": cur.get("position", "top")} if cur and cur.get("text") else None
 
 
 def draw_label(c, text, w, h, position="top"):
@@ -224,7 +232,7 @@ def frame(scene: dict, t: float) -> cairo.ImageSurface:
         lines = ec.get("lines", [])
         total = sum(ln["size"] + 34 for ln in lines) - 34 if lines else 0
         if ec.get("band"):
-            _end_card_band(c, W, H, panels, rects, lines, total, a)
+            _end_card_band(c, W, H, panels, rects, lines, total, a, te)
             return s
         # classic end card (Video 1, pixel-identical): the frame dims, the lines sit around the middle
         c.set_source_rgba(0, 0, 0, ec.get("dim", 0.62) * a)
@@ -247,13 +255,13 @@ BAND_PAD = 46
 LABEL_CLEAR = 26
 
 
-def _end_card_band(c, W, H, panels, rects, lines, total, a):
+def _end_card_band(c, W, H, panels, rects, lines, total, a, t_freeze=0.0):
     """A solid dark band across the frame with high-contrast text, placed where it never covers a panel label: the free
     vertical position nearest the middle."""
     bh = total + 2 * BAND_PAD
     keep = []                                       # y ranges (frame coordinates) the band must not cover: the panel labels
     for p, (rx, ry, rw, rh) in zip(panels, rects):
-        lab = p.get("label")
+        lab = label_at(p, t_freeze)                 # the label showing when the panels freeze
         if lab and lab.get("text"):
             _x, y0, _w, ph_, _e = label_box(c, lab["text"], rw, rh, lab.get("position", "top"))
             keep.append((ry + y0 - LABEL_CLEAR, ry + y0 + ph_ + LABEL_CLEAR))

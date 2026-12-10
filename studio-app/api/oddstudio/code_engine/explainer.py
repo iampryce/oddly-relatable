@@ -88,6 +88,8 @@ speech bubble over the character while the step runs; use it with the "talk" act
 other inside the beat; different characters in the same beat act at the same time. Leave room: the steps' default
 lengths (below) should add up to about the beat's seconds.
 "target" is a pile id, a slot group id, "left" | "center" | "right", or left out (actions have sensible defaults).
+A beat may carry "label": a short time or place pill shown at the top of the panel from that beat on (a hard cut): "DAY 2" for
+every panel, or {"<panel id>": "MON, MAR 3 6:02 PM"} for one panel (up to 32 characters).
 
 ACTIONS (only these names; "needs" = what must be true before the step, or the step is flagged):
 <<ACTIONS>>
