@@ -553,6 +553,36 @@ SETS = {
 }
 
 
+# Lit night sets (lighting.py): a base set plus a lighting spec (registry data, no story-specific code). Own palette.
+LIT_NIGHT = {
+    "office_night": {
+        "base": "office", "label": "Office at night (lamp cone, city window, rim light, floor reflection)",
+        "lighting": {"mood": "night", "grade": ["#2B3566", "#3B4677"], "window": [70, 130, 520, 440],
+                     "sky": [74, 134, 512, 432], "view": "city", "lamps": [{"x": 820, "y": 300}]}},
+    "bedroom_night": {
+        "base": "bedroom", "label": "Bedroom at night (lamp cone, moon window, rim light, floor reflection)",
+        "lighting": {"mood": "night", "grade": ["#2A2F5E", "#3A3F70"], "window": [640, 150, 330, 380],
+                     "sky": [678, 156, 254, 368], "view": "moon", "lamps": [{"x": 440, "y": 290}]}},
+}
+
+
+def lit_variant(sid: str, base: str, lighting: dict, label: str = "") -> dict:
+    """Register a lit version of a code set: same furniture and floor, the base drawing graded and lit (lighting.night_draw),
+    and the panel's foreground lit by scene.draw_panel. Raises ValueError on a bad spec."""
+    from .lighting import check, night_draw
+    b = SETS[set_id(base)]
+    if b["type"] != "code":
+        raise ValueError(f"{base!r} is not a code set")
+    bad = check(lighting)
+    if bad:
+        raise ValueError(f"lighting for {sid!r}: " + "; ".join(bad))
+    SETS[sid] = {"type": "code", "draw": night_draw(b["draw"], lighting), "aliases": [], "floor_y": b["floor_y"],
+                 "furniture": list(b["furniture"]) if b.get("furniture") is not None else None,
+                 "label": label or f"{b['label']} (lit night)", "tags": list(b.get("tags", [])) + ["night", "lit"],
+                 "lighting": lighting, "base": set_id(base)}
+    return SETS[sid]
+
+
 def _aliases() -> dict:
     return {a: k for k, v in SETS.items() for a in v.get("aliases", [])}
 
@@ -607,7 +637,7 @@ def set_view(c, name: str) -> None:
 
 def list_sets() -> list[dict]:
     return [{"id": k, "type": v["type"], "label": v["label"], "aliases": v.get("aliases", []), "tags": v.get("tags", []),
-             "floor_y": v["floor_y"], "furniture": v.get("furniture")} for k, v in SETS.items()]
+             "floor_y": v["floor_y"], "furniture": v.get("furniture"), "lit": bool(v.get("lighting"))} for k, v in SETS.items()]
 
 
 def preview_png(name: str, out, width: int = 540) -> str:
@@ -619,3 +649,7 @@ def preview_png(name: str, out, width: int = 540) -> str:
     SETS[set_id(name)]["draw"](c)
     s.write_to_png(str(out))
     return str(out)
+
+
+for _sid, _d in LIT_NIGHT.items():
+    lit_variant(_sid, _d["base"], _d["lighting"], _d["label"])

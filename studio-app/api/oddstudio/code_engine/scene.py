@@ -19,7 +19,8 @@ scene = {
 
 Every panel is a 1080x960 STAGE (the set's design size) fitted to its rectangle by the panel's camera (_placement). A 1080x960 panel with the default camera is drawn 1:1, which is how Video 1 stays
 pixel-identical to anim.py v6. Draw order per panel: set, furniture (back layer), resting objects (never-touched ones by z, then the others in
-the order they were first picked up), actors (each with the object in their hands), furniture (front layer), label."""
+the order they were first picked up), actors (each with the object in their hands), furniture (front layer), label.
+On a lit set (sets.py "lighting") the foreground layers are drawn into one group and lit by lighting.light_foreground."""
 from __future__ import annotations
 
 import math
@@ -181,10 +182,12 @@ def draw_panel(c, p: dict, t: float, rect: tuple):
     c.translate(x, y)
     c.rectangle(0, 0, w, h)
     c.clip()
-    floor_y = SETS[set_id(p["set"])]["floor_y"]
+    st = SETS[set_id(p["set"])]
+    floor_y = st["floor_y"]
     from .autoframe import camera_at
     place = _placement(camera_at(p.get("camera"), t), w, h, floor_y)       # a camera with a "track" follows the action
     if place is None:
+        stage_m = c.get_matrix()                    # stage units -> device pixels (a lit set places its lights with it)
         set_view(c, p["set"])                       # 1:1, exactly as anim.py drew it
     else:
         sc_, tx, ty = place
@@ -195,7 +198,42 @@ def draw_panel(c, p: dict, t: float, rect: tuple):
         c.paint()
         c.translate(tx, ty)
         c.scale(sc_, sc_)
+        stage_m = c.get_matrix()
         zoom(c, floor_y)
+    lighting = st.get("lighting")
+    if lighting:                                    # a lit set: the foreground is drawn into a group and lit (lighting.py)
+        c.push_group()
+        _draw_foreground(c, p, t)
+        fg = c.pop_group()
+        from .lighting import light_foreground
+        light_foreground(c, fg, lighting, stage_m, _actor_focus(c, p, t, rect), rect)
+    else:
+        _draw_foreground(c, p, t)
+    if p.get("bubbles"):
+        from .overlays import draw_bubbles
+        draw_bubbles(c, p, t, rect)
+    lab = label_at(p, t)
+    if lab and lab.get("text"):
+        c.identity_matrix()
+        c.translate(x, y)
+        draw_label(c, lab["text"], w, h, lab.get("position", "top"))
+    c.restore()
+
+
+def _actor_focus(c, p: dict, t: float, rect: tuple) -> tuple:
+    """The device point a lit set takes its rim directions from: the actors' mean head (the panel centre without actors)."""
+    from .overlays import head_point
+    pts = []
+    for a in p.get("actors", []):
+        hx, hy, _r, _top = head_point(pose(a["rig"], t, a.get("blinks", [])), a["spec"], t)
+        pts.append(c.user_to_device(hx, hy))
+    if not pts:
+        return rect[0] + rect[2] / 2, rect[1] + rect[3] / 2
+    return sum(q[0] for q in pts) / len(pts), sum(q[1] for q in pts) / len(pts)
+
+
+def _draw_foreground(c, p: dict, t: float) -> None:
+    """Furniture (back layer), resting objects, actors with what they hold, furniture (front layer); scene units."""
     from .props import get_prop
     furniture = p.get("furniture", [])
     for fu in furniture:
@@ -223,15 +261,6 @@ def draw_panel(c, p: dict, t: float, rect: tuple):
         front = get_prop(fu["prop"]).draw_front
         if front:
             front(c, fu["x"])
-    if p.get("bubbles"):
-        from .overlays import draw_bubbles
-        draw_bubbles(c, p, t, rect)
-    lab = label_at(p, t)
-    if lab and lab.get("text"):
-        c.identity_matrix()
-        c.translate(x, y)
-        draw_label(c, lab["text"], w, h, lab.get("position", "top"))
-    c.restore()
 
 
 def frame(scene: dict, t: float) -> cairo.ImageSurface:
