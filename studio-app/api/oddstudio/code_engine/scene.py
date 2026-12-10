@@ -35,8 +35,37 @@ from .timeline import ss
 FONT = 'Poppins'
 
 
+BAR_H = 104               # a caption bar between stacked panels (layout "bars"), frame pixels
+BAR_FILL = "#0B0F14"      # the end card band's dark
+
+
+def bar_rects(layout: dict, n: int, W: int, H: int) -> list[tuple]:
+    """(x, y, w, h, text) of each caption bar of a stacked layout ("bars": [{"after": panel index, "text"}]); [] when there are none."""
+    bars = {b["after"]: b["text"] for b in (layout or {}).get("bars") or []}
+    if not bars:
+        return []
+    ph = (H - len(bars) * BAR_H) / n
+    out, y = [], 0.0
+    for i in range(n):
+        y += ph
+        if i in bars:
+            out.append((0, round(y), W, BAR_H, bars[i]))
+            y += BAR_H
+    return out
+
+
 def panel_rects(layout: dict, n: int, W: int, H: int) -> list[tuple]:
     kind = (layout or {}).get("type") or ("single" if n == 1 else "stack")
+    if kind == "stack" and (layout or {}).get("bars") and n > 1:     # caption bars take their height out of the panels
+        after = {b["after"] for b in layout["bars"]}
+        ph = (H - len(after) * BAR_H) / n
+        rects, y = [], 0.0
+        for i in range(n):
+            y0, y = round(y), y + ph
+            rects.append((0, y0, W, round(y) - y0))
+            if i in after:
+                y += BAR_H
+        return rects
     if kind == "single" or n == 1:
         return [(0, 0, W, H)][:n] if n == 1 else [(0, 0, W, H)] * n
     if kind == "side":
@@ -218,14 +247,27 @@ def frame(scene: dict, t: float) -> cairo.ImageSurface:
     for p, r in zip(panels, rects):
         draw_panel(c, p, te, r)
     dv = layout.get("divider", 10)
+    barred = {b["after"] + 1 for b in layout.get("bars") or []}      # panels that start under a caption bar get no divider
     if dv and len(panels) > 1 and layout.get("type", "stack") != "single":
         c.set_source_rgb(0, 0, 0)
-        for (x, y, w, h) in rects[1:]:
+        for i, (x, y, w, h) in enumerate(rects[1:], start=1):
+            if i in barred:
+                continue
             if layout.get("type") == "side":
                 c.rectangle(x - dv / 2, 0, dv, H)
             else:
                 c.rectangle(0, y - dv / 2, W, dv)
         c.fill()
+    for (bx, by, bw, bh, text) in bar_rects(layout, len(panels), W, H):
+        c.rectangle(bx, by, bw, bh)
+        c.set_source_rgb(*rgb(BAR_FILL))
+        c.fill()
+        c.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+        c.set_font_size(50)
+        e = c.text_extents(text)
+        c.move_to(bx + (bw - e.width) / 2 - e.x_bearing, by + bh / 2 - e.height / 2 - e.y_bearing)
+        c.set_source_rgb(1, 1, 1)
+        c.show_text(text)
     if ec and t > ec["start"]:
         a = ss((t - ec["start"]) / ec.get("fade", 0.4))
         c.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)

@@ -156,5 +156,56 @@ class BeatLabelTests(unittest.TestCase):
         p = compile_(story([{"who": "pat", "action": "idle", "emotion": "calm"}]))["scene"]["panels"][0]
         self.assertNotIn("labels", p)
 
+
+@unittest.skipUnless(HAVE_CAIRO, "pycairo is not installed")
+class CaptionBarTests(unittest.TestCase):
+    def stacked(self, n, bars, allow=True):
+        ids = ["one", "two", "three"][:n]
+        panels = [{"id": pid, "label": None, "cast": [f"c{i}"]} for i, pid in enumerate(ids)]
+        beats = [{"beat": 1, "seconds": 3, "steps": {pid: [{"who": f"c{i}", "action": "idle", "emotion": "calm"}]
+                                                     for i, pid in enumerate(ids)}}]
+        s = story(None, panels=panels, beats=beats, layout="stack")
+        s["layout"] = {"type": "stack", "bars": bars, **({"allow_more_panels": True} if allow else {})}
+        return s
+
+    def test_three_panels_and_two_bars_fill_the_frame_exactly(self):
+        from oddstudio.code_engine.scene import bar_rects, panel_rects
+        res = compile_(self.stacked(3, [{"after": "one", "text": "1 WEEK LATER"}, {"after": "two", "text": "1 YEAR LATER"}]))
+        self.assertEqual(res["flags"], [])
+        lay = res["scene"]["layout"]
+        rects, bars = panel_rects(lay, 3, 1080, 1920), bar_rects(lay, 3, 1080, 1920)
+        spans = sorted([(r[1], r[1] + r[3]) for r in rects] + [(b[1], b[1] + b[3]) for b in bars])
+        self.assertEqual(spans[0][0], 0)
+        self.assertEqual(spans[-1][1], 1920)
+        for (a0, a1), (b0, b1) in zip(spans, spans[1:]):
+            self.assertEqual(a1, b0)                                          # no gap, no overlap
+        self.assertEqual([b[4] for b in bars], ["1 WEEK LATER", "1 YEAR LATER"])
+        self.assertLessEqual(max(r[3] for r in rects) - min(r[3] for r in rects), 1)
+
+    def test_two_panels_with_a_bar_draw_it_and_frame_the_actors_in_the_smaller_panels(self):
+        from oddstudio.code_engine.scene import bar_rects, frame
+        res = compile_(self.stacked(2, [{"after": "one", "text": "6 MONTHS LATER"}], allow=False))
+        self.assertEqual(res["flags"], [])                                    # autoframe fitted both panels (no crop flag)
+        sc = res["scene"]
+        (bx, by, bw, bh, _t), = bar_rects(sc["layout"], 2, 1080, 1920)
+        img = frame(sc, 1.0)
+        row = pixels(img, (20, by + 4, 60, by + 5))
+        self.assertEqual(set(row[i:i + 3] for i in range(0, len(row), 4)), {bytes([0x14, 0x0F, 0x0B])})   # the dark bar (BGRx)
+        self.assertNotEqual(pixels(img, (300, by + 30, 780, by + bh - 30)), row[:4] * 480 * (bh - 60))     # with its text
+
+    def test_bad_bars_are_flagged(self):
+        for bars in ([{"after": "two", "text": "X"}], [{"after": "one", "text": ""}], [{"after": "one", "text": "x" * 40}],
+                     [{"after": "one", "text": "A"}, {"after": "one", "text": "B"}], "6 MONTHS LATER"):
+            f = compile_(self.stacked(2, bars, allow=False))["flags"]
+            self.assertTrue(f, bars)
+            self.assertEqual(f[0]["where"], "layout.bars", bars)
+        s = story([{"who": "pat", "action": "idle", "emotion": "calm"}])
+        s["layout"] = {"type": "single", "bars": [{"after": "main", "text": "X"}]}
+        self.assertTrue(compile_(s)["flags"])
+
+    def test_no_bars_no_key(self):
+        res = compile_(self.stacked(2, None, allow=False) | {"layout": "stack"})
+        self.assertNotIn("bars", res["scene"]["layout"])
+
 if __name__ == "__main__":
     unittest.main()

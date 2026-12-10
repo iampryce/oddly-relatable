@@ -56,7 +56,9 @@ STYLE: <<STYLES>>
 LAYOUT: "stack" (2 panels on top of each other, e.g. a comparison: the best choice for two characters) or "single" (one
 scene). Use 1 or 2 panels, never more, and never "side" (side by side is too narrow in a vertical video). Each panel: "id"
 (short, lower-case), "label" (short UPPER-CASE words that mean something on screen, like "SAVER", or null; never "P1" or the
-panel id), "set", "cast" (the character ids in that panel), and, when people carry things or use furniture, a "scene". Every
+panel id), "set", "cast" (the character ids in that panel), and, when people carry things or use furniture, a "scene". A stack may
+have a dark caption bar between its panels: "layout": {"type": "stack", "bars": [{"after": "<upper panel id>", "text": "6 MONTHS
+LATER"}]} (up to 32 characters). Every
 panel is framed automatically so its characters fill it: do not add a "camera".
 
 SETS (per panel, or one default "set"): <<SETS>>

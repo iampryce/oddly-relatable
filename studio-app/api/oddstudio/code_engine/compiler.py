@@ -406,7 +406,7 @@ def _check_panel_layout(out: dict, pi: int, seconds: float, layout: dict, n_pane
               f"furniture; sit or sleep on furniture only with those actions)", fid)
     if not out["actors"] or not frame:
         return
-    rect = panel_rects({"type": layout["type"]}, n_panels, 1080, 1920)[pi]
+    rect = panel_rects({"type": layout["type"], "bars": layout.get("_bars")}, n_panels, 1080, 1920)[pi]
     w, h = rect[2], rect[3]
     floor_y = SETS[out["set"]]["floor_y"]
     if out.get("camera") is None:
@@ -556,6 +556,28 @@ def compile_story(story: dict, set_override: str | None = None, fps: int = FPS, 
         _flag(flags, "layout", "schema", f"at most {MAX_STACKED} stacked panels in a 9:16 video (each would be under "
               f"{1920 // (MAX_STACKED + 1)} px tall and the actors too small); use {MAX_STACKED} panels, or set "
               f"layout.allow_more_panels to true")
+    bars = layout.get("bars")
+    if bars is not None:                                   # caption bars between stacked panels: {"after": <panel id>, "text"}
+        pids0 = [p.get("id") for p in s.get("panels") or []]
+        resolved = []
+        if layout.get("type") != "stack" or not isinstance(bars, list):
+            _flag(flags, "layout.bars", "schema", "caption bars go between stacked panels: use \"type\": \"stack\" and a list of "
+                  "{\"after\": <panel id>, \"text\"}", bars)
+        else:
+            for b in bars:
+                after = b.get("after") if isinstance(b, dict) else None
+                text = b.get("text") if isinstance(b, dict) else None
+                if after not in pids0[:-1]:
+                    _flag(flags, "layout.bars", "schema", f"a bar goes after a panel that has another panel below it "
+                          f"({', '.join(map(str, pids0[:-1])) or 'none'}), not {after!r}", after)
+                elif not isinstance(text, str) or not text.strip() or len(text) > LABEL_MAX_CHARS:
+                    _flag(flags, "layout.bars", "schema", f"a caption bar's text is 1 to {LABEL_MAX_CHARS} characters "
+                          f"(e.g. \"6 MONTHS LATER\")", text)
+                elif any(r["after"] == pids0.index(after) for r in resolved):
+                    _flag(flags, "layout.bars", "schema", f"two bars after panel {after!r}", after)
+                else:
+                    resolved.append({"after": pids0.index(after), "text": text.strip()})
+        layout["_bars"] = resolved
     # size limits (checked first; an oversized story is not compiled further)
     n_before = len(flags)
     if len(s.get("panels") or []) > LIMITS["panels"]:
@@ -869,7 +891,8 @@ def compile_story(story: dict, set_override: str | None = None, fps: int = FPS, 
                                "colour": "#FFD24A" if i == len(lines) - 1 and len(lines) > 1 else "#FFFFFF"}
                               for i, ln in enumerate(lines)]}
     scene = {"id": _slug(s.get("title") or "story"), "fps": fps, "seconds": total + ec_secs, "size": [1080, 1920],
-             "layout": {"type": layout["type"], "divider": 10}, "panels": panels_out, "end_card": end_card,
+             "layout": {"type": layout["type"], "divider": 10, **({"bars": layout["_bars"]} if layout.get("_bars") else {})},
+             "panels": panels_out, "end_card": end_card,
              "beat_starts": _beat_starts(beats)}
     return {"story": s, "scene": scene, "flags": [], "plan": plan}
 
