@@ -20,7 +20,7 @@ except Exception:
     HAVE_CAIRO = False
 
 NEW_ACTIONS = ["sit", "stand_up", "sleep", "wake_up", "use_phone", "type_laptop", "read", "eat", "drink", "run", "jump",
-               "point", "wave", "laugh", "cry", "celebrate", "think"]
+               "point", "wave", "laugh", "cry", "celebrate", "think", "talk"]
 NEW_OBJECTS = ["phone", "laptop", "book", "mug", "coin_stack", "alarm_clock", "sandwich"]
 NEW_FURNITURE = ["chair", "desk", "bed"]
 NEW_SETS = ["bedroom", "office", "kitchen", "street"]
@@ -673,6 +673,75 @@ class ActionBehaviourTests(unittest.TestCase):
         rig, _, _ = self.build(story([], [st("laugh")], secs=3))
         self.assertGreater(max(k[1] for k in rig.T["mo"].k), 0.8)
         self.assertLess(min(k[1] for k in rig.T["eye"].k), 0.01)
+
+
+@unittest.skipUnless(HAVE_CAIRO, "pycairo not installed")
+class TalkTests(unittest.TestCase):
+    """talk: a silent talking loop (mouth flaps, small nods, one gesturing hand), standing or sitting, looking at its target."""
+
+    build = ActionBehaviourTests.build
+
+    def flaps(self, rig, t0, t1):
+        """How many times the mouth opens between t0 and t1 (sampled every 20 ms)."""
+        n, was_open, t = 0, False, t0
+        while t <= t1:
+            is_open = rig.T["mo"](t) > 0.2
+            n += is_open and not was_open
+            was_open, t = is_open, t + 0.02
+        return n
+
+    def test_the_mouth_flaps_about_four_times_a_second_and_ends_closed(self):
+        rig, _, _ = self.build(story([], [st("talk", seconds=3)], secs=3))
+        self.assertGreaterEqual(self.flaps(rig, 0.0, 3.0), 9)
+        self.assertLessEqual(self.flaps(rig, 0.0, 3.0), 14)
+        self.assertLess(rig.T["mo"](3.0), 0.05)
+        self.assertGreater(min(k[1] for k in rig.T["hdy"].k), -1)          # nods go down (hdy > 0), never up
+        self.assertGreater(max(k[1] for k in rig.T["hdy"].k), 3)
+
+    def test_one_hand_gestures_and_is_released(self):
+        rig, _, _ = self.build(story([], [st("talk", seconds=2.5)], secs=3))
+        self.assertGreater(max(k[1] for k in rig.T["hw"].k), 0.99)
+        self.assertAlmostEqual(end(rig, "hw"), 0.0, places=2)
+        self.assertGreater(len({round(k[1]) for k in rig.T["hry"].k}), 2)   # the hand beats up and down with the words
+
+    def test_it_looks_at_another_actor_or_the_viewer(self):
+        two = story([], [st("talk", to="bob", seconds=2)], cast=("pat", "bob"), secs=3)
+        from oddstudio.code_engine.compiler import compile_story
+        res = compile_story(two)
+        self.assertEqual(res["flags"], [])
+        pat, bob = res["scene"]["panels"][0]["actors"]
+        side = 1 if bob["rig"].T["x"](0) > pat["rig"].T["x"](0) else -1
+        self.assertGreater(side * pat["rig"].T["px"](1.0), 0.5)               # the pupils turn toward Bob
+        rig, _, _ = self.build(story([], [st("talk", seconds=2)], secs=3))
+        self.assertAlmostEqual(rig.T["px"](1.0), 0.0, places=2)               # default: the viewer
+
+    def test_seated_talk_works_and_lying_talk_is_refused(self):
+        chair = [{"id": "chair", "prop": "chair", "at": "center"}]
+        rig, _, _ = self.build(story(chair, [st("sit"), st("talk", seconds=2)], secs=4))
+        self.assertGreater(self.flaps(rig, 1.2, 4.0), 4)
+        from oddstudio.code_engine.compiler import compile_story
+        f = compile_story(story([{"id": "bed", "prop": "bed", "at": "center"}], [st("sleep"), st("talk")], secs=6))["flags"]
+        self.assertIn("lying in bed", " ".join(x["message"] for x in f))
+
+    def test_hands_full_talks_without_the_gesture(self):
+        rig, _, _ = self.build(story([{"id": "mug1", "prop": "mug", "at": "left"}], [st("drink"), st("talk", seconds=2)], secs=6))
+        self.assertGreaterEqual(self.flaps(rig, 4.0, 6.0), 5)
+
+    def test_an_unknown_target_is_flagged(self):
+        from oddstudio.code_engine.compiler import compile_story
+        f = compile_story(story([], [st("talk", to="nobody")], secs=3))["flags"]
+        self.assertIn("unknown target 'nobody'", " ".join(x["message"] for x in f))
+
+    def test_it_renders_on_both_bodies(self):
+        from oddstudio.code_engine.compiler import compile_story
+        from oddstudio.code_engine.scene import frame
+        for lock in ("default", None):                                        # the stickman line body, and the classic body
+            s = story([], [st("talk", seconds=2)], secs=2)
+            s["style_lock"] = lock
+            res = compile_story(s)
+            self.assertEqual(res["flags"], [], lock)
+            img = frame(res["scene"], 1.0)
+            self.assertEqual((img.get_width(), img.get_height()), (1080, 1920))
 
 
 @unittest.skipUnless(HAVE_CAIRO, "pycairo not installed")

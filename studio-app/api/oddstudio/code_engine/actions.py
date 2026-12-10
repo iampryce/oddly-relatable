@@ -94,6 +94,7 @@ class PanelState:
     slots: dict = field(default_factory=dict)      # slot group id -> [{"x", "y", "r", "obj"}]
     last_placed: str | None = None
     furniture: dict = field(default_factory=dict)  # id -> FurnitureState (chairs, desks, beds: fixed)
+    actors: dict = field(default_factory=dict)     # id -> ActorState (the panel's cast; talk looks at another actor)
 
     def obj(self, oid) -> ObjectState:
         return self.objects[oid]
@@ -214,6 +215,8 @@ def _resolve_x(ctx: PanelState, target, default=None) -> float:
             return ctx.obj(target).at(1e9)[0]
         if target in ctx.furniture:
             return ctx.furniture[target].x
+        if target in ctx.actors:
+            return ctx.actors[target].x
         if target in ctx.piles and ctx.piles[target]:
             return ctx.obj(ctx.piles[target][0]).at(0)[0]
         if target in ctx.slots:

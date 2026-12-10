@@ -1,5 +1,5 @@
 """Everyday actions: sit, stand_up, sleep, wake_up, use_phone, type_laptop, read, eat, drink, run, jump, point, wave, laugh,
-cry, celebrate, think. Registry entries like the rest of actions.py: keyframes on the actor's rig and on the objects they
+cry, celebrate, think, talk. Registry entries like the rest of actions.py: keyframes on the actor's rig and on the objects they
 touch, no story-specific code. The compiler and the ChatGPT prompt read them from ACTIONS, so they show up everywhere
 automatically.
 
@@ -597,3 +597,51 @@ def a_think(ctx, actor, t0, dur, emotion, params):
     actor.rig.move(t2, t0 + dur, htilt=0.0, px=0.0, py=0.4)
     release_hands(actor, t2, t0 + dur)
     _face(actor, t2, t0 + dur, emotion)
+
+
+TALK_FLAPS_PER_S = 4.0     # mouth open-close cycles per second while talking
+TALK_MOUTH = 0.42          # how far the mouth opens on a flap (channel mo; under 0.05 the mouth is drawn closed)
+
+
+@action("talk", 2.0, 0.6, "Talk (silent: an Explainer has no voice): the mouth opens and closes about 4 times a second, small head "
+        "nods, and one open hand gestures when the hands are free. 'to': who or what to look at while talking (an actor id, left, "
+        "center, right, an object or furniture id; default: the viewer).", {"to": "who or what to look at (default: the viewer)"},
+        postures=("stand", "sit"))
+def a_talk(ctx, actor, t0, dur, emotion, params):
+    k1 = t0 + min(0.25, 0.2 * dur)                         # the face settles first, then the mouth starts moving
+    _face(actor, t0, k1, emotion)
+    to = params.get("to")
+    look = 0.0
+    if to not in (None, "", "camera", "viewer"):
+        tx = _resolve_x(ctx, to)
+        if abs(tx - actor.x) > 1:
+            look = 0.85 if tx > actor.x else -0.85
+    actor.rig.move(t0, k1, px=look, py=0.2)
+    end = t0 + dur
+    n = max(2, int(round((end - k1) * TALK_FLAPS_PER_S)))
+    step = (end - k1) / n
+    for i in range(n):                                     # open, closed, open ...: every third flap a little smaller
+        a = k1 + i * step
+        actor.rig.move(a, a + 0.45 * step, mo=TALK_MOUTH if i % 3 != 2 else TALK_MOUTH * 0.6)
+        actor.rig.move(a + 0.45 * step, a + step, mo=0.0)
+    nods = max(1, int((end - k1) / 0.8))
+    for i in range(nods):                                  # a small nod about every 0.8 s
+        a = k1 + i * (end - k1) / nods
+        actor.rig.move(a, a + 0.2, hdy=5)
+        actor.rig.move(a + 0.2, a + 0.45, hdy=0)
+    if not actor.held:                                     # one open hand in front of the chest, beating with the words
+        side = "l" if look < 0 else "r"
+        sgn = -1.0 if side == "l" else 1.0
+        sy = shoulder_y(actor)
+        tip = (actor.x + sgn * 84, sy + 64)
+        _one_arm(actor, side, t0, k1 + 0.1, tip)
+        hand_pose(actor, t0, **{"left" if side == "l" else "right": "open"})
+        beats = max(1, int((end - 0.3 - k1) / 0.5))
+        for i in range(beats):
+            a = k1 + 0.1 + i * 0.5
+            key = {"hlx" if side == "l" else "hrx": tip[0] + sgn * (10 if i % 2 == 0 else 0),
+                   "hly" if side == "l" else "hry": tip[1] + (-14 if i % 2 == 0 else 0)}
+            actor.rig.move(a, min(a + 0.5, end - 0.3), **key)
+        release_hands(actor, end - 0.3, end)
+    actor.rig.move(end - 0.15, end, px=0.0, py=0.4)
+

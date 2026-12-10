@@ -752,6 +752,7 @@ def compile_story(story: dict, set_override: str | None = None, fps: int = FPS, 
             x0 = float(p.get("start_x", {}).get(cid, dflt)) if isinstance(p.get("start_x"), dict) else dflt
             rig = Rig(x=x0, tool=0.0, bub=0.0, **BODY0, **face)
             actors[cid] = A.ActorState(cid, rig, x0, spec)
+        st.actors = actors
         # beats
         t = 0.0
         for bi, b in enumerate(beats):
