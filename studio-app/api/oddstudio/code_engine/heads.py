@@ -13,6 +13,9 @@ anchors say where the head CIRCLE is in each image (centre and diameter in pixel
   load(id)                   the manifest (cached) -> raises KeyError when there is none
   attach(spec, lock)         the spec with spec["heads"] filled (image paths, anchors, emotion -> expression index) for the renderer
   draw_head_image(c, P, spec)  draws the head for the pose's expression channel `ex` (a blend between two expressions); False when the spec has no heads
+  face_features(h, expr)     where the eyes and the mouth are in one head image (found once from its pixels, cached)
+  draw_face_overlays(c, P, f)  the face moments no head image shows, drawn in code over the head (owner 2026-12-10, no paid art):
+                             closed eyes (channel eye, blinks too), tears (tear) and an open talking or chewing mouth (mo)
   process_head(src, dst)     key a generated image (plain background) to a transparent PNG and find its head circle (needs PIL)"""
 from __future__ import annotations
 
@@ -145,6 +148,172 @@ def _paint(c, h: dict, expr: str, alpha: float):
     c.restore()
 
 
+_features: dict = {}
+OUTLINE_BAND = 9.0        # head units cut away along the head outline and the headwear before looking for the eyes and mouth
+FEATURE_DEFAULT = {"eyes": [{"x": -26.0, "y": 6.0, "rx": 21.0, "ry": 20.0, "fill": (1.0, 1.0, 1.0)},
+                            {"x": 26.0, "y": 6.0, "rx": 21.0, "ry": 20.0, "fill": (1.0, 1.0, 1.0)}],
+                   "mouth": {"x": 0.0, "y": 42.0, "rx": 16.0, "ry": 6.0, "fill": (1.0, 1.0, 1.0)}, "found": False}
+
+
+def _parts(mask, outside):
+    """Connected pieces of a boolean mask (4-neighbour), each as (ys, xs); pieces that touch `outside` (the background: the head's own
+    outline and the headwear) are left out."""
+    import numpy as np
+    from collections import deque
+    h, w = mask.shape
+    seen = np.zeros_like(mask, dtype=bool)
+    out = []
+    for y0, x0 in zip(*np.nonzero(mask)):
+        if seen[y0, x0]:
+            continue
+        q, ys, xs, touches = deque([(y0, x0)]), [], [], False
+        seen[y0, x0] = True
+        while q:
+            y, x = q.popleft()
+            ys.append(y)
+            xs.append(x)
+            for ny, nx in ((y + 1, x), (y - 1, x), (y, x + 1), (y, x - 1)):
+                if 0 <= ny < h and 0 <= nx < w:
+                    if outside[ny, nx]:
+                        touches = True
+                    elif mask[ny, nx] and not seen[ny, nx]:
+                        seen[ny, nx] = True
+                        q.append((ny, nx))
+                else:
+                    touches = True
+        if not touches:
+            out.append((np.array(ys), np.array(xs)))
+    return out
+
+
+def face_features(h: dict, expr: str) -> dict:
+    """The eyes and the mouth of one head image, in head units (origin = the head centre, head radius R), found from its pixels: the
+    dark shapes that lie INSIDE the face (not joined to the head outline or the headwear). eyes: the shapes around the head's middle,
+    grouped left and right (the eye outline with its pupil and lids); mouth: the shapes in the lower face. Each comes with the face
+    colour next to it (what an overlay paints over the drawn feature). The code face's layout is used when an image has no clear
+    features."""
+    key = (h["dir"], h["files"][expr])
+    if key in _features:
+        return _features[key]
+    out = FEATURE_DEFAULT
+    try:
+        import numpy as np
+        from PIL import Image
+        img = Image.open(Path(h["dir"]) / h["files"][expr]).convert("RGBA")
+        step = 2 if max(img.size) > 300 else 1                      # half resolution is plenty to find features
+        im = np.asarray(img).astype(float)[::step, ::step]
+        a = h["anchors"][expr]
+        k = 2 * R / a["diam"] * step
+        yy, xx = np.mgrid[0:im.shape[0], 0:im.shape[1]]
+        u, v = (xx - a["cx"] / step) * k, (yy - a["cy"] / step) * k
+        lum = 0.299 * im[..., 0] + 0.587 * im[..., 1] + 0.114 * im[..., 2]
+        opaque = im[..., 3] > 128
+        dark = opaque & (lum < 110)
+        light = opaque & (lum > 170)
+        sat = (im[..., :3].max(axis=2) - im[..., :3].min(axis=2)) > 40   # coloured headwear or hair counts as outside the face
+        # the head outline and the headwear: everything within OUTLINE_BAND of the background or of a coloured area (a far eye's lid
+        # line in a three-quarter view runs into the outline, so the band is cut away rather than the shapes that touch it)
+        band = ~opaque | sat
+        for _ in range(max(1, round(OUTLINE_BAND / k))):
+            grown = band.copy()
+            grown[1:] |= band[:-1]
+            grown[:-1] |= band[1:]
+            grown[:, 1:] |= band[:, :-1]
+            grown[:, :-1] |= band[:, 1:]
+            band = grown
+        parts = _parts(dark & ~band & (v > -0.45 * R), np.zeros_like(band))
+
+        def feat(ps, grow=1.0):
+            ys = np.concatenate([p[0] for p in ps])
+            xs = np.concatenate([p[1] for p in ps])
+            uu, vv = u[ys, xs], v[ys, xs]
+            x0, x1, y0, y1 = float(uu.min()), float(uu.max()), float(vv.min()), float(vv.max())
+            pad = 0.3 * max(x1 - x0, y1 - y0)
+            near = light & (u > x0 - pad) & (u < x1 + pad) & (v > y0 - pad) & (v < y1 + pad)
+            fill = tuple(float(np.median(im[..., i][near])) / 255 for i in range(3)) if near.sum() >= 8 else (1.0, 1.0, 1.0)
+            return {"x": (x0 + x1) / 2, "y": (y0 + y1) / 2, "rx": max(6.0, (x1 - x0) / 2 * grow),
+                    "ry": max(4.0, (y1 - y0) / 2 * grow), "fill": fill}
+
+        def centre(p):
+            return float(u[p].mean()), float(v[p].mean()), float(v[p].max() - v[p].min())
+
+        big = [p for p in parts if len(p[0]) >= 6]
+        eye_parts = [p for p in big if -0.2 * R < centre(p)[1] < 0.3 * R and centre(p)[2] > 0.1 * R]
+        mouth_parts = [p for p in big if centre(p)[1] > 0.33 * R]
+        if eye_parts and mouth_parts:
+            xs = sorted(centre(p)[0] for p in eye_parts)
+            gaps = [(xs[i + 1] - xs[i], (xs[i + 1] + xs[i]) / 2) for i in range(len(xs) - 1)]
+            split = max(gaps)[1] if gaps else 0.0
+            left = [p for p in eye_parts if centre(p)[0] < split]
+            right = [p for p in eye_parts if centre(p)[0] >= split]
+            if left and right:
+                out = {"eyes": [feat(left), feat(right)], "mouth": feat(mouth_parts), "found": True}
+    except Exception:
+        out = FEATURE_DEFAULT
+    _features[key] = out
+    return out
+
+
+def draw_face_overlays(c, P: dict, f: dict) -> None:
+    """Closed eyes, tears and an open mouth over a head image, in the code face's style, only when the pose asks for them."""
+    import math
+    c.save()
+    c.set_line_cap(cairo.LINE_CAP_ROUND)
+    if P.get("eye", 1.0) < 0.14:                                    # closed: lids over the drawn eyes (a smile curve when happy)
+        for e in f["eyes"]:
+            c.save()
+            c.translate(e["x"], e["y"])
+            c.scale(e["rx"] + 5, e["ry"] + 5)
+            c.arc(0, 0, 1, 0, 2 * math.pi)
+            c.restore()
+            c.set_source_rgb(*e["fill"])
+            c.fill()
+            w = e["rx"] * 0.85
+            c.move_to(e["x"] - w, e["y"] + 2)
+            if P.get("happy", 0.0) > 0.5:
+                c.curve_to(e["x"] - w / 2, e["y"] - 14, e["x"] + w / 2, e["y"] - 14, e["x"] + w, e["y"] + 2)
+            else:
+                c.curve_to(e["x"] - w / 2, e["y"] + 9, e["x"] + w / 2, e["y"] + 9, e["x"] + w, e["y"] + 2)
+            c.set_source_rgb(0, 0, 0)
+            c.set_line_width(6)
+            c.stroke()
+    tear = P.get("tear", 0.0)
+    if tear > 0.02:                                                 # two streams running down from the eyes
+        for e in f["eyes"]:
+            x0, y0 = e["x"], e["y"] + e["ry"] * 0.9
+            y1 = y0 + 62 * tear
+            c.set_source_rgba(0.486, 0.796, 1.0, 0.95)
+            c.set_line_width(9)
+            c.move_to(x0, y0)
+            c.line_to(x0, y1)
+            c.stroke()
+            c.arc(x0, y1 + 3, 7.5, 0, 2 * math.pi)
+            c.fill()
+    mo = P.get("mo", 0.0)
+    if mo >= 0.05:                                                  # an open mouth over the drawn one (talking, chewing, a yawn)
+        m = f["mouth"]
+        c.save()
+        c.translate(m["x"], m["y"])
+        c.scale(max(m["rx"] * 1.15, 14.0), max(m["ry"] * 1.6, 9.0))
+        c.arc(0, 0, 1, 0, 2 * math.pi)
+        c.restore()
+        c.set_source_rgb(*m["fill"])
+        c.fill()
+        w = min(max(m["rx"] * 0.8, 11.0), 22.0)
+        top = m["y"] - 6 + P.get("mc", 0.4) * 5
+        bot = top + 6 + mo * 30
+        c.move_to(m["x"] - w, top)
+        c.curve_to(m["x"] - w / 2, top - 3, m["x"] + w / 2, top - 3, m["x"] + w, top)
+        c.curve_to(m["x"] + w * 0.8, bot, m["x"] - w * 0.8, bot, m["x"] - w, top)
+        c.close_path()
+        c.set_source_rgb(0.29, 0.14, 0.14)
+        c.fill_preserve()
+        c.set_source_rgb(0, 0, 0)
+        c.set_line_width(4.5)
+        c.stroke()
+    c.restore()
+
+
 def draw_head_image(c, P: dict, spec: dict) -> bool:
     """The head image for the pose: head ex_a fading into head ex_b as exmix goes 0 -> 1 (a direct blend of two expressions)."""
     h = spec.get("heads")
@@ -158,6 +327,7 @@ def draw_head_image(c, P: dict, spec: dict) -> bool:
     else:
         _paint(c, h, h["order"][a], 1.0)
         _paint(c, h, h["order"][b], m)           # the new head over the old one (both opaque: the old shows through the blend)
+    draw_face_overlays(c, P, face_features(h, h["order"][b]))
     return True
 
 
