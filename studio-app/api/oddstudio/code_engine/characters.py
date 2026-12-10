@@ -778,6 +778,21 @@ REST_DX = 58.0        # a standing figure's hands hang this far out from the nec
 HAND_SCALE = 1.75     # hands are scaled to the head so they read at phone size (the master's hands are big next to its head)
 HAND_W = 1.18         # the hand strokes are a little heavier than the limbs: thick and simple like the master's
 
+# Body measurements per body style (scene units), read by the actions so a hand aimed at the chin, the mouth or the cheek lands
+# where THIS body draws it. shoulder: offset from the neck point; rest: where a standing hand hangs (x +- rest_dx from the actor,
+# y = hip + rest_hs * height + rest_c); head_scale: the drawn head's size (head-relative targets are scaled by it). The classic
+# row is anim.py v6 / Video 1 and must never change (tests/test_video1_pixels.py).
+BODY_GEOMETRY = {
+    "classic": {"shoulder_dx": 14.0, "shoulder_dy": 8.0, "rest_dx": 58.0, "rest_hs": 51.0, "rest_c": 8.0, "head_scale": 1.0},
+    "line": {"shoulder_dx": 5.0, "shoulder_dy": 12.0, "rest_dx": 5.0 + REST_DX, "rest_hs": 140.0 - 105.0, "rest_c": 12.0,
+             "head_scale": HEAD_SCALE},
+}
+
+
+def geometry(spec: dict) -> dict:
+    """The body measurements of a character spec (classic when the spec names no body style)."""
+    return BODY_GEOMETRY["line" if spec.get("body_style") == "line" else "classic"]
+
 
 def _hook(c, cx, cy, r, a0, sweep):
     """An arc from angle a0 sweeping `sweep` radians the way a hook curls (decreasing angle), as part of the current path."""
@@ -890,7 +905,8 @@ def draw_char_line(c, P, spec, t, held=None):
         c.stroke()
     neck = (x + math.sin(lean) * 105 * hs, hipy - math.cos(lean) * 105 * hs + sh)
     line(c, [(x, hipy), neck], LINE_W)                        # the single-line torso
-    ls, rs = (neck[0] - 5, neck[1] + 12), (neck[0] + 5, neck[1] + 12)
+    g = BODY_GEOMETRY["line"]
+    ls, rs = (neck[0] - g["shoulder_dx"], neck[1] + g["shoulder_dy"]), (neck[0] + g["shoulder_dx"], neck[1] + g["shoulder_dy"])
     swing = math.sin(P['wph']) * 14 * (1 + 3.0 * run) * wk * (1 - 2 * min(1.0, run))
     lrest = (ls[0] - REST_DX + swing, ls[1] + 140 * hs - 45 * run * hs)
     rrest = (rs[0] + REST_DX - swing, rs[1] + 140 * hs - 45 * run * hs)

@@ -640,8 +640,19 @@ def hip_y(actor, crouch: float | None = None) -> float:
     return FLOOR - 132 * hs + (actor.base_crouch if crouch is None else crouch) * 60 * hs
 
 
+def body_geom(actor) -> dict:
+    """The measurements of the body this actor is drawn with (characters.BODY_GEOMETRY)."""
+    from .characters import geometry
+    return geometry(actor.spec)
+
+
+def head_k(actor) -> float:
+    """How much bigger than the classic head this actor's head is drawn: offsets from the head centre (chin, mouth, cheek) scale by it."""
+    return body_geom(actor)["head_scale"]
+
+
 def shoulder_y(actor, crouch: float | None = None) -> float:
-    return hip_y(actor, crouch) - 105 * hs_of(actor) + 8
+    return hip_y(actor, crouch) - 105 * hs_of(actor) + body_geom(actor)["shoulder_dy"]
 
 
 def head_y(actor, crouch: float | None = None) -> float:
@@ -653,8 +664,9 @@ def hand_rest(actor, side: str) -> tuple:
     x, hs = actor.x, hs_of(actor)
     if actor.posture == "sit":      # hands on the knees (wide and a little below the hips: the arms stay nearly straight)
         return (x - 58, hip_y(actor) + 6) if side == "l" else (x + 58, hip_y(actor) + 6)
-    y = hip_y(actor) + 51 * hs + 8
-    return (x - 58, y) if side == "l" else (x + 58, y)
+    g = body_geom(actor)
+    y = hip_y(actor) + g["rest_hs"] * hs + g["rest_c"]
+    return (x - g["rest_dx"], y) if side == "l" else (x + g["rest_dx"], y)
 
 
 def hands_to(actor, t0, t1, left: tuple, right: tuple):
