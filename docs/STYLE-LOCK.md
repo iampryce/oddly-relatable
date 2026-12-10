@@ -17,7 +17,7 @@ The master is the owner's **cap stickman** (a WaveSpeed image), saved as
 | Face | this face style: expressive eyes with heavy lids or brows, a small simple mouth |
 | Torso | a **single thin black line**, no torso blob, **no clothes at all** |
 | Limbs | **thin black lines** of one even weight |
-| Hands | small **normal hands** (a rounded palm with a thumb, white with a thin black outline) so characters can hold things (owner 2026-12-01; the master's hook hands cannot grip) |
+| Hands | small **open hook hands**, exactly as the master: a thick black C-shaped curl with a small thumb curl, no palm fill. The code poses them (open, point, fist, grip, wave, typing; `characters._hand`) and the grip pose wraps what a character holds (corrected 2026-12-10 against the master image; the earlier "normal white hands" wording did not match it) |
 | Feet | simple **thin black line feet** |
 | Shadow | soft grey ground shadow |
 
