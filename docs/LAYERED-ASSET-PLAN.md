@@ -100,8 +100,11 @@ Batch is half price, but it can take up to 24 h, so it is not used.
   therefore come from our measured tokens (4312 output tokens for 1536x864 high), scaled by pixel count, **+15% margin**.
 - **High quality:** about **$0.134 for a 1024x1024 layer** with 1 reference, $0.148 with 2 references, and **$0.179
   for the 1536x1024 master**. Low and medium are not measured, so the guard refuses them.
-- **Note:** the model page marks **gpt-image-2 "Deprecated"** (snapshot 2026-04-21); newer gpt-image models are listed.
-  We keep gpt-image-2 as the owner decided, and flag it.
+- **Note:** **gpt-image-2 is deprecated**. Per developers.openai.com/api/docs/deprecations (read 2026-12-10):
+  - notice date Nov 10, 2026; **shutdown Feb 10, 2027**;
+  - covers `gpt-image-2` and `gpt-image-2-2026-04-21`;
+  - replacement: `gpt-image-2.6-sunburst` or `gpt-image-2.6-flare`, at the same token prices.
+  We keep gpt-image-2 as the owner decided.
 - gpt-image-2 **refuses `background: "transparent"`** (HTTP 400). Asked for transparency in the prompt, it paints a fake
   checkerboard (our `providers.py` notes this). So every layer is drawn on **flat magenta #FF00FF**, a colour nowhere in
   the Planner's palette, and we key it out. The key covers enclosed holes too (inside the glasses, between arm and body),
