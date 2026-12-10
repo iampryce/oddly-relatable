@@ -618,7 +618,9 @@ def a_proud_pose(ctx, actor, t0, dur, emotion, params):
     except ActionError:
         pass
     _walk(actor, t0, t0 + 0.9 * k, x, ctx, look=1)
-    actor.rig.set(t0 + 0.9 * k, hlx=x - 70, hly=652, hrx=x + 70, hry=652)     # on the hips, out at the sides (never at the groin)
+    # on the hips, out at the sides (never at the groin); the classic body keeps v6's numbers so Video 1 stays pixel-identical
+    dx, hy = (70, 652) if actor.spec.get("body_style") == "line" else (46, 670)
+    actor.rig.set(t0 + 0.9 * k, hlx=x - dx, hly=hy, hrx=x + dx, hry=hy)
     actor.rig.move(t0 + 0.9 * k, t0 + 1.4 * k, hw=1, sh=-6, lean=-0.03, mc=1.0, mo=0.45, eye=0.0, brow=0.5,
                    htilt=-0.06, happy=1)
     actor.rig.move(t0 + 1.8 * k, t0 + 2.2 * k, hdy=-5)

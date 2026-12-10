@@ -8,3 +8,4 @@ test_posekit_sheet*
 test_posekit_render
 test_code_engine_random
 test_explainer_ideas_api
+test_video1_pixels*

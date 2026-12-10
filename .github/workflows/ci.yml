@@ -40,6 +40,9 @@ jobs:
             || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libcairo2-dev pkg-config; }
       - name: Install dependencies (pip is cached by requirements.txt)
         run: pip install -r requirements.txt pycairo==1.27.0
+      - name: Code engine label font (Poppins Bold, as the server image installs it; the Video 1 pixel guard needs it)
+        run: |
+          mkdir -p ~/.local/share/fonts/poppins && cp oddstudio/code_engine/fonts/* ~/.local/share/fonts/poppins/ && fc-cache -f
       - name: Unit and workflow tests (this shard, without the slow files)
         run: python tests/run_shard.py --shard ${{ matrix.shard }} --of 4 --exclude-slow
       - name: Backup, restore and housekeeping scripts (simulation)
