@@ -92,7 +92,7 @@ class PromptTests(unittest.TestCase):
                      "Do NOT draw: a body, torso, arms, legs, trousers, pants, jeans, sleeves, clothing, blush"):
             self.assertIn(word, h)
         self.assertNotIn("{", h)
-        self.assertTrue(lock["fixed"]["hands"].startswith("small normal hands"))
+        self.assertTrue(lock["fixed"]["hands"].startswith("small open hook hands"))        # as the master draws them (2026-12-10)
 
     def test_the_art_test_prompts_come_from_the_lock(self):
         import importlib.util

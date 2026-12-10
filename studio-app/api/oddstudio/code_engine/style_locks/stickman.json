@@ -12,7 +12,7 @@
   "head": "a large round plain WHITE head with soft grey shading, expressive eyes with black pupils and heavy eyelids or brows, a small simple mouth, and NO blush on the cheeks",
   "body": "a single thin black line for the torso (no torso blob, no clothes at all)",
   "limbs": "arms and legs that are SINGLE THIN BLACK LINES of one even weight, exactly like the reference (never tubes, never filled or realistic limbs)",
-  "hands": "small normal hands (a rounded palm with a thumb, white with a thin black outline) that can hold things",
+  "hands": "small open hook hands exactly like the reference: a thick black C-shaped curl with a small thumb curl and no palm fill (the grip pose wraps what the character holds)",
   "feet": "simple thin black line feet",
   "shadow": "a soft grey ground shadow under the feet"
  },
