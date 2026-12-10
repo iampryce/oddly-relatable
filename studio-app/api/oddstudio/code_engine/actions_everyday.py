@@ -14,7 +14,7 @@ sitting, by walking to it when standing), so a story needs only the one step. ty
 from __future__ import annotations
 
 from .actions import (hand_pose, set_expression, STAGE_MAX, STAGE_MIN, STAND_OFF, ActionError, clear_x, FurnitureState, _face, _resolve_x, _walk, action, a_pick_up, carry_pose,
-                      check_on_stage, hand_rest, hands_to, head_y, hip_y, hs_of, release_hands, shift_held, shoulder_y)
+                      check_on_stage, hand_rest, hands_to, head_k, head_y, hip_y, hs_of, release_hands, shift_held, shoulder_y)
 from .draw import FLOOR
 from .props import PROPS, get_prop
 from .timeline import clamp
@@ -371,7 +371,7 @@ def a_eat(ctx, actor, t0, dur, emotion, params):
     per = rem / bites
     for i in range(bites):
         a = ta + i * per
-        o.rig.move(a, a + 0.3 * per, bx=x, by=hy + 52, br=0.0)
+        o.rig.move(a, a + 0.3 * per, bx=x, by=hy + 52 * head_k(actor), br=0.0)
         actor.rig.move(a, a + 0.3 * per, py=0.3, px=0.0)
         s = min(1.0, s0 + (i + 1) * 0.34 + (0.02 if i == 2 else 0.0))
         o.rig.move(a + 0.3 * per, a + 0.42 * per, bs=s)
@@ -408,7 +408,7 @@ def a_drink(ctx, actor, t0, dur, emotion, params):
     per = (rem * 0.8) / sips
     for i in range(sips):
         a = ta + i * per
-        o.rig.move(a, a + 0.35 * per, bx=x + 8, by=hy + 56, br=0.0)
+        o.rig.move(a, a + 0.35 * per, bx=x + 8, by=hy + 56 * head_k(actor), br=0.0)
         o.rig.move(a + 0.35 * per, a + 0.6 * per, br=0.5, bs=max(0.12, fill0 - (i + 1) * 0.6 / sips))
         actor.rig.move(a + 0.35 * per, a + 0.6 * per, eye=0.05, mc=0.7, happy=1.0, hdy=-4)
         o.rig.move(a + 0.6 * per, a + 0.8 * per, br=0.0)
@@ -549,15 +549,15 @@ def a_cry(ctx, actor, t0, dur, emotion, params):
         actor.rig.move(a, a + step / 2, sh=5)
         actor.rig.move(a + step / 2, a + step, sh=-2)
     if not actor.held:
-        hy, x = head_y(actor), actor.x
+        hy, x, k = head_y(actor), actor.x, head_k(actor)
         t_a, t_b = t0 + 0.2 * dur, t0 + 0.6 * dur
         # the cheek: low on the face (well under the eye) and at its outer edge; the hand dabs down the cheek, never up at the eye
-        _one_arm(actor, "r", t_a, t_a + 0.15 * dur, (x + 52, hy + 50))
+        _one_arm(actor, "r", t_a, t_a + 0.15 * dur, (x + 52 * k, hy + 50 * k))
         n2 = max(2, int((t_b - t_a) * 2.5))
         s2 = (t_b - t_a - 0.15 * dur) / n2
         for i in range(n2):
             a = t_a + 0.15 * dur + i * s2
-            actor.rig.move(a, a + s2, hry=hy + (50 if i % 2 else 62), hrx=x + (50 if i % 2 else 56))
+            actor.rig.move(a, a + s2, hry=hy + (50 if i % 2 else 62) * k, hrx=x + (50 if i % 2 else 56) * k)
         release_hands(actor, t_b, t_b + 0.2 * dur)
     actor.rig.move(t0 + dur - 0.5, t0 + dur, tear=0.0, sh=0.0, hdy=0.0, mo=0.0, eye=0.45, mc=-0.5)
     set_expression(actor, t0 + dur - 0.5, t0 + dur, "tired")
@@ -590,12 +590,15 @@ def a_think(ctx, actor, t0, dur, emotion, params):
     _no_hands_check(actor, "think")
     x, hy, hip = actor.x, head_y(actor), hip_y(actor)
     t1, t2 = t0 + 0.3 * dur, t0 + 0.85 * dur
-    hands_to(actor, t0, t1, (x + 34, hip - 52), (x + 30, hy + 90))      # right hand under the chin, not over the mouth
+    k = head_k(actor)
+    hands_to(actor, t0, t1, (x + 34, hip - 52), (x + 30 * k, hy + 90 * k))      # right hand under the chin, not over the mouth
+    hand_pose(actor, t0, right="fist")                                    # a closed hand props the chin (line body)
     actor.rig.move(t0, t1, htilt=0.12, px=0.8, py=-0.8, brow=0.9, mc=0.0, eye=0.9)
     actor.rig.move(t1, t0 + 0.6 * dur, px=-0.7, py=-0.6)
     actor.rig.move(t0 + 0.6 * dur, t2, px=0.7, py=-0.8)
     actor.rig.move(t2, t0 + dur, htilt=0.0, px=0.0, py=0.4)
     release_hands(actor, t2, t0 + dur)
+    hand_pose(actor, t0 + dur, right="open")
     _face(actor, t2, t0 + dur, emotion)
 
 

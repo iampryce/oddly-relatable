@@ -98,5 +98,16 @@ class BodyGeometryTests(unittest.TestCase):
                 self.assertLess(abs(pt[0] - head[0]), 1.0 * R * k + 20, (lock, action))
 
 
+    def test_think_props_the_chin_on_a_closed_hand_and_opens_it_again(self):
+        from oddstudio.code_engine.compiler import compile_story
+        from oddstudio.code_engine.rig import HAND_POSES
+        st = {"schema_version": 1, "idea": "t", "title": "t", "style": "code_vector", "layout": "single", "set": "office",
+              "characters": {"pat": {"spec_version": 1, "name": "Pat", "hair": {"type": "short", "colour": "#222222"}}},
+              "panels": [{"id": "main", "label": None, "cast": ["pat"], "scene": {"items": []}}],
+              "beats": [{"beat": 1, "seconds": 3, "steps": {"main": [{"who": "pat", "action": "think", "emotion": "calm"}]}}]}
+        rig = compile_story(st)["scene"]["panels"][0]["actors"][0]["rig"]
+        self.assertEqual(HAND_POSES[round(rig.T["hpr"](1.5))], "fist")
+        self.assertEqual(HAND_POSES[round(rig.T["hpr"](3.0))], "open")
+
 if __name__ == "__main__":
     unittest.main()
