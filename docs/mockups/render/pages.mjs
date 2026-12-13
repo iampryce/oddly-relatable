@@ -16,4 +16,15 @@ export const PAGES = [
   fv('flow-characters', 'Flow-style proposal: Characters', '/render/flow/FlowCharacters.tsx', '/voiced/from-video/1', {id: '1'}, 1050, 1440),
   fv('flow-scenes', 'Flow-style proposal: Scenes', '/render/flow/FlowScenes.tsx', '/voiced/from-video/1', {id: '1'}, 1050, 1440),
   fv('flow-project-mobile', 'Flow-style proposal: project (phone)', '/render/flow/FlowProject.tsx', '/voiced/from-video/1', {id: '1'}, 1400, 390),
+  // Milestone 1 (2026-12-13): the From video pages inside the project frame (real layout, real pages).
+  ...[
+    ['m1-project', 'Milestone 1: shot list in the project frame', `${FV}/[id]/page.tsx`, '/voiced/from-video/1', {id: '1'}, 1250, 1440],
+    ['m1-project-paste', 'Milestone 1: first paste, parts not used (chat)', `${FV}/[id]/page.tsx`, '/voiced/from-video/2', {id: '2'}, 900, 1440],
+    ['m1-shot', 'Milestone 1: shot card in the project frame', `${FV}/[id]/shot/[n]/page.tsx`, '/voiced/from-video/1/shot/3', {id: '1', n: '3'}, 2100, 1440],
+    ['m1-refs', 'Milestone 1: references in the project frame', `${FV}/[id]/refs/page.tsx`, '/voiced/from-video/1/refs', {id: '1'}, 1350, 1440],
+    ['m1-archived', 'Milestone 1: Archived (new page)', `${FV}/[id]/archived/page.tsx`, '/voiced/from-video/1/archived', {id: '1'}, 800, 1440],
+    ['m1-project-mobile', 'Milestone 1: shot list (phone)', `${FV}/[id]/page.tsx`, '/voiced/from-video/1', {id: '1'}, 1900, 390],
+    ['m1-project-paste-mobile', 'Milestone 1: first paste (phone)', `${FV}/[id]/page.tsx`, '/voiced/from-video/2', {id: '2'}, 1100, 390],
+    ['m1-shot-mobile', 'Milestone 1: shot card (phone)', `${FV}/[id]/shot/[n]/page.tsx`, '/voiced/from-video/1/shot/3', {id: '1', n: '3'}, 3100, 390],
+  ].map(([name, label, page, path, params, height, width]) => ({...fv(name, label, page, path, params, height, width), layout: `${FV}/[id]/layout.tsx`})),
 ];

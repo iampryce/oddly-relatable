@@ -3,7 +3,9 @@
 Every picture here shows **sample data** (`render/fixtures.mjs`, hand-made) and carries a purple "SAMPLE DATA" banner.
 They are not screenshots of the live app, and nothing was deployed.
 
-- `fv-*.png`: today's From video screens (the real page code, rendered with sample data). `*-mobile` is a phone (390 px wide).
+- `fv-*.png`: the From video screens before milestone 1 (the real page code, rendered with sample data). `*-mobile` is a phone (390 px wide).
+- `m1-*.png`: milestone 1 of the plan (built in the app): the From video pages inside the project frame (menu, page, chat),
+  with the real layout. Made 2026-12-13 for the owner's review before milestone 2.
 - `flow-*.png`: the Flow-style **proposal** (`docs/dashboard-flow-style-plan.md`). Its frame and sections are prototypes in
   `render/flow/`, built from the app's real components and CSS. Prices on them are sample prices.
 

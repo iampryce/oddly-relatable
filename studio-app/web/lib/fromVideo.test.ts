@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {clock, correctionMessage, nextAction, pasteSummary, progressText, statusTone, timeText} from './fromVideo.ts';
+import {chatOpening, clock, correctionMessage, menuActive, nextAction, pasteSummary, progressText, projectMenu, statusTone, timeText} from './fromVideo.ts';
 import {itemFromFromVideo, KIND_LABEL} from './home.ts';
 
 test('times read like a clock', () => {
@@ -55,4 +55,26 @@ test('a From video shot list shows on Home under Voiced Skit', () => {
   const empty = itemFromFromVideo({id: 8, title: 'New shot list', step: 'setup', status: {tone: 'warn', text: 'x'}, counts: {shots: 0},
     created_at: '2026-12-10T00:00:00Z'}, NOW);
   assert.equal(empty.hidden, true);
+});
+
+test('the project menu lists only parts that exist, with counts', () => {
+  const m = projectMenu({id: 4, counts: {shots: 6, approved: 0, images: 0, clips: 0}, references: [{} as any, {} as any], archived_shots: [{number: 2, line: ''}]}, 3);
+  assert.deepEqual(m.map(i => [i.id, i.label, i.href, i.count]), [
+    ['shots', 'Shot list', '/voiced/from-video/4', 6], ['refs', 'References', '/voiced/from-video/4/refs', 2],
+    ['archived', 'Archived', '/voiced/from-video/4/archived', 4]]);
+  assert.equal(projectMenu({id: 1, counts: {shots: 0, approved: 0, images: 0, clips: 0}}, 0)[2].count, 0);
+});
+
+test('the menu highlights the part the page belongs to', () => {
+  assert.equal(menuActive('/voiced/from-video/4'), 'shots');
+  assert.equal(menuActive('/voiced/from-video/4/shot/3'), 'shots');
+  assert.equal(menuActive('/voiced/from-video/4/refs'), 'refs');
+  assert.equal(menuActive('/voiced/from-video/4/archived'), 'archived');
+});
+
+test('the chat opening says what to paste and when', () => {
+  const c = (shots: number) => ({shots, approved: 0, images: 0, clips: 0});
+  assert.match(chatOpening({step: 'setup', counts: c(0)}), /^First give the shot list a name/);
+  assert.match(chatOpening({step: 'paste', counts: c(0)}), /paste its whole answer here/);   // also after a paste that found no shots
+  assert.match(chatOpening({step: 'shots', counts: c(4)}), /pictures and clips are kept/);
 });

@@ -1,26 +1,24 @@
 'use client';
-// One "From video" shot list (docs/UX-STANDARD.md: one step at a time; finished steps fold into one line).
-//   1 Name and notes  ->  2 Paste ChatGPT's answer (once per batch)  ->  3 Shots (one status and Continue each)
+// One "From video" shot list (docs/UX-STANDARD-v2.md: one step at a time; finished steps fold into one line).
+//   1 Name and notes  ->  2 Paste ChatGPT's answer (in the chat of the project frame)  ->  3 Shots (one status and Continue each)
+// The project frame (components/ProjectFrame.tsx) loads the project; archived shots are on the Archived page.
 import Link from 'next/link';
-import {useParams, useRouter} from 'next/navigation';
+import {useRouter} from 'next/navigation';
 import {useEffect, useState} from 'react';
 import {api} from '@/lib/api';
 import {useAction, useApi} from '@/lib/hooks';
+import {useProject} from '@/components/ProjectFrame';
 import {ErrorBox} from '@/components/ui';
-import {Crumbs, FlagList, RawFlag} from '@/components/FromVideo';
-import {Project, pad2, pasteSummary, progressText, refsHref, shotHref, statusTone, timeText} from '@/lib/fromVideo';
+import {Crumbs, FlagList} from '@/components/FromVideo';
+import {Project, pad2, progressText, refsHref, shotHref, statusTone, timeText} from '@/lib/fromVideo';
 
 export default function FromVideoProject() {
-  const {id} = useParams<{id: string}>();
   const router = useRouter();
-  const {data: p, error, reload, setData} = useApi<Project>(`/from-video/projects/${id}`);
+  const {p, error, reload, setData} = useProject();
   const act = useAction(reload);
   const [editSetup, setEditSetup] = useState(false);
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
-  const [answer, setAnswer] = useState('');
-  const [pasteOpen, setPasteOpen] = useState(false);
-  const [justPasted, setJustPasted] = useState(false);
   useEffect(() => { if (p) { setTitle(t => t || p.title); setNotes(n => n || p.notes); } }, [p]);
   if (!p) return <><Crumbs /><ErrorBox error={error} />
     {error ? <p className="muted">This shot list could not be opened. <Link href="/voiced/from-video">Go back to the list</Link> and open it again.</p>
@@ -28,15 +26,9 @@ export default function FromVideoProject() {
 
   const shots = p.shots || [];
   const setupOpen = p.step === 'setup' || editSetup;
-  const showPaste = p.step !== 'setup' && (!shots.length || pasteOpen);
-  const last = p.last_paste;
   const saveSetup = () => act.run('setup', async () => {
     const v = await api<Project>(`/from-video/projects/${p.id}`, {method: 'PUT', body: {title, notes, done_setup: true}});
     setData(v); setEditSetup(false);
-  });
-  const read = () => act.run('paste', async () => {
-    const r = await api<any>(`/from-video/projects/${p.id}/paste`, {body: {text: answer}});
-    setData(r.project); setAnswer(''); setPasteOpen(false); setJustPasted(true);
   });
   const archive = () => { if (confirm('Archive this shot list? It moves to the Archive page; nothing is deleted.'))
     act.run('archive', async () => { await api(`/from-video/projects/${p.id}/archive`, {method: 'POST'}); router.push('/voiced/from-video'); }); };
@@ -62,27 +54,14 @@ export default function FromVideoProject() {
         : <div className="card spread small"><span>✓ Name and notes{p.notes ? <> · <span className="muted">{p.notes.slice(0, 90)}{p.notes.length > 90 ? '…' : ''}</span></> : null}</span>
           <button className="btn sm" onClick={() => setEditSetup(true)}>Change</button></div>}
 
-      {/* 2. Paste ChatGPT's answer */}
-      {p.step === 'setup' ? null : showPaste ? <section className="card stack" aria-label="Paste ChatGPT's answer">
+      {/* 2. Paste ChatGPT's answer: the box is in the chat */}
+      {p.step === 'setup' ? null : !shots.length ? <section className="card stack" aria-label="Paste ChatGPT's answer">
         <h2 style={{margin: 0}}>2 · Paste ChatGPT&apos;s answer</h2>
-        <p className="small muted" style={{margin: 0}}>Copy ChatGPT&apos;s whole answer (the shot table and the prompts) and paste it here as it is.
-          {shots.length ? ' A later batch adds new shots and updates shots with the same number; pictures and clips you added are kept.' : ''}</p>
-        <textarea aria-label="Paste ChatGPT's answer" value={answer} onChange={e => setAnswer(e.target.value)} rows={14}
-          className="mono" style={{width: '100%', fontSize: 13}} placeholder="Paste ChatGPT's answer" />
-        <div className="row"><button className="btn primary" disabled={!answer.trim() || !!act.busy} onClick={read}>{act.busy === 'paste' ? 'Reading…' : 'Read it · Free'}</button>
-          {shots.length ? <button className="btn" onClick={() => { setPasteOpen(false); setAnswer(''); }}>Cancel</button> : null}</div>
+        <p style={{margin: 0}}><span className="ep-status warn">Waiting for you: paste ChatGPT&apos;s whole answer in the chat box</span></p>
+        <p className="small muted" style={{margin: 0}}>Copy ChatGPT&apos;s whole answer (the shot table and the prompts) and paste it as it is.</p>
       </section>
-        : <div className="card stack small">
-          <div className="spread"><span>✓ {shots.length} shot{shots.length === 1 ? '' : 's'} from {p.pastes} paste{p.pastes === 1 ? '' : 's'}</span>
-            <button className="btn sm" onClick={() => setPasteOpen(true)}>Paste the next batch</button></div>
-          {last && justPasted ? <div className="alert good" role="status" style={{margin: 0}}>{pasteSummary(last)}</div> : null}
-        </div>}
-
-      {last && last.flags.length && (justPasted || showPaste || !shots.length) ? <section className="card stack" aria-label="Not used from the last paste">
-        <h3 style={{margin: 0}}>{last.flags.length} part{last.flags.length === 1 ? '' : 's'} of the last paste {last.flags.length === 1 ? 'was' : 'were'} not used</h3>
-        <p className="small muted" style={{margin: 0}}>Nothing was guessed. If a part matters, ask ChatGPT to send it again in the shot format, then paste the answer.</p>
-        {last.flags.map((f, i) => <RawFlag key={i} message={f.message} raw={f.raw} />)}
-      </section> : null}
+        : <div className="card spread small"><span>✓ {shots.length} shot{shots.length === 1 ? '' : 's'} from {p.pastes} paste{p.pastes === 1 ? '' : 's'}</span>
+          <span className="muted">Paste the next batch in the chat box.</span></div>}
 
       {/* 3. Shots */}
       {shots.length ? <section className="card stack" aria-label="Shots">
@@ -108,9 +87,6 @@ export default function FromVideoProject() {
         <summary>Details</summary>
         <div className="stack" style={{marginTop: 10}}>
           <PasteHistory projectId={p.id} count={p.pastes || 0} />
-          {p.archived_shots?.length ? <div className="stack"><b>Archived shots</b>{p.archived_shots.map(a => (
-            <div className="spread" key={a.number}><span>Shot {pad2(a.number)} <span className="muted">{a.line.slice(0, 80)}</span></span>
-              <button className="btn sm" onClick={() => act.run('un', () => api(`/from-video/projects/${p.id}/shots/${a.number}/unarchive`, {method: 'POST'}))}>Unarchive</button></div>))}</div> : null}
           {p.archived ? null : <div><button className="btn sm" disabled={!!act.busy} onClick={archive}>Archive this shot list</button>
             <span className="muted"> It moves to the Archive page; nothing is deleted.</span></div>}
         </div>

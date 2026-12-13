@@ -63,7 +63,9 @@ for (const p of PAGES) {
   globalThis.__route = p.route; globalThis.__API = API; globalThis.__missing = new Set();
   const Page = (await import(transpile(p.page))).default;
   const Shell = p.shell ? (await import(transpile(p.shell))).default : null;
-  const body = renderToStaticMarkup(Shell ? h(Shell, null, h(Page)) : h(Page));
+  const Layout = p.layout ? (await import(transpile(p.layout))).default : null;
+  const inner = Layout ? h(Layout, null, h(Page)) : h(Page);
+  const body = renderToStaticMarkup(Shell ? h(Shell, null, inner) : inner);
   if (globalThis.__missing.size) console.log(`${p.name}: no sample data for ${[...globalThis.__missing].join(', ')}`);
   const banner = `<div class="mockup-banner" role="note">SAMPLE DATA · mockup for review, not the live app · ${p.label}</div>`;
   fs.writeFileSync(`/work/html/${p.name}.html`, `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${p.label} (sample data)</title><style>${css}</style></head><body>${banner}${body}</body></html>`);

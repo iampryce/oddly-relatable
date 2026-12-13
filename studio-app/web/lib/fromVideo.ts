@@ -26,6 +26,29 @@ export const BASE = '/voiced/from-video';
 export const projectHref = (id: number) => `${BASE}/${id}`;
 export const shotHref = (id: number, n: number) => `${BASE}/${id}/shot/${n}`;
 export const refsHref = (id: number) => `${BASE}/${id}/refs`;
+export const archivedHref = (id: number) => `${BASE}/${id}/archived`;
+
+// The project frame (docs/UX-STANDARD-v2.md rule 7, milestone 1 of docs/dashboard-flow-style-plan.md): the project menu.
+// Only parts that exist are listed; Media, Characters, Scenes and Uploads come in later milestones.
+export type MenuId = 'shots' | 'refs' | 'archived';
+export type MenuItem = {id: MenuId; label: string; href: string; count: number};
+export function projectMenu(p: Pick<Project, 'id' | 'counts' | 'references' | 'archived_shots'>, archivedRefs: number): MenuItem[] {
+  return [
+    {id: 'shots', label: 'Shot list', href: projectHref(p.id), count: p.counts.shots},
+    {id: 'refs', label: 'References', href: refsHref(p.id), count: p.references?.length || 0},
+    {id: 'archived', label: 'Archived', href: archivedHref(p.id), count: (p.archived_shots?.length || 0) + archivedRefs},
+  ];
+}
+export function menuActive(path: string): MenuId {
+  return /\/refs(\/|$)/.test(path) ? 'refs' : /\/archived(\/|$)/.test(path) ? 'archived' : 'shots';
+}
+
+// The chat's first message: what to paste, and when. The chat only reads pastes for now (no paid calls, no new backend).
+export function chatOpening(p: Pick<Project, 'step' | 'counts'>): string {
+  if (p.step === 'setup') return 'First give the shot list a name and your notes. Then paste ChatGPT\'s answer here.';
+  if (!p.counts.shots) return 'Ask ChatGPT for the shot list, then paste its whole answer here, as it is.';
+  return 'Paste the next batch from ChatGPT here. New shots are added; shots with the same number are updated, and their pictures and clips are kept.';
+}
 
 export const pad2 = (n: number) => String(n).padStart(2, '0');
 

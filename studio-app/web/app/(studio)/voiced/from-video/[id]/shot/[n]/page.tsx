@@ -3,22 +3,26 @@
 // clip, then Looks good (the owner's approval: the only way a shot becomes Approved) or Redo with a correction for ChatGPT.
 import Link from 'next/link';
 import {useParams} from 'next/navigation';
-import {useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {api, uploadFile} from '@/lib/api';
 import {useAction, useApi} from '@/lib/hooks';
+import {useProject} from '@/components/ProjectFrame';
 import {ErrorBox} from '@/components/ui';
 import {CopyButton, Crumbs, FileSlot, FlagList, Text} from '@/components/FromVideo';
-import {FIELD_LABEL, Project, Shot, correctionMessage, historyValue, nextAction, pad2, projectHref, refsHref, shotHref, statusTone, timeText} from '@/lib/fromVideo';
+import {FIELD_LABEL, Shot, correctionMessage, historyValue, nextAction, pad2, projectHref, refsHref, shotHref, statusTone, timeText} from '@/lib/fromVideo';
 
 export default function FromVideoShot() {
   const {id, n} = useParams<{id: string; n: string}>();
-  const project = useApi<Project>(`/from-video/projects/${id}`);
+  const project = useProject();
   const {data: s, error, reload, setData} = useApi<Shot>(`/from-video/projects/${id}/shots/${n}`);
+  // a paste in the chat can update this shot: load it again
+  const seen = useRef(project.pasted);
+  useEffect(() => { if (project.pasted !== seen.current) { seen.current = project.pasted; reload(); } }, [project.pasted, reload]);
   const act = useAction();
   const [problem, setProblem] = useState('');
   const [notes, setNotes] = useState<string | null>(null);
   const base = `/from-video/projects/${id}/shots/${n}`;
-  const p = project.data ? {id: project.data.id, title: project.data.title} : undefined;
+  const p = project.p ? {id: project.p.id, title: project.p.title} : undefined;
   if (!s) return <><Crumbs project={p} /><ErrorBox error={error} />
     {error ? <p className="muted">This shot could not be opened. <Link href={projectHref(Number(id))}>Go back to the shot list</Link>.</p> : <p className="muted">Loading…</p>}</>;
 
@@ -94,7 +98,7 @@ export default function FromVideoShot() {
           <textarea value={problem} onChange={e => setProblem(e.target.value)} rows={3} style={{width: '100%'}}
             placeholder="e.g. Kay should hold the plant, and the line is too long for 3 seconds." /></label>
         <div className="row"><CopyButton text={problem.trim() ? correctionMessage(s, problem) : ''} label="Copy the message for ChatGPT" />
-          <span className="small muted">Paste it into ChatGPT, then paste ChatGPT&apos;s new shot into the shot list (Paste the next batch).</span></div>
+          <span className="small muted">Paste it into ChatGPT, then paste ChatGPT&apos;s new shot in the chat box.</span></div>
         {problem.trim() ? <Text text={correctionMessage(s, problem)} /> : null}
       </section>
 

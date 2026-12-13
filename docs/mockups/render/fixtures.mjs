@@ -47,12 +47,13 @@ const counts = {shots: 4, approved: 1, images: 3, clips: 2, flagged: 1};
 export const PROJECT = {
   id: 1, title: 'Sample: The plastic plant', notes: 'Two flatmates, one plant, 12 seconds. (Sample notes.)', step: 'shots', archived: false,
   created_at: '2026-12-12T18:00:00Z', updated_at: T, status: {tone: 'warn', text: 'Waiting for you: 3 of 4 shots to finish'}, counts,
-  shots: SHOTS, archived_shots: [], references: REFS, missing_references: ['Kitchen'], pastes: 2,
+  shots: SHOTS, archived_shots: [{number: 5, line: 'Kay: "Fine. I\'ll water the fridge."'}], references: REFS, missing_references: ['Kitchen'], pastes: 2,
   last_paste: {id: 2, at: T, added: [4], updated: [2], unchanged: [], archived_updated: [], found: 2,
     flags: [{kind: 'outside', message: 'Text outside any shot was not used.', raw: 'next'}]},
 };
 export const NEW_PROJECT = {
-  ...PROJECT, id: 2, title: 'Sample: The gym card', step: 'paste', shots: [], references: [], missing_references: [], pastes: 1,
+  ...PROJECT, id: 2, title: 'Sample: The gym card', notes: 'Gym receptionist, one card that will not scan. (Sample notes.)', step: 'paste',
+  shots: [], archived_shots: [], references: [], missing_references: [], pastes: 1,
   counts: {shots: 0, approved: 0, images: 0, clips: 0, flagged: 0}, status: {tone: 'warn', text: "Waiting for you: paste ChatGPT's answer"},
   last_paste: {id: 1, at: T, added: [], updated: [], unchanged: [], found: 0,
     flags: [{kind: 'number', message: "'Shot 3a' is not a plain shot number (1, 2, 3 …). Ask ChatGPT to number the shots 1, 2, 3; nothing from this shot was used.",
@@ -78,5 +79,6 @@ export const API = {
   '/from-video/projects/1/pastes?n=2': [{id: 1, at: '2026-12-12T18:05:00Z', chars: 974, sha256: '', added: [1, 2, 3], updated: [], unchanged: [], flags: 2},
     {id: 2, at: T, chars: 661, sha256: '', added: [4], updated: [2], unchanged: [], flags: 1}],
   '/from-video/projects/2/pastes?n=1': [{id: 1, at: T, chars: 646, sha256: '', added: [], updated: [], unchanged: [], flags: 2}],
-  '/from-video/projects/1/refs?archived=true': [],
+  '/from-video/projects/1/refs?archived=true': [{...ref(4, 'Old sofa', 'set', 90), archived: true}],
+  '/from-video/projects/2/refs?archived=true': [],
 };

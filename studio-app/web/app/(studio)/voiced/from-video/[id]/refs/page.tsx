@@ -1,21 +1,20 @@
 'use client';
 // The references of one "From video" shot list: a name, Character or Set, and your own picture. The shot cards show them
-// in the order the shot names them. Archive only; a replaced picture stays stored.
+// in the order the shot names them. Archive only; a replaced picture stays stored. Archived references are on the Archived page.
 import Link from 'next/link';
-import {useParams, useSearchParams} from 'next/navigation';
+import {useSearchParams} from 'next/navigation';
 import {useEffect, useRef, useState} from 'react';
 import {api, uploadFile} from '@/lib/api';
-import {useAction, useApi} from '@/lib/hooks';
+import {useAction} from '@/lib/hooks';
+import {useProject} from '@/components/ProjectFrame';
 import {ErrorBox} from '@/components/ui';
 import {Crumbs, FileSlot} from '@/components/FromVideo';
-import {Project, Ref, projectHref} from '@/lib/fromVideo';
+import {Ref, archivedHref, projectHref} from '@/lib/fromVideo';
 
 export default function FromVideoReferences() {
-  const {id} = useParams<{id: string}>();
   const asked = useSearchParams().get('name') || '';
-  const {data: p, error, reload} = useApi<Project>(`/from-video/projects/${id}`);
-  const archived = useApi<Ref[]>(`/from-video/projects/${id}/refs?archived=true`);
-  const act = useAction(async () => { await reload(); await archived.reload(); });
+  const {p, error, reload, reloadArchived, archivedRefs} = useProject();
+  const act = useAction(async () => { await reload(); await reloadArchived(); });
   const [name, setName] = useState(asked);
   const [kind, setKind] = useState<'character' | 'set'>('character');
   const [file, setFile] = useState<File | null>(null);
@@ -69,9 +68,7 @@ export default function FromVideoReferences() {
         </div>
       </section> : null}
 
-      {archived.data?.length ? <details className="card small"><summary>Archived references ({archived.data.length})</summary>
-        <div className="stack" style={{marginTop: 10}}>{archived.data.map(r => <div key={r.id} className="spread"><span>{r.name}</span>
-          <button className="btn sm" onClick={() => refAction(r, 'unarchive')}>Unarchive</button></div>)}</div></details> : null}
+      {archivedRefs.length ? <p className="small muted">{archivedRefs.length} archived reference{archivedRefs.length === 1 ? '' : 's'}: see <Link href={archivedHref(p.id)}>Archived</Link>.</p> : null}
 
       <div><Link className="btn" href={projectHref(p.id)}>Back to the shot list</Link></div>
     </div>

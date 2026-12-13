@@ -44,3 +44,4 @@
   .flow-tabs a.on { color: var(--accent); font-weight: 700; }
 }
 .main:has(.flow) { max-width: none; padding: 0; }
+@media (min-width: 761px) { .mockup-banner ~ .app .pframe-chat { top: 87px; height: calc(100vh - 87px); } }   /* room for the banner */
