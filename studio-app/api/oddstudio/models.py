@@ -500,3 +500,68 @@ class AiShotStep(Timestamps, Base):
     error: Mapped[str] = mapped_column(Text, default="")
     retry_approved_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
     history: Mapped[list] = mapped_column(JSON, default=list)        # earlier attempts (task id, status, error), kept
+
+
+class FromVideoProject(Timestamps, Base):
+    """Voiced Skit "From video" (docs/voiced-from-video-plan-v2.md): the owner pastes ChatGPT's shot table for a reference
+    video; the dashboard keeps the shots, the references and every paste. Nothing is deleted: archive only."""
+    __tablename__ = "from_video_projects"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(200), default="")
+    notes: Mapped[str] = mapped_column(Text, default="")              # the owner's reference notes
+    step: Mapped[str] = mapped_column(String(20), default="setup")    # setup | paste | shots
+    channel_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class FromVideoShot(Timestamps, Base):
+    """One shot. The prompt texts are ChatGPT's, stored exactly as pasted; a later paste replaces them and the old text
+    goes to `history`. `status` becomes "approved" ONLY through the owner's Looks good click."""
+    __tablename__ = "from_video_shots"
+    __table_args__ = (UniqueConstraint("project_id", "number", name="uq_from_video_shot_number"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(Integer, index=True)
+    number: Mapped[int] = mapped_column(Integer)
+    start_s: Mapped[float | None] = mapped_column(Float, nullable=True)
+    end_s: Mapped[float | None] = mapped_column(Float, nullable=True)
+    seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    speaker: Mapped[str] = mapped_column(Text, default="")
+    line: Mapped[str] = mapped_column(Text, default="")
+    image_prompt: Mapped[str] = mapped_column(Text, default="")
+    video_prompt: Mapped[str] = mapped_column(Text, default="")
+    refs: Mapped[list] = mapped_column(JSON, default=list)            # reference names, in order
+    extra: Mapped[dict] = mapped_column(JSON, default=dict)           # other labelled details from ChatGPT, verbatim
+    status: Mapped[str] = mapped_column(String(20), default="todo")   # todo | image_ready | clip_ready | approved | redo
+    image: Mapped[dict | None] = mapped_column(JSON, nullable=True)   # {key, name, size, sha256, type, added_at}
+    clip: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    files_history: Mapped[list] = mapped_column(JSON, default=list)   # replaced files (still stored)
+    notes: Mapped[str] = mapped_column(Text, default="")              # the owner's own notes
+    history: Mapped[list] = mapped_column(JSON, default=list)         # [{paste_id, at, old: {field: text}}]
+    paste_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approved_by: Mapped[str] = mapped_column(String(200), default="")
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class FromVideoRef(Timestamps, Base):
+    """A character or set picture the shots refer to by name (the project's own file, never a frame of someone's video)."""
+    __tablename__ = "from_video_refs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(Integer, index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[str] = mapped_column(String(20), default="character")  # character | set
+    picture: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    files_history: Mapped[list] = mapped_column(JSON, default=list)
+    position: Mapped[int] = mapped_column(Integer, default=0)            # upload order
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class FromVideoPaste(Base):
+    """Every paste, verbatim and never edited."""
+    __tablename__ = "from_video_pastes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(Integer, index=True)
+    text: Mapped[str] = mapped_column(Text, default="")
+    sha256: Mapped[str] = mapped_column(String(64), default="")
+    result: Mapped[dict] = mapped_column(JSON, default=dict)          # {added, updated, unchanged, flags}
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

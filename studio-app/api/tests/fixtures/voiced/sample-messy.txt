@@ -1,0 +1,23 @@
+Okay, here goes. I watched the clip twice.
+
+Shot 01 (0:00 - 0:03)
+Who speaks: Ada
+Spoken line: Morning.
+Image prompt: Stickman Ada yawning in a doorway, medium shot, 9:16.
+Camera: medium, static
+This bit has no label and the parser must not guess where it goes.
+Video prompt: 0-3 s: Ada yawns and waves. Static camera. Ada says: "Morning."
+
+Shot 02 (around three seconds)
+Who speaks: Ada
+Spoken line: Morning.
+Image prompt: Ada at the kettle, close-up, 9:16.
+Characters: Ada, Kettle
+
+Shot 3a (0:06 - 0:08)
+Who speaks: Ada
+Spoken line: Coffee first.
+Image prompt: Ada hugging a mug.
+Video prompt: 0-2 s: Ada sips.
+
+Let me know if you want shot 4.

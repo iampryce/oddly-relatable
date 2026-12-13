@@ -1,0 +1,368 @@
+"""Voiced Skit "From video" (docs/voiced-from-video-plan-v2.md): the parser on the hand-made samples
+(tests/fixtures/voiced/sample-*.txt, NOT real ChatGPT answers), the shot-list flags, Copy returning the stored text byte
+for byte, approval only by the owner's click, re-pasting keeping attached files and history, archive only, and the
+0027 migration."""
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import Env
+
+FIX = Path(__file__).resolve().parent / "fixtures" / "voiced"
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+PNG2 = b"\x89PNG\r\n\x1a\n" + b"\x01" * 64
+MP4 = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 64
+MP4_2 = b"\x00\x00\x00\x18ftypisom" + b"\x02" * 64
+
+
+def sample(name: str) -> str:
+    return (FIX / name).read_text(encoding="utf-8")
+
+
+class ParserTests(unittest.TestCase):
+    def parse(self, text):
+        from oddstudio.from_video import parse_answer
+        return parse_answer(text)
+
+    def test_samples_are_marked_hand_made(self):
+        names = sorted(p.name for p in FIX.glob("*.txt"))
+        self.assertTrue(names)
+        self.assertTrue(all(n.startswith("sample-") for n in names), names)
+        self.assertIn("HAND-MADE", (FIX / "README.md").read_text())
+
+    def test_every_stored_text_is_verbatim_from_the_paste(self):
+        """Never rewritten or shortened: each stored text is an exact piece of the pasted answer."""
+        for f in FIX.glob("sample-*.txt"):
+            text = f.read_text(encoding="utf-8")
+            for s in self.parse(text).shots:
+                for k in ("speaker", "line", "image_prompt", "video_prompt"):
+                    if k in s.fields:
+                        self.assertIn(s.fields[k], text, f"{f.name} shot {s.number} {k}")
+                for k, v in s.extra.items():
+                    self.assertIn(v.split("\n")[0], text, f"{f.name} shot {s.number} extra {k}")
+
+    def test_table(self):
+        r = self.parse(sample("sample-table.txt"))
+        self.assertEqual([s.number for s in r.shots], [1, 2, 3])
+        s3 = r.shots[2].fields
+        self.assertEqual(s3["speaker"], "Kay")
+        self.assertEqual(s3["line"], '"It\'s plastic, Rob."')
+        self.assertEqual((s3["start_s"], s3["end_s"], s3["seconds"]), (6.0, 9.0, 3.0))
+        self.assertEqual(s3["refs"], ["Kay", "Rob", "Flat living room"])
+        self.assertTrue(s3["image_prompt"].startswith("Kay and Rob side by side"))
+        outside = [f for f in r.flags if f["kind"] == "outside"]
+        self.assertEqual(len(outside), 2)        # the sentence before the table and the question after it
+        self.assertIn("Want me to continue", outside[1]["raw"])
+
+    def test_headings_and_labelled_lines(self):
+        r = self.parse(sample("sample-headings.txt"))
+        self.assertEqual([s.number for s in r.shots], [1, 2, 3])
+        self.assertEqual(r.shots[0].fields["refs"], ["Mo", "Hallway"])
+        self.assertEqual(r.shots[1].fields["refs"], ["Hallway"])          # "Characters: none" names nobody
+        self.assertEqual(r.shots[1].fields["line"], "(no line)")
+        self.assertEqual(r.shots[2].fields["seconds"], 2.0)
+        self.assertEqual(r.flags, [])
+
+    def test_prompts_in_code_fences_keep_every_line(self):
+        text = sample("sample-labelled-fences.txt")
+        r = self.parse(text)
+        self.assertEqual([s.number for s in r.shots], [1, 2])
+        vp = r.shots[0].fields["video_prompt"]
+        self.assertTrue(vp.startswith("0–1 s: Jo raises the carrot.\n1–2.5 s:"))
+        self.assertIn("Camera: static.\n", vp)                           # a labelled-looking line inside a prompt stays in it
+        self.assertTrue(vp.endswith("exactly as in the image."))
+        self.assertEqual(r.shots[0].fields["seconds"], 2.5)
+        self.assertEqual(r.shots[1].fields["refs"], ["Jo", "Kitchen", "Cake"])
+        self.assertEqual(r.shots[0].fields["speaker"], "Jo")
+
+    def test_messy_answer_is_flagged_not_guessed(self):
+        r = self.parse(sample("sample-messy.txt"))
+        self.assertEqual([s.number for s in r.shots], [1, 2])            # "Shot 3a" is not placed
+        kinds = [f["kind"] for f in r.flags]
+        self.assertIn("number", kinds)
+        num = next(f for f in r.flags if f["kind"] == "number")
+        self.assertIn("Coffee first.", num["raw"])
+        unplaced = [f["raw"] for f in r.flags if f["kind"] == "unplaced"]
+        self.assertIn("This bit has no label and the parser must not guess where it goes.", unplaced)
+        s1, s2 = r.shots[0], r.shots[1]
+        self.assertEqual(s1.extra.get("Camera"), "medium, static")       # an unknown label is kept, not dropped
+        self.assertNotIn("video_prompt", s2.fields)
+        self.assertNotIn("seconds", s2.fields)                           # "around three seconds" is not turned into a time
+        self.assertEqual(s2.extra.get("Heading"), "around three seconds")
+
+    def test_same_shot_twice_in_one_paste_uses_neither(self):
+        r = self.parse("Shot 01\nSpoken line: A\nShot 01\nSpoken line: B\nShot 02\nSpoken line: C\n")
+        self.assertEqual([s.number for s in r.shots], [2])
+        self.assertEqual(sum(f["kind"] == "duplicate" for f in r.flags), 2)
+
+    def test_bad_table_row_and_bad_time_are_flagged(self):
+        text = "| Shot | Time | Spoken line |\n|---|---|---|\n| 1 | 0:00-0:02 | Hi |\n| 2 | soon | Bye |\n| 3 | 0:04 |\n"
+        r = self.parse(text)
+        self.assertEqual([s.number for s in r.shots], [1, 2])
+        self.assertNotIn("seconds", r.shots[1].fields)
+        self.assertTrue(any(f["kind"] == "time" and f["raw"] == "soon" for f in r.flags))
+        self.assertTrue(any(f["kind"] == "table" and f["raw"] == "| 3 | 0:04 |" for f in r.flags))
+
+    def test_crlf_and_empty_input(self):
+        r = self.parse("Shot 1 (0:00-0:02)\r\nSpoken line: Hi there\r\n")
+        self.assertEqual(r.shots[0].fields["line"], "Hi there")
+        self.assertEqual(self.parse("").shots, [])
+        self.assertEqual(self.parse("   \n").flags, [])
+
+
+class FlagTests(unittest.TestCase):
+    def flags(self, shots, pictures=()):
+        from oddstudio.from_video import shot_flags
+        full = [{"image_prompt": "img", "video_prompt": "vid", "refs": [], **s} for s in shots]
+        return shot_flags(full, set(pictures))
+
+    def kinds(self, out, n):
+        return [f["kind"] for f in out[n]]
+
+    def test_speed(self):
+        out = self.flags([{"number": 1, "line": "one two three four five six seven eight", "seconds": 3.0},   # 2.67/s
+                          {"number": 2, "line": "one two three four five six seven", "seconds": 3.0},        # 2.33/s
+                          {"number": 3, "line": "one two three four five", "seconds": 2.0},                  # exactly 2.5
+                          {"number": 4, "line": "(no line)", "seconds": 0.5}])
+        self.assertIn("fast", self.kinds(out, 1))
+        self.assertIn("8 words in 3 s", out[1][0]["message"])
+        self.assertNotIn("fast", self.kinds(out, 2))
+        self.assertNotIn("fast", self.kinds(out, 3))
+        self.assertEqual(out[4], [])
+
+    def test_duplicate_line(self):
+        out = self.flags([{"number": 1, "line": "Morning.", "seconds": 2}, {"number": 2, "line": '"morning"', "seconds": 2},
+                          {"number": 3, "line": "Evening.", "seconds": 2}])
+        self.assertIn("same_line", self.kinds(out, 1))
+        self.assertIn("shot 2", next(f for f in out[1] if f["kind"] == "same_line")["message"])
+        self.assertNotIn("same_line", self.kinds(out, 3))
+
+    def test_missing_prompts_and_reference_pictures(self):
+        out = self.flags([{"number": 1, "line": "", "seconds": 2, "image_prompt": "", "video_prompt": " ", "refs": ["Kay", "kitchen"]}],
+                         pictures={"Kitchen"})
+        self.assertEqual(self.kinds(out, 1), ["no_image_prompt", "no_video_prompt", "no_picture"])
+        self.assertIn("Kay has no picture yet", out[1][2]["message"])
+
+
+class ApiTests(unittest.TestCase):
+    def setUp(self):
+        self.env = Env().login()
+        self.c = self.env.client
+
+    def tearDown(self):
+        self.env.close()
+
+    def new(self):
+        r = self.c.post("/api/from-video/projects", json={"title": "Plant test"})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()["id"]
+
+    def paste(self, pid, text):
+        r = self.c.post(f"/api/from-video/projects/{pid}/paste", json={"text": text})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def shot(self, pid, n):
+        r = self.c.get(f"/api/from-video/projects/{pid}/shots/{n}")
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def put(self, path, data):
+        return self.c.put(f"/api/from-video{path}", content=data, headers={"Content-Type": "application/octet-stream"})
+
+    def test_paste_is_stored_verbatim_and_copy_returns_the_exact_text(self):
+        pid = self.new()
+        text = sample("sample-labelled-fences.txt").replace("\n", "\r\n") + "   trailing\t"
+        res = self.paste(pid, text)
+        self.assertEqual(res["added"], [1, 2])
+        stored = self.c.get(f"/api/from-video/projects/{pid}/pastes/{res['paste_id']}").json()["text"]
+        self.assertEqual(stored.encode("utf-8"), text.encode("utf-8"))
+        s1 = self.shot(pid, 1)
+        expect = text.split("**Video prompt:**\r\n```\r\n", 1)[1].split("\r\n```", 1)[0].replace("\r\n", "\n")
+        self.assertEqual(s1["video_prompt"].encode("utf-8"), expect.encode("utf-8"))
+        self.assertEqual(s1["line"], '"Day one of my diet."')
+        ref = sample("sample-table.txt")
+        pid2 = self.new()
+        self.paste(pid2, ref)
+        s2 = self.shot(pid2, 2)
+        cell = "0–3 s: Rob shrugs and lifts the can. Slow push-in. Rob says: \"It looked thirsty.\""
+        self.assertEqual(s2["video_prompt"].encode("utf-8"), cell.encode("utf-8"))
+        self.assertIn(s2["image_prompt"], ref)
+
+    def test_empty_paste_says_the_fix(self):
+        pid = self.new()
+        r = self.c.post(f"/api/from-video/projects/{pid}/paste", json={"text": "  \n "})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("Paste ChatGPT's whole answer", r.json()["detail"])
+
+    def test_nothing_is_approved_without_the_owners_click(self):
+        pid = self.new()
+        self.paste(pid, sample("sample-table.txt"))
+        self.assertEqual(self.shot(pid, 1)["status"], "todo")
+        self.assertEqual(self.put(f"/projects/{pid}/shots/1/image?name=a.png", PNG).json()["status"], "image_ready")
+        self.assertEqual(self.put(f"/projects/{pid}/shots/1/clip?name=a.mp4", MP4).json()["status"], "clip_ready")
+        self.paste(pid, sample("sample-table.txt"))                      # the same answer again changes nothing
+        self.assertEqual(self.shot(pid, 1)["status"], "clip_ready")
+        statuses = {s["status"] for s in self.c.get(f"/api/from-video/projects/{pid}").json()["shots"]}
+        self.assertNotIn("approved", statuses)
+        r = self.c.post(f"/api/from-video/projects/{pid}/shots/2/looks-good")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("Add the clip first", r.json()["detail"])
+        s = self.c.post(f"/api/from-video/projects/{pid}/shots/1/looks-good").json()
+        self.assertEqual((s["status"], s["status_label"]), ("approved", "Approved"))
+        from oddstudio.db import new_session
+        from oddstudio.models import FromVideoShot
+        with new_session() as db:
+            row = db.query(FromVideoShot).filter_by(project_id=pid, number=1).one()
+            self.assertEqual(row.approved_by, "owner@example.com")
+        # a new clip removes the approval; so does a re-paste that changes the shot's text
+        self.assertEqual(self.put(f"/projects/{pid}/shots/1/clip?name=b.mp4", MP4_2).json()["status"], "clip_ready")
+        self.c.post(f"/api/from-video/projects/{pid}/shots/1/looks-good")
+        self.paste(pid, sample("sample-table.txt").replace("hands on hips", "arms folded"))
+        s = self.shot(pid, 1)
+        self.assertEqual(s["status"], "clip_ready")
+        self.assertIsNone(s["approved_at"])
+        self.assertIn("approval was removed", s["history"][-1]["note"])
+        # Redo stays until a new file is added
+        self.assertEqual(self.c.post(f"/api/from-video/projects/{pid}/shots/1/redo").json()["status"], "redo")
+        self.paste(pid, sample("sample-table.txt"))
+        self.assertEqual(self.shot(pid, 1)["status"], "redo")
+        self.assertEqual(self.put(f"/projects/{pid}/shots/1/image", PNG2).json()["status"], "image_ready")
+
+    def test_next_batch_adds_and_updates_by_number_and_keeps_files(self):
+        pid = self.new()
+        first = sample("sample-table.txt")
+        self.paste(pid, first)
+        self.put(f"/projects/{pid}/shots/2/image?name=rob.png", PNG)
+        self.put(f"/projects/{pid}/shots/2/clip?name=rob.mp4", MP4)
+        self.c.put(f"/api/from-video/projects/{pid}/shots/2/notes", json={"notes": "my own note"})
+        before = self.shot(pid, 2)
+        res = self.paste(pid, sample("sample-next-batch.txt"))
+        self.assertEqual((res["added"], res["updated"]), ([4], [2]))
+        after = self.shot(pid, 2)
+        self.assertEqual(after["image"]["url"].split("?")[0], before["image"]["url"].split("?")[0])
+        self.assertEqual(after["clip"]["url"].split("?")[0], before["clip"]["url"].split("?")[0])
+        self.assertEqual(after["line"], "It looked really thirsty.")
+        self.assertEqual(after["notes"], "my own note")
+        old = after["history"][-1]["old"]
+        self.assertEqual(old["line"], '"It looked thirsty."')
+        self.assertEqual(old["image_prompt"], "Stickman Rob on the sofa holding a watering can, close-up, 9:16.")
+        self.assertEqual(self.shot(pid, 1)["history"], [])               # shots not in the batch are untouched
+        proj = self.c.get(f"/api/from-video/projects/{pid}").json()
+        self.assertEqual([s["number"] for s in proj["shots"]], [1, 2, 3, 4])
+        self.assertEqual(proj["pastes"], 2)
+        self.assertEqual(len(self.c.get(f"/api/from-video/projects/{pid}/pastes").json()), 2)
+
+    def test_replaced_files_stay_stored(self):
+        pid = self.new()
+        self.paste(pid, sample("sample-headings.txt"))
+        a = self.put(f"/projects/{pid}/shots/1/image?name=one.png", PNG).json()
+        b = self.put(f"/projects/{pid}/shots/1/image?name=two.png", PNG2).json()
+        self.assertNotEqual(a["image"]["url"].split("?")[0], b["image"]["url"].split("?")[0])
+        self.assertEqual(len(b["files_history"]), 1)
+        from oddstudio.storage import storage
+        from oddstudio.db import new_session
+        from oddstudio.models import FromVideoShot
+        with new_session() as db:
+            row = db.query(FromVideoShot).filter_by(project_id=pid, number=1).one()
+            self.assertEqual(storage().local_path(row.files_history[0]["key"]).read_bytes(), PNG)
+            self.assertEqual(storage().local_path(row.image["key"]).read_bytes(), PNG2)
+
+    def test_wrong_files_are_refused_with_the_fix(self):
+        pid = self.new()
+        self.paste(pid, sample("sample-headings.txt"))
+        r = self.put(f"/projects/{pid}/shots/1/image", MP4)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("PNG, JPEG or WebP", r.json()["detail"])
+        r = self.put(f"/projects/{pid}/shots/1/clip", PNG)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("MP4, MOV or WebM", r.json()["detail"])
+        self.assertEqual(self.put(f"/projects/{pid}/shots/9/image", PNG).status_code, 404)
+
+    def test_flags_on_the_list_and_references(self):
+        pid = self.new()
+        self.paste(pid, sample("sample-messy.txt"))
+        proj = self.c.get(f"/api/from-video/projects/{pid}").json()
+        f = {s["number"]: [x["kind"] for x in s["flags"]] for s in proj["shots"]}
+        self.assertIn("same_line", f[1])
+        self.assertIn("no_video_prompt", f[2])
+        self.assertIn("no_picture", f[2])
+        self.assertEqual(proj["missing_references"], ["Ada", "Kettle"])
+        self.assertTrue(any(x["kind"] == "number" for x in proj["last_paste"]["flags"]))
+        r = self.put(f"/projects/{pid}/refs?name=Ada&kind=character&file=ada.png", PNG)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.put(f"/projects/{pid}/refs?name=ada&kind=character", PNG).status_code, 409)
+        self.put(f"/projects/{pid}/refs?name=Kettle&kind=set", PNG2)
+        proj = self.c.get(f"/api/from-video/projects/{pid}").json()
+        self.assertEqual(proj["missing_references"], [])
+        self.assertEqual([x["name"] for x in proj["references"]], ["Ada", "Kettle"])     # upload order
+        s2 = self.shot(pid, 2)
+        self.assertEqual([x["name"] for x in s2["references"]], ["Ada", "Kettle"])
+        self.assertTrue(s2["references"][0]["ref"]["picture"]["url"].startswith("/api/media/"))
+
+    def test_archive_only(self):
+        pid = self.new()
+        self.paste(pid, sample("sample-headings.txt"))
+        rid = self.put(f"/projects/{pid}/refs?name=Mo", PNG).json()["id"]
+        self.c.post(f"/api/from-video/projects/{pid}/shots/3/archive")
+        self.c.post(f"/api/from-video/projects/{pid}/refs/{rid}/archive")
+        proj = self.c.get(f"/api/from-video/projects/{pid}").json()
+        self.assertEqual([s["number"] for s in proj["shots"]], [1, 2])
+        self.assertEqual(proj["archived_shots"][0]["number"], 3)
+        self.assertEqual(proj["references"], [])
+        self.c.post(f"/api/from-video/projects/{pid}/archive")
+        self.assertNotIn(pid, [p["id"] for p in self.c.get("/api/from-video/projects").json()])
+        self.assertIn(pid, [p["id"] for p in self.c.get("/api/from-video/projects?archived=1").json()])
+        self.c.post(f"/api/from-video/projects/{pid}/unarchive")
+        self.assertIn(pid, [p["id"] for p in self.c.get("/api/from-video/projects").json()])
+        from oddstudio.db import new_session
+        from oddstudio.models import FromVideoRef, FromVideoShot
+        with new_session() as db:
+            self.assertEqual(db.query(FromVideoShot).filter_by(project_id=pid).count(), 3)
+            self.assertEqual(db.query(FromVideoRef).filter_by(project_id=pid).count(), 1)
+
+    def test_project_status_in_plain_words(self):
+        pid = self.new()
+        p = self.c.get(f"/api/from-video/projects/{pid}").json()
+        self.assertEqual(p["status"]["text"], "Waiting for you: name it and add your notes")
+        p = self.c.put(f"/api/from-video/projects/{pid}", json={"notes": "Two flatmates and a plant.", "done_setup": True}).json()
+        self.assertEqual(p["status"]["text"], "Waiting for you: paste ChatGPT's answer")
+        p = self.paste(pid, sample("sample-headings.txt"))["project"]
+        self.assertEqual(p["status"]["text"], "Waiting for you: 3 of 3 shots to finish")
+        self.assertEqual(self.c.put(f"/api/from-video/projects/{pid}", json={"title": " "}).status_code, 400)
+
+
+class MigrationTest(unittest.TestCase):
+    def test_0027_is_additive_and_reversible(self):
+        from alembic import command
+        from alembic.config import Config
+        from sqlalchemy import create_engine, inspect
+        from oddstudio import config
+        api = Path(__file__).resolve().parents[1]
+        cfg = Config(str(api / "alembic.ini"))
+        cfg.set_main_option("script_location", str(api / "migrations"))
+        tmp = Path(tempfile.mkdtemp(prefix="oddstudio-mig27-"))
+        old = os.environ.get("DATABASE_URL")
+        os.environ["DATABASE_URL"] = f"sqlite:///{(tmp / 'm.db').as_posix()}"
+        config.reset_settings()
+        try:
+            command.upgrade(cfg, "0022")
+            eng = create_engine(os.environ["DATABASE_URL"])
+            before = set(inspect(eng).get_table_names())
+            command.upgrade(cfg, "0027")
+            after = set(inspect(eng).get_table_names())
+            self.assertEqual(after - before, {"from_video_projects", "from_video_shots", "from_video_refs", "from_video_pastes"})
+            command.downgrade(cfg, "0022")
+            self.assertEqual(set(inspect(eng).get_table_names()), before)
+            eng.dispose()
+        finally:
+            if old is None:
+                os.environ.pop("DATABASE_URL", None)
+            else:
+                os.environ["DATABASE_URL"] = old
+            config.reset_settings()
+
+
+if __name__ == "__main__":
+    unittest.main()

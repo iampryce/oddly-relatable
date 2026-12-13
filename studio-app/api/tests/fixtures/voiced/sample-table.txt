@@ -1,0 +1,9 @@
+Here is the shot table for your reference video (batch 1 of 2).
+
+| Shot | Time | Who speaks | Spoken line | Image prompt | Video prompt | Characters | Set |
+|---|---|---|---|---|---|---|---|
+| 01 | 0:00–0:03 | Kay | "Who moved my plant?" | Stickman Kay stands by an empty window sill, hands on hips, medium shot, 9:16. | 0–3 s: Kay turns to the camera, eyebrows up. Static camera. Kay says: "Who moved my plant?" | Kay | Flat living room |
+| 02 | 0:03–0:06 | Rob | "It looked thirsty." | Stickman Rob on the sofa holding a watering can, close-up, 9:16. | 0–3 s: Rob shrugs and lifts the can. Slow push-in. Rob says: "It looked thirsty." | Rob | Flat living room |
+| 03 | 0:06–0:09 | Kay | "It's plastic, Rob." | Kay and Rob side by side, Kay pointing at a dripping plastic plant, two-shot, 9:16. | 0–3 s: Kay points, water drips from the pot. Static camera. Kay says: "It's plastic, Rob." | Kay, Rob | Flat living room |
+
+Want me to continue with shots 04–06?
