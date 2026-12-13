@@ -1,7 +1,8 @@
 'use client';
 // One shot of a "From video" shot list: copy ChatGPT's texts exactly, see the references in order, add the picture and the
 // clip, then Approve (the owner's click: the only way a shot becomes Approved, and the only way a production snapshot is
-// made; M4b) or Redo with a correction for ChatGPT. Each Copy of a prompt is recorded with its version; each picture and
+// made; M4b) or Redo with a correction for ChatGPT. M4d: the picture is the shot's start frame (shared by several shots;
+// approved frames are locked). Each Copy of a prompt is recorded with its version; each picture and
 // clip shows what it was made from.
 import Link from 'next/link';
 import {useParams} from 'next/navigation';
@@ -14,7 +15,8 @@ import {CopyButton, Crumbs, FileSlot, FlagList, Text} from '@/components/FromVid
 import {ProviderLinks} from '@/components/Providers';
 import {MadeFrom, PromptVersions, SnapshotList, UploadList} from '@/components/Trace';
 import {approveButton, copyLogBody, promptVersionText} from '@/lib/trace';
-import {FIELD_LABEL, Shot, Texts, actingFields, correctionMessage, shotLockText, styleLockFor, historyValue, mainPrompt, mainQuickAction, nextAction, nextShotLink, pad2, projectHref, referencesZipHref, referencesZipNote, refsHref, shotHref, statusTone, timeText} from '@/lib/fromVideo';
+import {approveFrameButton, frameStatus, replaceNote, usedByText} from '@/lib/frames';
+import {FIELD_LABEL, Shot, Texts, framesHref, actingFields, correctionMessage, shotLockText, styleLockFor, historyValue, mainPrompt, mainQuickAction, nextAction, nextShotLink, pad2, projectHref, referencesZipHref, referencesZipNote, refsHref, shotHref, statusTone, timeText} from '@/lib/fromVideo';
 
 export default function FromVideoShot() {
   const {id, n} = useParams<{id: string; n: string}>();
@@ -51,6 +53,12 @@ export default function FromVideoShot() {
   };
   const approve = approveButton(s);
   const nowUpload = (kind: 'picture' | 'clip') => (s.uploads || []).find(u => u.kind === kind && u.current);
+  // M4d: the start frame. Its picture is this shot's picture; linking another frame changes only this shot.
+  const fr = s.frame, frameOk = fr ? approveFrameButton(fr) : null;
+  const linkFrame = (v: string) => act.run('frame', async () => setData(await api<Shot>(`${base}/frame`, {method: 'PUT', body: {frame_id: v ? Number(v) : null}})));
+  const approveFrame = () => fr && confirm(`Approve ${fr.full_label}? It is locked for good: its name and picture never change.`)
+    && act.run('frameok', async () => { await api(`/from-video/projects/${id}/frames/${fr.id}/approve`, {method: 'POST'}); await reload(); });
+  const imageText = s.frame_prompt ? s.frame_prompt.text : s.image_prompt;
 
   return <>
     <Crumbs project={p} />
@@ -75,7 +83,7 @@ export default function FromVideoShot() {
           <Link className={`btn${main === 'next' ? ' primary' : ''}`} href={nextShot.href}>{nextShot.label}</Link>
         </div>
         <p className="small muted" style={{margin: 0}}>
-          Copy prompt copies the {prompt.which} prompt exactly as ChatGPT wrote it. The zip has each character&apos;s picture and the set, named by name.
+          Copy prompt copies the {prompt.which} prompt exactly as ChatGPT wrote it{s.frame_prompt && prompt.which === 'image' ? ` (${s.frame_prompt.frame}'s prompt)` : ''}. The zip has {fr?.picture ? 'the start frame, ' : ''}each character&apos;s picture and the set, named by name.
           {zipNote ? <> <span style={{color: 'var(--warn)'}}>{zipNote}</span></> : null}</p>
         <div className="small row" style={{alignItems: 'center'}}><span className="muted">Open:</span><ProviderLinks small /></div>
       </section>
@@ -84,7 +92,8 @@ export default function FromVideoShot() {
         <div className="small"><b>Who speaks:</b> {s.speaker || <span className="muted">not given</span>}</div>
         <div className="stack"><div className="spread"><b>Spoken line</b><CopyButton text={s.line} label="Copy line" /></div><Text text={s.line} /></div>
         <div className="stack"><div className="spread"><b>Image prompt <span className="small muted" style={{fontWeight: 400}}>{promptVersionText(s, 'image')}</span></b>
-          <CopyButton text={s.image_prompt} label="Copy image prompt" onCopied={logCopy('image')} /></div><Text text={s.image_prompt} /></div>
+          <CopyButton text={imageText} label="Copy image prompt" onCopied={logCopy('image')} /></div><Text text={imageText} />
+          {s.frame_prompt ? <span className="small muted">This shot starts from {s.frame_prompt.frame}, so this is the frame&apos;s prompt. The shot&apos;s own image prompt is in Details.</span> : null}</div>
         <div className="stack"><div className="spread"><b>Video prompt <span className="small muted" style={{fontWeight: 400}}>{promptVersionText(s, 'video')}</span></b>
           <CopyButton text={s.video_prompt} label="Copy video prompt" onCopied={logCopy('video')} /></div><Text text={s.video_prompt} /></div>
         {Object.keys(s.extra || {}).length ? <div className="small stack"><b>Other details</b>
@@ -116,10 +125,24 @@ export default function FromVideoShot() {
       </section>
 
       <div className="grid cols-2" style={{alignItems: 'start'}}>
-        <section className="card stack" aria-label="Picture">
-          <h2 style={{margin: 0}}>Picture</h2>
-          <FileSlot kind="image" file={s.image} busy={act.busy === 'image'} onFile={upload('image')} emptyText="Add the picture you made in ChatGPT" />
+        <section className="card stack" aria-label="Start frame" id="start-frame">
+          <div className="spread"><h2 style={{margin: 0}}>Start frame</h2>
+            {fr ? <span className={`ep-status ${frameStatus(fr).tone}`}>{frameStatus(fr).text}</span> : null}</div>
+          {fr ? <div className="small"><b>{fr.full_label}</b> · {usedByText(fr.used_by, s.number)}</div>
+            : <div className="small muted">No frame yet. Adding the picture makes one for this shot; other shots can share it.</div>}
+          {fr?.locked ? (s.image ? <img src={s.image.url} alt={fr.full_label} style={{display: 'block', maxWidth: '100%', maxHeight: 420, borderRadius: 8}} /> : null)
+            : <FileSlot kind="image" file={s.image} busy={act.busy === 'image'} onFile={upload('image')} emptyText="Add the picture you made in ChatGPT" />}
+          {fr ? <span className="small muted">{replaceNote(fr)}</span> : null}
           <MadeFrom u={nowUpload('picture')} />
+          <div className="row small" style={{alignItems: 'center'}}>
+            {fr && !fr.locked ? <button className={`btn sm${frameOk?.enabled && s.clip ? ' primary' : ''}`} disabled={!frameOk?.enabled || !!act.busy} onClick={approveFrame}>
+              {act.busy === 'frameok' ? 'Approving…' : frameOk?.label}</button> : null}
+            <label className="row" style={{gap: 6}}><span className="muted">Start from</span>
+              <select value={fr ? String(fr.id) : ''} disabled={!!act.busy} onChange={e => linkFrame(e.target.value)} aria-label="Start frame">
+                <option value="">no frame</option>
+                {(s.frames || []).map(f => <option key={f.id} value={f.id}>{f.full_label}{f.locked ? ' (approved)' : ''}</option>)}</select></label>
+            <a className="btn sm" href={framesHref(Number(id))}>All frames</a>
+          </div>
         </section>
         <section className="card stack" aria-label="Clip">
           <h2 style={{margin: 0}}>Clip</h2>
@@ -136,8 +159,9 @@ export default function FromVideoShot() {
           <button className="btn" disabled={s.status === 'redo' || !!act.busy} onClick={() => post('redo')}>Redo · Free</button>
         </div>
         <p className="small muted" style={{margin: 0}}>{approve.enabled
-          ? 'Approve stores a production snapshot: the exact style lock, bible, rules, character and set versions, prompts, picture and clip. Only your click does that.'
+          ? 'Approve stores a production snapshot: the exact style lock, bible, rules, start frame, character and set versions, prompts, picture and clip. Only your click does that.'
           : s.status === 'approved' ? 'Approved by your click. Redo keeps this snapshot; a later Approve adds a new one.'
+          : s.approve_problem?.startsWith('Approve (approve') ? 'Approve the start frame first (above): a snapshot keeps only an approved, locked frame.'
           : 'Approve needs the picture and the clip, so every snapshot has both.'}</p>
         <SnapshotList snapshots={s.snapshots || []} />
       </section>
@@ -171,11 +195,12 @@ export default function FromVideoShot() {
           <b>Every picture and clip (newest first)</b>
           <UploadList uploads={s.uploads || []} />
           {s.made_from_limit ? <span className="muted">{s.made_from_limit}</span> : null}
+          {s.frame_prompt ? <><b>This shot&apos;s own image prompt</b><Text text={s.image_prompt} /></> : null}
           <b>Prompt versions</b>
           <PromptVersions kind="image" rows={s.prompt_versions?.image || []} />
           <PromptVersions kind="video" rows={s.prompt_versions?.video || []} />
           {(s.files_history || []).length ? <><b>Replaced files (kept)</b>{(s.files_history || []).map((f: any, i: number) => (
-            <span key={i}><a href={f.url} target="_blank" rel="noreferrer">{f.name}</a> <span className="muted">({f.was === 'clip' ? 'clip' : 'picture'})</span></span>))}</> : null}
+            <span key={i}><a href={f.url} target="_blank" rel="noreferrer">{f.name}</a> <span className="muted">({f.was === 'clip' ? 'clip' : f.frame ? `picture of ${f.frame}` : 'picture'})</span></span>))}</> : null}
           <div><button className="btn sm" disabled={!!act.busy} onClick={() => { if (s.archived || confirm('Archive this shot? It is hidden from the list; nothing is deleted.')) post(s.archived ? 'unarchive' : 'archive'); }}>
             {s.archived ? 'Unarchive this shot' : 'Archive this shot'}</button></div>
         </div>

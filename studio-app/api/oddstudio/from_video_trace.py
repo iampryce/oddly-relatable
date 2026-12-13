@@ -9,6 +9,8 @@
   recorded". The limit, shown on screen: the studio cannot see what was actually typed into Flow or Grok.
 - Snapshots (0034): made only by the owner's Approve click, only when the shot has a picture and a clip. A frozen copy of
   every text with its sha256. The database refuses any change to a snapshot (immutability.py).
+- M4d frames: a shot's picture is its start frame's picture. A picture upload records the frame it went into; a clip
+  records the start frame it was animated from; Approve needs the frame approved and freezes it (label, prompt, picture).
 """
 from __future__ import annotations
 
@@ -18,7 +20,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from . import from_video_routes as R
-from .models import (FromVideoCopy, FromVideoProject, FromVideoPromptVersion, FromVideoShot, FromVideoSnapshot, FromVideoText,
+from .models import (FromVideoCopy, FromVideoFrame, FromVideoProject, FromVideoPromptVersion, FromVideoShot, FromVideoSnapshot, FromVideoText,
                      FromVideoUpload, LibraryItem, LibraryVersion, now)
 
 PROMPT_FIELD = {"image": "image_prompt", "video": "video_prompt"}
@@ -59,7 +61,10 @@ def current_prompt(db: Session, s: FromVideoShot, kind: str) -> FromVideoPromptV
 
 def record_copy(db: Session, s: FromVideoShot, version_id: int) -> FromVideoCopy:
     v = db.get(FromVideoPromptVersion, version_id)
-    if v is None or v.shot_id != s.id:
+    frame = db.get(FromVideoFrame, s.frame_id) if s.frame_id else None
+    if v is not None and frame is not None and frame.prompt_version_id == v.id:
+        pass                                                   # M4d: the start frame's prompt, copied from this shot's card
+    elif v is None or v.shot_id != s.id:
         raise HTTPException(404, "That prompt version is not in this shot. Load the shot again and copy once more.")
     c = FromVideoCopy(shot_id=s.id, prompt_version_id=v.id)
     db.add(c)
@@ -89,6 +94,9 @@ def uploads(db: Session, s: FromVideoShot, kind: str | None = None) -> list[From
 def current_upload(db: Session, s: FromVideoShot, kind: str, create: bool = False) -> FromVideoUpload | None:
     """The upload row of the shot's current picture or clip (matched by its storage key). With create, a file that has no
     row (made before M4b on a database without the migration) gets one marked "not recorded"."""
+    if kind == "picture" and s.frame_id:
+        f = db.get(FromVideoFrame, s.frame_id)
+        return frame_upload(db, f, s, create) if f is not None else None
     f = s.image if kind == "picture" else s.clip
     if not f or not f.get("key"):
         return None
@@ -99,6 +107,25 @@ def current_upload(db: Session, s: FromVideoShot, kind: str, create: bool = Fals
         return None
     u = FromVideoUpload(shot_id=s.id, kind=kind, attempt=1 + len(uploads(db, s, kind)), file=dict(f), recorded=False,
                         character_version_ids=[], set_version_ids=[], note=NOT_RECORDED)
+    db.add(u)
+    db.flush()
+    return u
+
+
+def frame_upload(db: Session, f: FromVideoFrame, s: FromVideoShot, create: bool = False) -> FromVideoUpload | None:
+    """The upload row of a frame's current picture (whichever shot it was uploaded on). With create, a picture without a row
+    (from before M4d) gets one on `s`, marked "not recorded"."""
+    if not f.picture or not f.picture.get("key"):
+        return None
+    rows = (db.query(FromVideoUpload).filter_by(kind="picture").filter(
+        (FromVideoUpload.frame_id == f.id) | (FromVideoUpload.shot_id == s.id)).order_by(FromVideoUpload.id).all())
+    mine = [u for u in rows if (u.file or {}).get("key") == f.picture["key"]]
+    if mine:
+        return mine[-1]
+    if not create:
+        return None
+    u = FromVideoUpload(shot_id=s.id, kind="picture", attempt=1 + len(uploads(db, s, "picture")), file=dict(f.picture),
+                        recorded=False, character_version_ids=[], set_version_ids=[], note=NOT_RECORDED, frame_id=f.id)
     db.add(u)
     db.flush()
     return u
@@ -121,11 +148,14 @@ def _style_lock_row(db: Session, pid: int) -> FromVideoText | None:
     return rows[0] if rows and rows[0].text.strip() else None
 
 
-def add_upload(db: Session, s: FromVideoShot, slot: str, info: dict) -> FromVideoUpload:
-    """Record a new picture or clip and what it was made from, at this moment."""
+def add_upload(db: Session, s: FromVideoShot, slot: str, info: dict, frame: FromVideoFrame | None = None) -> FromVideoUpload:
+    """Record a new picture or clip and what it was made from, at this moment. A picture goes into `frame` (M4d); a clip
+    records the shot's start frame."""
     kind = UPLOAD_KIND[slot]
     prompt_kind = "image" if kind == "picture" else "video"
     copied = last_copied(db, s, prompt_kind)
+    if kind == "clip":
+        frame = db.get(FromVideoFrame, s.frame_id) if s.frame_id else None
     chars, sets = _shot_versions(db, s)
     style = _style_lock_row(db, s.project_id)
     prefix = R.prefix_rows(db, f"{prompt_kind}_prefix")[0]
@@ -133,7 +163,7 @@ def add_upload(db: Session, s: FromVideoShot, slot: str, info: dict) -> FromVide
     u = FromVideoUpload(shot_id=s.id, kind=kind, attempt=1 + len(uploads(db, s, kind)), file=dict(info), recorded=True,
                         prompt_version_id=copied.id if copied else None, picture_upload_id=pic.id if pic else None,
                         character_version_ids=chars, set_version_ids=sets, style_lock_text_id=style.id if style else None,
-                        prefix_text_id=prefix.id, note="" if copied else NOT_COPIED)
+                        prefix_text_id=prefix.id, note="" if copied else NOT_COPIED, frame_id=frame.id if frame else None)
     db.add(u)
     db.flush()
     return u
@@ -159,10 +189,14 @@ def _version_ref(db: Session, vid: int) -> dict | None:
 
 def upload_out(db: Session, u: FromVideoUpload, s: FromVideoShot) -> dict:
     prompt_kind = "image" if u.kind == "picture" else "video"
-    now_file = (s.image if u.kind == "picture" else s.clip) or {}
+    from . import from_video_frames as FR
+    now_file = (FR.start_picture(db, s) if u.kind == "picture" else s.clip) or {}
+    fr = db.get(FromVideoFrame, u.frame_id) if u.frame_id else None
     out = {"id": u.id, "kind": u.kind, "attempt": u.attempt, "file": R._file_out(u.file),
            "added_at": u.added_at.isoformat() if u.added_at else None, "recorded": bool(u.recorded), "note": u.note or "",
-           "current": bool(now_file.get("key")) and (u.file or {}).get("key") == now_file.get("key")}
+           "current": bool(now_file.get("key")) and (u.file or {}).get("key") == now_file.get("key"),
+           "frame": ({"id": fr.id, "label": FR.label(fr), "full_label": FR.full_label(fr), "locked": fr.status == "locked"}
+                     if fr else None)}
     if not u.recorded:
         out["made_from"] = None
         return out
@@ -185,14 +219,19 @@ def upload_out(db: Session, u: FromVideoUpload, s: FromVideoShot) -> dict:
 
 
 # ---------------------------------------------------------------- Approve and the snapshot
-def approve_problem(s: FromVideoShot) -> str:
-    """Why Approve is not possible yet ('' when it is). The same words as the button."""
-    if not s.image and not s.clip:
+def approve_problem(db: Session, s: FromVideoShot) -> str:
+    """Why Approve is not possible yet ('' when it is). The same words as the button. M4d: the start frame must be approved."""
+    from . import from_video_frames as FR
+    pic = FR.start_picture(db, s)
+    if not pic and not s.clip:
         return "Approve (add the picture and the clip first)"
-    if not s.image:
+    if not pic:
         return "Approve (add the picture first)"
     if not s.clip:
         return "Approve (add the clip first)"
+    f = FR.frame_of(db, s)
+    if f is not None and f.status != "locked":
+        return f"Approve (approve {FR.label(f)} first)"
     return ""
 
 
@@ -203,7 +242,11 @@ def _freeze(what: str, label: str, text: str, name: str = "", version: int | Non
 def make_snapshot(db: Session, p: FromVideoProject, s: FromVideoShot, user: str) -> FromVideoSnapshot:
     """The owner's Approve click: one new snapshot. Refused (409) without both a picture and a clip, and on a shot that is
     already approved (Redo first; the old snapshot is kept and a later Approve adds a new one)."""
-    problem = approve_problem(s)
+    problem = approve_problem(db, s)
+    if problem and "approve FRAME_" in problem:
+        what = problem[len('Approve ('):-1]
+        raise HTTPException(409, f"{what[0].upper()}{what[1:]} on Frames: a snapshot keeps only an approved, "
+                                 "locked start frame.")
     if problem:
         raise HTTPException(409, f"{problem[len('Approve ('):-1].capitalize()}: Approve needs both, so the snapshot has both.")
     if s.status == "approved":
@@ -244,6 +287,15 @@ def make_snapshot(db: Session, p: FromVideoProject, s: FromVideoShot, user: str)
         if pvs[kind] is not None:
             frozen.append(_freeze(f"{kind}_prompt", f"{kind.capitalize()} prompt v{pvs[kind].number}", pvs[kind].text,
                                   version=pvs[kind].number))
+    from . import from_video_frames as FR
+    frame = FR.frame_of(db, s)
+    if frame is not None:                                               # M4d: the start frame (approved, so locked)
+        fp = FR.prompt_of(db, frame)
+        if fp is not None:
+            frozen.append(_freeze("frame", f"{FR.full_label(frame)} · prompt", fp.text, name=FR.full_label(frame),
+                                  version=fp.number, field="prompt"))
+        frozen.append(_freeze("frame", f"{FR.full_label(frame)} · picture", f"{frame.picture.get('name', '')} sha256 "
+                              f"{frame.picture.get('sha256', '')}", name=FR.full_label(frame), field="picture"))
     at = now()
     snap = FromVideoSnapshot(shot_id=s.id, created_at=at, created_by=user, style_lock_text_id=style.id if style else None,
                              acting_bible_text_id=bible.id if bible else None, rules_text_id=rules.id if rules else None,
@@ -264,6 +316,7 @@ def make_snapshot(db: Session, p: FromVideoProject, s: FromVideoShot, user: str)
 def snapshot_out(db: Session, snap: FromVideoSnapshot, number: int) -> dict:
     pic = db.get(FromVideoUpload, snap.picture_upload_id)
     clip = db.get(FromVideoUpload, snap.clip_upload_id)
+    fr = db.get(FromVideoFrame, pic.frame_id) if pic is not None and pic.frame_id else None
     pv = {k: db.get(FromVideoPromptVersion, i) if i else None
           for k, i in (("image", snap.image_prompt_version_id), ("video", snap.video_prompt_version_id))}
     style = db.get(FromVideoText, snap.style_lock_text_id) if snap.style_lock_text_id else None
@@ -283,6 +336,7 @@ def snapshot_out(db: Session, snap: FromVideoSnapshot, number: int) -> dict:
         "video_prompt": {"number": pv["video"].number} if pv["video"] else None,
         "picture": {"attempt": pic.attempt, "file": R._file_out(pic.file)} if pic else None,
         "clip": {"attempt": clip.attempt, "file": R._file_out(clip.file)} if clip else None,
+        "frame": {"id": fr.id, "full_label": f"FRAME_{fr.number:02d} {fr.name}".strip()} if fr else None,
         "frozen": frozen,
     }
 
@@ -307,6 +361,12 @@ def shot_trace(db: Session, s: FromVideoShot) -> dict:
                                    if cur else None)
     out["uploads"] = [upload_out(db, u, s) for u in reversed(uploads(db, s))]
     out["snapshots"] = snapshots(db, s)
-    out["approve_problem"] = approve_problem(s)
+    out["approve_problem"] = approve_problem(db, s)
+    from . import from_video_frames as FR
+    frame = FR.frame_of(db, s)
+    fp = FR.prompt_of(db, frame) if frame is not None else None
+    out["frame_prompt"] = ({**FR.prompt_out(db, frame), "frame": FR.full_label(frame),
+                            "last_copied": bool(last_copied(db, s, "image") and last_copied(db, s, "image").id == fp.id)}
+                           if fp is not None else None)
     out["made_from_limit"] = LIMIT
     return out

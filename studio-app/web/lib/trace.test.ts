@@ -54,3 +54,16 @@ test('the snapshot line names every version, in the plan\'s order', () => {
   assert.equal(snapshotSummary({...s, style_lock: {studio: true}, acting_bible: null, rules: null, sets: []}, 'UTC'),
     'Approved 13 Dec, 13:02: studio style lock, Kay v2, image prompt v4, video prompt v2, picture 2, clip 3');
 });
+
+test('M4d: a shot on a frame copies the frame prompt, waits for the frame Approve, and Made from names the frame', () => {
+  const fp = {id: 77, number: 2, shot: 1, text: 'Wide office.', sha256: 'x', frame: 'FRAME_01 Wide office', last_copied: false};
+  const t = {prompt_now: {image: {id: 31, number: 1, last_copied: null}, video: {id: 32, number: 1, last_copied: null}}, frame_prompt: fp};
+  assert.deepEqual(copyLogBody(t, 'image'), {version_id: 77});
+  assert.deepEqual(copyLogBody(t, 'video'), {version_id: 32});
+  assert.equal(promptVersionText(t, 'image'), "from FRAME_01 Wide office: shot 01's version 2");
+  assert.equal(promptVersionText({...t, frame_prompt: {...fp, last_copied: true}}, 'image'), "from FRAME_01 Wide office: shot 01's version 2 · you copied it here");
+  assert.deepEqual(approveButton({image: F, clip: F, status: 'clip_ready', approve_problem: 'Approve (approve FRAME_01 first)'}),
+    {label: 'Approve (approve FRAME_01 first)', enabled: false});
+  const u: Upload = {...UP, frame: {id: 1, label: 'FRAME_01', full_label: 'FRAME_01 Wide office', locked: true}};
+  assert.deepEqual(madeFromParts(u)[2], {text: 'FRAME_01 Wide office (approved)', href: '#start-frame'});
+});

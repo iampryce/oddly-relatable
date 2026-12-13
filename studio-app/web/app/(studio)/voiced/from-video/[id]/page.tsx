@@ -10,7 +10,8 @@ import {useAction, useApi} from '@/lib/hooks';
 import {useProject} from '@/components/ProjectFrame';
 import {ErrorBox} from '@/components/ui';
 import {Crumbs, FlagList} from '@/components/FromVideo';
-import {Project, pad2, progressText, refsHref, shotHref, statusTone, timeText} from '@/lib/fromVideo';
+import {BuildFullVideo} from '@/components/Assemble';
+import {Project, framesHref, pad2, progressText, refsHref, shotHref, statusTone, timeText} from '@/lib/fromVideo';
 
 export default function FromVideoProject() {
   const router = useRouter();
@@ -68,20 +69,24 @@ export default function FromVideoProject() {
         <div className="spread"><h2 style={{margin: 0}}>3 · Shots</h2><span className="small muted">{progressText(p.counts)}</span></div>
         <div className="small">References: {p.references?.length || 0} picture{p.references?.length === 1 ? '' : 's'}
           {p.missing_references?.length ? <span style={{color: 'var(--warn)'}}> · no picture yet: {p.missing_references.join(', ')}</span> : null}
-          {' '}<Link className="btn sm" href={refsHref(p.id)}>{p.missing_references?.length ? 'Add pictures' : 'References'}</Link></div>
+          {' '}<Link className="btn sm" href={refsHref(p.id)}>{p.missing_references?.length ? 'Add pictures' : 'References'}</Link>
+          {' '}<Link className="btn sm" href={framesHref(p.id)}>Frames{p.counts.frames ? ` · ${p.counts.frames}` : ''}</Link></div>
         <div className="home-list" style={{border: '1px solid var(--line)', borderRadius: 8}}>
           {shots.map(s => (
             <div className="home-row" key={s.number} style={{alignItems: 'flex-start'}}>
               <div className="home-row-text">
                 <div className="home-row-title">Shot {pad2(s.number)} <span className="muted small">· {timeText(s)}</span></div>
                 {s.line ? <div className="small" style={{overflowWrap: 'anywhere'}}>{s.speaker ? <b>{s.speaker}: </b> : null}{s.line.length > 110 ? s.line.slice(0, 110) + '…' : s.line}</div> : null}
-                <div className="home-row-meta"><span className={`ep-status ${statusTone(s.status)}`}>{s.status_text}</span></div>
+                <div className="home-row-meta"><span className={`ep-status ${statusTone(s.status)}`}>{s.status_text}</span>
+                  {s.frame ? <span className="small muted"> · start frame {s.frame.label}{s.frame.locked ? ' (approved)' : ''}</span> : null}</div>
                 <FlagList flags={s.flags} />
               </div>
               <Link className="btn primary sm" href={shotHref(p.id, s.number)}>Continue</Link>
             </div>))}
         </div>
       </section> : null}
+
+      {shots.length && !p.archived ? <BuildFullVideo projectId={p.id} /> : null}
 
       <details className="card small">
         <summary>Details</summary>

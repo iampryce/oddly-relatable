@@ -100,4 +100,17 @@ export const PAGES = [
     ['m4c-reference-mobile', 'M4c: Reference (phone)', 1, 4300, 390],
   ].map(([name, label, id, height, width]) => ({...fv(name, label, `${FV}/[id]/reference/page.tsx`, `/voiced/from-video/${id}/reference`,
     {id: String(id)}, height, width), layout: `${FV}/[id]/layout.tsx`})),
+  // M4d (2026-12-13): Frames (named master pictures) and the shot card's Start frame.
+  ...[
+    ['m4d-frames', 'M4d: Frames: an approved frame two shots share, a draft, one waiting for its picture', `${FV}/[id]/frames/page.tsx`, '/voiced/from-video/1/frames', 1, 2600, 1440],
+    ['m4d-frames-mobile', 'M4d: Frames (phone)', `${FV}/[id]/frames/page.tsx`, '/voiced/from-video/1/frames', 1, 3900, 390],
+    ['m4d-shot-shared-frame', "M4d: shot card on a shared, approved frame (the frame's prompt, Approve ready)", `${FV}/[id]/shot/[n]/page.tsx`, '/voiced/from-video/1/shot/2', 1, 2500, 1440],
+    ['m4d-shot-draft-frame', 'M4d: shot card on a draft frame (Approve this frame)', `${FV}/[id]/shot/[n]/page.tsx`, '/voiced/from-video/1/shot/3', 1, 2500, 1440],
+    ['m4d-shot-shared-frame-mobile', 'M4d: shot card on a shared frame (phone)', `${FV}/[id]/shot/[n]/page.tsx`, '/voiced/from-video/1/shot/2', 1, 3900, 390],
+    // M10a (2026-12-13): Build full video on the Shot list page, with the voice track.
+    ['m10a-build-missing', 'M10a: Build full video says what is missing', `${FV}/[id]/page.tsx`, '/voiced/from-video/1', 1, 1700, 1440],
+    ['m10a-build-ready', 'M10a: Build full video · Free, two builds (newest first), the voice track', `${FV}/[id]/page.tsx`, '/voiced/from-video/4', 4, 2000, 1440],
+    ['m10a-build-ready-mobile', 'M10a: Build full video (phone)', `${FV}/[id]/page.tsx`, '/voiced/from-video/4', 4, 3000, 390],
+  ].map(([name, label, page, path, id, height, width]) => ({...fv(name, label, page, path, {id: String(id), n: path.split('/').pop()}, height, width),
+    layout: `${FV}/[id]/layout.tsx`})),
 ];

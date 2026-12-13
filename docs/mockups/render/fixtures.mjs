@@ -240,6 +240,69 @@ export const REFERENCE = {
 const EMPTY_REFERENCE = {label: REFERENCE.label, sheet_label: REFERENCE.sheet_label, cuts_label: REFERENCE.cuts_label, video: null, audio: null,
   sheets: [], cuts: null, peaks: null, transcript: {text: '', at: null, source: '', versions: 0}};
 
+// M4d sample: frames (named master pictures shots share) and the project's voice track.
+const FPIC1 = file('wide-living-room.png', pic('FRAME_01 Wide living room', 'set', 540, 960, 40), 'image/png', 790000, '2026-12-12T19:02:00Z');
+const FPIC2 = file('plant-two-shot.png', pic('FRAME_02 Plant two-shot', 'figure', 540, 960, 120), 'image/png', 801000, '2026-12-13T09:20:00Z');
+const brief = (id, number, name, locked, picture, used_by) => ({id, number, label: `FRAME_0${number}`, name, full_label: `FRAME_0${number} ${name}`,
+  status: locked ? 'locked' : 'draft', locked, picture, locked_at: locked ? '2026-12-12T21:30:00Z' : null, archived: false, used_by});
+const F1 = brief(1, 1, 'Wide living room', true, FPIC1, [1, 2]);
+const F2 = brief(2, 2, 'Plant two-shot', false, FPIC2, [3]);
+const F3 = brief(3, 3, 'Kitchen fridge', false, null, [4]);
+export const FRAMES = {
+  frames: [
+    {...F1, prompt: {id: 1, number: 1, shot: 1, text: SHOTS[0].image_prompt, sha256: sha('d')}, replaced: 1, created_at: '2026-12-12T19:00:00Z', approve_problem: ''},
+    {...F2, prompt: {id: 7, number: 2, shot: 3, text: 'Kay and Rob side by side, Kay pointing at a dripping plastic plant, two-shot, 9:16.', sha256: sha('b')},
+     replaced: 0, created_at: '2026-12-13T09:18:00Z', approve_problem: ''},
+    {...F3, prompt: {id: 9, number: 1, shot: 4, text: SHOTS[3].image_prompt, sha256: sha('9')}, replaced: 0, created_at: T,
+     approve_problem: 'Approve this frame (add its picture first)'}],
+  shots: SHOTS.map(s => ({number: s.number, line: s.line, frame_id: s.number <= 2 ? 1 : s.number === 3 ? 2 : 3})),
+};
+const FRAME_CHOICES = FRAMES.frames.map(f => ({id: f.id, full_label: f.full_label, locked: f.locked}));
+SHOTS.forEach(s => { s.frame = s.number <= 2 ? F1 : s.number === 3 ? F2 : F3; if (s.number <= 2) s.image = FPIC1; if (s.number === 3) s.image = FPIC2; });
+PROJECT.counts.frames = 3;
+Object.assign(SHOT3, {image: FPIC2, frame: FRAMES.frames[1], frames: FRAME_CHOICES});
+SHOT3.uploads[0] = {...SHOT3.uploads[0], file: FPIC2, frame: {id: 2, label: 'FRAME_02', full_label: 'FRAME_02 Plant two-shot', locked: false}};
+SHOT3.references_zip = {...SHOT3.references_zip, files: [{file: '0 Start frame - FRAME_02 Plant two-shot.png', name: 'FRAME_02 Plant two-shot', kind: 'frame', draft: true},
+  ...SHOT3.references_zip.files], drafts: ['FRAME_02 Plant two-shot', 'Rob']};
+// Shot 2 shares FRAME_01 (approved) with shot 1: its picture is the frame's, Copy image prompt gives the frame's prompt.
+export const SHOT2 = {
+  ...SHOTS[1], prev: 1, next: 3, of: 4, prefix_warnings: [], image: FPIC1, frame: FRAMES.frames[0], frames: FRAME_CHOICES,
+  references: [{name: 'Rob', ref: REFS[1]}, {name: 'Flat living room', ref: REFS[2]}], history: [], files_history: [],
+  references_zip: {files: [{file: '0 Start frame - FRAME_01 Wide living room.png', name: 'FRAME_01 Wide living room', kind: 'frame', draft: false},
+    {file: '1 Rob.png', name: 'Rob', kind: 'character', draft: true}, {file: '2 Set - Flat living room.png', name: 'Flat living room', kind: 'set', draft: false}],
+    missing: [], drafts: ['Rob']},
+  prompt_versions: {image: [{id: 3, number: 1, sha256: sha('3'), paste_id: 1, at: '2026-12-12T18:05:00Z', copies: 0}],
+                    video: [{id: 4, number: 1, sha256: sha('4'), paste_id: 1, at: '2026-12-12T18:05:00Z', copies: 1}]},
+  prompt_now: {image: {id: 3, number: 1, last_copied: 1}, video: {id: 4, number: 1, last_copied: 1}},
+  frame_prompt: {id: 1, number: 1, shot: 1, text: SHOTS[0].image_prompt, sha256: sha('d'), frame: 'FRAME_01 Wide living room', last_copied: true},
+  uploads: [
+    {id: 21, kind: 'clip', attempt: 1, file: SHOTS[1].clip, added_at: '2026-12-13T08:55:00Z', recorded: true, note: '', current: true,
+     frame: {id: 1, label: 'FRAME_01', full_label: 'FRAME_01 Wide living room', locked: true},
+     made_from: {prompt: {kind: 'video', id: 4, number: 1, sha256: sha('4')}, newest_prompt: 1, older_prompt: false, picture: {id: 10, attempt: 1, recorded: true},
+       characters: [ROBV], sets: [FLATV], style_lock: {number: 2}, prefix: {kind: 'video_prefix', number: 1}}}],
+  snapshots: [], approve_problem: '', made_from_limit: LIMIT,
+};
+
+// M10a sample: Build full video. Project 1 has shots without an approved clip; project 4 is all approved, with two builds.
+const VOICE = {label: 'Voice track: used only by Build full video, never as a generation reference',
+  track: {...file('plastic-plant-voices.m4a', 'sample-voice.m4a', 'audio/mp4', 380000), sha256: sha('7'), seconds: 11.6},
+  history: [{...file('plastic-plant-voices-take1.m4a', 'sample-voice-1.m4a', 'audio/mp4', 371000, '2026-12-12T20:00:00Z'), replaced_at: T}]};
+const NOTE = "Hard cuts, 1080×1920, 30 fps. With the voice track, the track replaces the clips' own sound. A clip shorter than its shot stops the build.";
+export const ASSEMBLY = {ready: false, button: 'Build full video (shots 02, 03 and 04 have no approved clip)', running: false, seconds: null, note: NOTE,
+  lines: ['Shot 02: not approved yet', 'Shot 03: no clip', 'Shot 04: no clip'],
+  shots: [1, 2, 3, 4].map(n => ({number: n, length: 3, snapshot_id: n === 1 ? 2 : null, problem: ''})), builds: [], voice: VOICE};
+const piece = (shot, sid, cid, used, own) => ({shot, snapshot_id: sid, clip_upload_id: cid, clip_sha256: sha(String(shot)), clip_name: `shot0${shot}.mp4`,
+  length_s: used, used_s: used, clip_seconds: own});
+const BUILD = (id, number, at, audio) => ({id, number, status: 'done', error: '', file: file(`full-video-${number}.mp4`, 'sample-full.mp4', 'video/mp4', 9100000, at),
+  sha256: sha(String(number + 4)), duration_s: 12.0, audio, created_by: 'owner', created_at: at, finished_at: at,
+  pieces: [piece(1, 2, 11, 3, 3.2), piece(2, 5, 21, 3, 4.1), piece(3, 7, 31, 3, 3.0), piece(4, 9, 41, 3, 5.0)]});
+export const ASSEMBLY_READY = {...ASSEMBLY, ready: true, button: 'Build full video · Free', lines: [], seconds: 12.0,
+  builds: [BUILD(2, 2, '2026-12-13T14:20:00Z', {name: 'plastic-plant-voices.m4a', sha256: sha('7'), seconds: 11.6}), BUILD(1, 1, '2026-12-13T14:05:00Z', null)]};
+export const PROJECT_READY = {...PROJECT, id: 4, title: 'Sample: The plastic plant (all approved)', status: {tone: 'good', text: 'All 4 shots approved'},
+  counts: {shots: 4, approved: 4, images: 4, clips: 4, flagged: 0, frames: 3},
+  shots: SHOTS.map(s => ({...s, status: 'approved', status_label: 'Approved', status_text: 'Approved', flags: [], clip: s.clip || SHOTS[0].clip, image: s.image || FPIC1})),
+  missing_references: []};
+
 export const API = {
   '/explainer/shorts': [{id: 7, title: 'Sample: savers vs spenders', status: 'story', updated_at: '2026-12-12T20:00:00Z', created_at: '2026-12-12T19:00:00Z'}],
   '/episodes': [],
@@ -250,6 +313,14 @@ export const API = {
   '/from-video/projects/2': NEW_PROJECT,
   '/from-video/projects/1/shots/3': SHOT3,
   '/from-video/projects/1/shots/1': SHOT1,
+  '/from-video/projects/1/shots/2': SHOT2,
+  '/from-video/projects/1/frames': FRAMES,
+  '/from-video/projects/1/assembly': ASSEMBLY,
+  '/from-video/projects/4': PROJECT_READY,
+  '/from-video/projects/4/assembly': ASSEMBLY_READY,
+  '/from-video/projects/4/pastes?n=2': [{id: 1, at: '2026-12-12T18:05:00Z', chars: 974, sha256: '', added: [1, 2, 3], updated: [], unchanged: [], flags: 2},
+    {id: 2, at: T, chars: 661, sha256: '', added: [4], updated: [2], unchanged: [], flags: 1}],
+  '/from-video/projects/4/refs?archived=true': [],
   '/from-video/projects/1/reference': REFERENCE,
   '/from-video/projects/2/reference': EMPTY_REFERENCE,
   '/from-video/projects/1/reference/transcript/history': [{text: TRANSCRIPT, source: 'pasted', at: T},

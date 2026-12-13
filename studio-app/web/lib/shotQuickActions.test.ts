@@ -57,3 +57,10 @@ test('Download references: one zip link per shot, and a plain note on what is le
   assert.equal(referencesZipNote({files: [], missing: ['Cake', 'Bin', 'Van'], drafts: ['Jo', 'Ola']}),
     'Cake, Bin and Van have no picture yet: not in the zip. Jo and Ola are drafts, not locked.');
 });
+
+test('M4d: with a start frame that has a prompt, Copy prompt copies the frame prompt until there is a picture', () => {
+  const fp = {id: 7, number: 2, shot: 1, text: 'Wide office, exactly.', sha256: 'x', frame: 'FRAME_01 Wide office', last_copied: false};
+  const s: any = {image: null, image_prompt: 'Own prompt.', video_prompt: 'Video.', frame_prompt: fp};
+  assert.deepEqual(mainPrompt(s), {which: 'image', text: 'Wide office, exactly.', label: 'Copy prompt (image)'});
+  assert.equal(mainPrompt({...s, image: {name: 'a', size: 1, type: 'image/png', added_at: null, url: '/a'}}).text, 'Video.');
+});

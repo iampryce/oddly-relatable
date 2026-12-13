@@ -514,6 +514,10 @@ class FromVideoProject(Timestamps, Base):
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Migration 0031: the shared acting bible version this project uses (changed only by the owner's click).
     acting_bible_text_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Migration 0036 (M4d): the project's one optional voice track ({key, name, size, sha256, type, added_at, seconds}); used
+    # only by Build full video (M10a), never as a generation reference. A new upload keeps the old one in the history.
+    voice_track: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    voice_track_history: Mapped[list | None] = mapped_column(JSON, default=list)
 
 
 class FromVideoShot(Timestamps, Base):
@@ -550,6 +554,9 @@ class FromVideoShot(Timestamps, Base):
     primary_action: Mapped[str] = mapped_column(Text, default="")
     secondary_action: Mapped[str] = mapped_column(Text, default="")
     listener_reaction: Mapped[str] = mapped_column(Text, default="")
+    # Migration 0036 (M4d): the frame this shot starts from (its start picture). `image` above is the pre-0036 copy, kept
+    # unchanged and no longer written once the shot has a frame.
+    frame_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
 
 
 class FromVideoRef(Timestamps, Base):
@@ -709,6 +716,7 @@ class FromVideoUpload(Base):
     style_lock_text_id: Mapped[int | None] = mapped_column(Integer, nullable=True)   # NULL: the studio style lock setting
     prefix_text_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     note: Mapped[str] = mapped_column(Text, default="")
+    frame_id: Mapped[int | None] = mapped_column(Integer, nullable=True)   # 0036: the frame a picture went into / a clip started from
 
 
 class FromVideoSnapshot(Base):
@@ -772,3 +780,48 @@ class FromVideoContactSheet(Base):
     file: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+# ---------------------------------------------------------------- M4d: frames (named master pictures)
+class FromVideoFrame(Base):
+    """Migration 0036. A named master picture ("FRAME_01 Wide office") that shots link to as their start picture. A draft
+    can be renamed and its picture replaced; the owner's "Approve this frame" click locks it, and a locked frame never
+    changes: no route writes to it and the database refuses UPDATE and DELETE of it (immutability.py)."""
+    __tablename__ = "from_video_frames"
+    __table_args__ = (UniqueConstraint("project_id", "number", name="uq_from_video_frame_number"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(Integer, index=True)
+    number: Mapped[int] = mapped_column(Integer, default=1)
+    name: Mapped[str] = mapped_column(String(120), default="")
+    status: Mapped[str] = mapped_column(String(10), default="draft")       # draft | locked
+    prompt_version_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    picture: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    files_history: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    locked_by: Mapped[str] = mapped_column(String(200), default="")
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+_immutability.attach_frames(FromVideoFrame.__table__)
+
+
+# ---------------------------------------------------------------- M10a: Build full video (assemblies)
+class FromVideoAssembly(Base):
+    """Migration 0037. One "Build full video" run: the job, its status, the new file (a new key every time, never
+    overwritten) and its provenance: each piece in shot order (shot number, snapshot id, clip upload id, clip sha256, the
+    length used and the clip's own length) and the voice track used (file, name, sha256, length) or none."""
+    __tablename__ = "from_video_assemblies"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(Integer, index=True)
+    number: Mapped[int] = mapped_column(Integer, default=1)
+    job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="queued")      # queued | building | done | failed
+    error: Mapped[str] = mapped_column(Text, default="")
+    file: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    duration_s: Mapped[float | None] = mapped_column(Float, nullable=True)
+    pieces: Mapped[list] = mapped_column(JSON, default=list)
+    audio: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_by: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

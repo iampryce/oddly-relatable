@@ -1,4 +1,8 @@
-"""Database-level immutability (docs/production-dashboard-plan.md section 6a: M4a and M4b).
+"""Database-level immutability (docs/production-dashboard-plan.md section 6a: M4a, M4b and M4d).
+
+M4d (migration 0036): a locked frame (from_video_frames, status 'locked', set by the owner's "Approve this frame" click)
+never changes: UPDATE and DELETE of it are refused (checks 9 and 10); locking a draft frame is allowed and a draft frame can
+still be edited and deleted (checks 11 and 12).
 
 M4b (migration 0034): a production snapshot (from_video_snapshots) never changes: every UPDATE and every DELETE of it is
 refused by the database (checks 1 and 2).
@@ -101,3 +105,38 @@ def attach_snapshots(snapshots_table) -> None:
         event.listen(snapshots_table, "after_create", DDL(sql).execute_if(dialect="sqlite"))
     for sql in SNAPSHOT_POSTGRES:
         event.listen(snapshots_table, "after_create", DDL(sql).execute_if(dialect="postgresql"))
+
+
+LOCKED_FRAME = "An approved frame never changes. Pick another frame or make a new one."
+
+FRAME_SQLITE = [
+    f"""CREATE TRIGGER from_video_frames_no_update_locked BEFORE UPDATE ON from_video_frames
+        WHEN OLD.status = 'locked' BEGIN SELECT RAISE(ABORT, '{LOCKED_FRAME}'); END""",
+    f"""CREATE TRIGGER from_video_frames_no_delete_locked BEFORE DELETE ON from_video_frames
+        WHEN OLD.status = 'locked' BEGIN SELECT RAISE(ABORT, '{LOCKED_FRAME}'); END""",
+]
+
+FRAME_POSTGRES = [
+    f"""CREATE OR REPLACE FUNCTION from_video_frames_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          IF OLD.status = 'locked' THEN
+            RAISE EXCEPTION '{LOCKED_FRAME}' USING ERRCODE = 'restrict_violation';
+          END IF;
+          IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+          RETURN NEW;
+        END $$""",
+    """CREATE TRIGGER from_video_frames_guard BEFORE UPDATE OR DELETE ON from_video_frames
+        FOR EACH ROW EXECUTE FUNCTION from_video_frames_guard()""",
+]
+
+FRAME_DROP_SQLITE = ["DROP TRIGGER IF EXISTS from_video_frames_no_delete_locked", "DROP TRIGGER IF EXISTS from_video_frames_no_update_locked"]
+FRAME_DROP_POSTGRES = ["DROP TRIGGER IF EXISTS from_video_frames_guard ON from_video_frames",
+                       "DROP FUNCTION IF EXISTS from_video_frames_guard()"]
+
+
+def attach_frames(frames_table) -> None:
+    """The locked-frame triggers, made with the table by create_all (tests, development); migration 0036 in production."""
+    for sql in FRAME_SQLITE:
+        event.listen(frames_table, "after_create", DDL(sql).execute_if(dialect="sqlite"))
+    for sql in FRAME_POSTGRES:
+        event.listen(frames_table, "after_create", DDL(sql).execute_if(dialect="postgresql"))

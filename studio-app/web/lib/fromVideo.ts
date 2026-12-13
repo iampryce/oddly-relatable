@@ -16,6 +16,8 @@ export type Shot = {
   image: FileInfo; clip: FileInfo; notes: string; flags: Flag[]; archived: boolean; approved_at: string | null;
   references?: {name: string; ref: Ref | null}[]; history?: any[]; files_history?: any[];
   prev?: number | null; next?: number | null; of?: number;
+  frame?: import('./frames.ts').FrameBrief | null;                     // M4d: the start frame (its picture is `image`)
+  frames?: {id: number; full_label: string; locked: boolean}[];         // M4d: the frames this shot can link to
   references_zip?: RefZip;     // P2: what Download references gives for this shot (from the server, never guessed here)
   prefix_warnings?: string[];   // M4a: the prompt is missing the locked prefix as a line of its own (a warning only; the prompt is never changed)
 } & Partial<Record<ActingField, string>> & import('./trace.ts').Trace;   // M4b: prompt versions, uploads, snapshots
@@ -35,7 +37,7 @@ export type ParseFlag = {kind: string; message: string; raw: string; name?: stri
 export type Project = {
   id: number; title: string; notes: string; step: 'setup' | 'paste' | 'shots'; archived: boolean; created_at: string | null;
   updated_at: string | null; status: {tone: Tone; text: string};
-  counts: {shots: number; approved: number; images: number; clips: number; flagged?: number};
+  counts: {shots: number; approved: number; images: number; clips: number; flagged?: number; frames?: number};
   shots?: Shot[]; archived_shots?: {number: number; line: string}[]; references?: Ref[]; missing_references?: string[];
   pastes?: number; last_paste?: PasteResult | null;
 };
@@ -51,19 +53,21 @@ export const shotHref = (id: number, n: number) => `${BASE}/${id}/shot/${n}`;
 export const refsHref = (id: number) => `${BASE}/${id}/refs`;
 export const archivedHref = (id: number) => `${BASE}/${id}/archived`;
 export const rulesHref = (id: number) => `${BASE}/${id}/rules`;
-export const referenceHref = (id: number) => `${BASE}/${id}/reference`;   // M4c: the reference pack (test only, private)
+export const referenceHref = (id: number) => `${BASE}/${id}/reference`;
+export const framesHref = (id: number) => `${BASE}/${id}/frames`;         // M4d: frames (named master pictures)   // M4c: the reference pack (test only, private)
 export type MediaKind = 'media' | 'images' | 'clips' | 'uploads';
 export const mediaHref = (id: number, kind: MediaKind) => `${BASE}/${id}/${kind}`;
 
 // The project frame (docs/UX-STANDARD-v2.md rule 7, milestone 1 of docs/dashboard-flow-style-plan.md): the project menu.
 // Only parts that exist are listed; Characters and Scenes come in later milestones. `tab`: also on the phone's bottom bar
 // (the four media views share one tab there and switch with the row of buttons at the top of the page).
-export type MenuId = 'shots' | 'reference' | MediaKind | 'refs' | 'rules' | 'archived';
+export type MenuId = 'shots' | 'frames' | 'reference' | MediaKind | 'refs' | 'rules' | 'archived';
 export type MenuItem = {id: MenuId; label: string; short: string; href: string; count: number | null; tab: boolean};
 export function projectMenu(p: Pick<Project, 'id' | 'counts' | 'references' | 'archived_shots' | 'shots'>, archivedRefs: number): MenuItem[] {
   const m = mediaCounts(p);
   return [
     {id: 'shots', label: 'Shot list', short: 'Shots', href: projectHref(p.id), count: p.counts.shots, tab: true},
+    {id: 'frames', label: 'Frames', short: 'Frames', href: framesHref(p.id), count: p.counts.frames ?? null, tab: false},
     {id: 'reference', label: 'Reference', short: 'Ref', href: referenceHref(p.id), count: null, tab: true},
     {id: 'media', label: 'All media', short: 'Media', href: mediaHref(p.id, 'media'), count: m.media, tab: true},
     {id: 'images', label: 'Images', short: 'Images', href: mediaHref(p.id, 'images'), count: m.images, tab: false},
@@ -75,7 +79,7 @@ export function projectMenu(p: Pick<Project, 'id' | 'counts' | 'references' | 'a
   ];
 }
 export function menuActive(path: string): MenuId {
-  const m = path.match(/^\/voiced\/from-video\/[^/]+\/(reference|refs|rules|archived|media|images|clips|uploads)(\/|$)/);
+  const m = path.match(/^\/voiced\/from-video\/[^/]+\/(frames|reference|refs|rules|archived|media|images|clips|uploads)(\/|$)/);
   return m ? m[1] as MenuId : 'shots';
 }
 // the phone's bottom bar highlights "All media" for any of the four media views
@@ -189,13 +193,14 @@ export function nextAction(shot: Pick<Shot, 'status' | 'image' | 'clip'>): 'imag
 }
 
 // ---- P2: the shot card's quick actions (Copy prompt, Download references, Next shot) ----
-export type RefZip = {files: {file: string; name: string; kind: 'character' | 'set'; draft: boolean}[]; missing: string[]; drafts: string[]};
+export type RefZip = {files: {file: string; name: string; kind: 'character' | 'set' | 'frame'; draft: boolean}[]; missing: string[]; drafts: string[]};
 
 // The prompt the big Copy prompt button copies: the image prompt until the shot has a picture, then the video prompt.
-// The text is the stored string itself, unchanged (nothing trimmed, added or prepended).
-export function mainPrompt(s: Pick<Shot, 'image' | 'image_prompt' | 'video_prompt'>): {which: 'image' | 'video'; text: string; label: string} {
+// The text is the stored string itself, unchanged (nothing trimmed, added or prepended). M4d: a shot linked to a frame
+// that has a prompt copies the frame's prompt (the picture is the frame's, so that is the prompt it is made from).
+export function mainPrompt(s: Pick<Shot, 'image' | 'image_prompt' | 'video_prompt' | 'frame_prompt'>): {which: 'image' | 'video'; text: string; label: string} {
   const which = s.image ? 'video' : 'image';
-  const text = which === 'image' ? s.image_prompt : s.video_prompt;
+  const text = which === 'image' ? (s.frame_prompt ? s.frame_prompt.text : s.image_prompt) : s.video_prompt;
   return {which, text, label: text ? `Copy prompt (${which})` : `No ${which} prompt yet`};
 }
 

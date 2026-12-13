@@ -8,9 +8,11 @@
   POST   /api/from-video/projects/{id}/paste            {text}: stored verbatim, read into shots (adds or updates by number)
   GET    /api/from-video/projects/{id}/pastes           every paste (summary); /pastes/{pid}: the verbatim text
   GET    /api/from-video/projects/{id}/shots/{n}        one shot in full (texts exactly as stored, references, history)
-  PUT    /api/from-video/projects/{id}/shots/{n}/image  the picture as the request body (PNG, JPEG, WebP)
+  PUT    /api/from-video/projects/{id}/shots/{n}/image  the picture as the request body (PNG, JPEG, WebP); M4d: it goes into
+                                                        the shot's start frame (a new draft frame when the shot has none)
   PUT    /api/from-video/projects/{id}/shots/{n}/clip   the clip as the request body (MP4, MOV, WebM)
   PUT    /api/from-video/projects/{id}/shots/{n}/notes  {notes}: the owner's own notes
+  PUT    /api/from-video/projects/{id}/shots/{n}/frame  {frame_id | null}: the shot's start frame (M4d, from_video_frames.py)
   POST   /api/from-video/projects/{id}/shots/{n}/approve      the owner's Approve click: the ONLY way to Approved, and the
                                                               ONLY way a production snapshot is made (M4b; needs picture and clip)
   POST   /api/from-video/projects/{id}/shots/{n}/copies       {version_id}: a Copy press of a prompt version (M4b)
@@ -138,10 +140,13 @@ def _shot_dict(s: FromVideoShot) -> dict:
 
 
 def _shot_out(s: FromVideoShot, flags: list, refs_by_name: dict, full: bool = False) -> dict:
+    db = object_session(s)
+    frame = FR.frame_of(db, s)
     out = {"number": s.number, "start_s": s.start_s, "end_s": s.end_s, "seconds": s.seconds, "speaker": s.speaker,
            "line": s.line, "image_prompt": s.image_prompt, "video_prompt": s.video_prompt, "refs": s.refs or [],
            "extra": s.extra or {}, "status": s.status, "status_label": F.STATUS_LABEL.get(s.status, s.status),
-           "status_text": F.STATUS_TEXT.get(s.status, s.status), "image": _file_out(s.image), "clip": _file_out(s.clip),
+           "status_text": F.STATUS_TEXT.get(s.status, s.status), "image": _file_out(FR.start_picture(db, s)), "clip": _file_out(s.clip),
+           "frame": FR.frame_out(db, frame, brief=True) if frame else None,
            "notes": s.notes, "flags": flags, "archived": s.archived_at is not None,
            "approved_at": s.approved_at.isoformat() if s.approved_at else None,
            **{k: getattr(s, k) or "" for k in F.ACTING_FIELDS}}
@@ -149,8 +154,10 @@ def _shot_out(s: FromVideoShot, flags: list, refs_by_name: dict, full: bool = Fa
         out["references"] = [{"name": name, "ref": _ref_out(refs_by_name[name.strip().lower()])
                               if name.strip().lower() in refs_by_name else None} for name in (s.refs or [])]
         out["history"] = s.history or []
+        olds = [*(s.files_history or []),                       # M4d: the start frame's replaced pictures are listed too
+                *[{**f, "was": "image", "frame": FR.full_label(frame)} for f in ((frame.files_history or []) if frame else [])]]
         out["files_history"] = [{k: v for k, v in (f or {}).items() if k != "key"} | {"url": storage().url(f["key"])}
-                                for f in (s.files_history or []) if f and f.get("key")]
+                                for f in olds if f and f.get("key")]
     return out
 
 
@@ -180,7 +187,8 @@ def _project_out(db: Session, p: FromVideoProject, detail: bool = False) -> dict
            "created_at": p.created_at.isoformat() if p.created_at else None,
            "updated_at": p.updated_at.isoformat() if p.updated_at else None, "status": project_status(p, shots),
            "counts": {"shots": len(active), "approved": sum(s.status == "approved" for s in active),
-                      "images": sum(1 for s in active if s.image), "clips": sum(1 for s in active if s.clip)}}
+                      "images": sum(1 for s in active if FR.start_picture(db, s)), "clips": sum(1 for s in active if s.clip),
+                      "frames": len(FR.frames(db, p.id))}}
     if detail:
         flags = _flags_for(db, p.id, shots)
         refs = _active_refs(db, p.id)
@@ -235,11 +243,15 @@ def _kind_of(path: Path) -> tuple[str, str] | None:
     return None
 
 
-def _store(tmp: Path, folder: str, stem: str, ext: str, name: str, existing: list, allow_private: bool = False) -> dict:
+def _store(tmp: Path, folder: str, stem: str, ext: str, name: str, existing: list, allow_private: bool = False,
+           voice_track: bool = False) -> dict:
     """Store under a NEW versioned key (never overwrites). Every production upload passes here, so this is where a file of
-    the private reference pack (M4c) is refused: by its sha256, and by a destination under private/."""
+    the private reference pack (M4c) is refused: by its sha256, and by a destination under private/. A project's voice
+    track (M4d) is refused here too, by its sha256, everywhere but the voice-track route itself."""
     if not allow_private:
         RF.refuse_reference_file(tmp, folder)
+    if not voice_track:
+        FR.refuse_voice_track(tmp)
     v = 1 + len([f for f in existing if f])
     key = f"{folder}/{stem}-v{v}.{ext}"
     st = storage()
@@ -354,7 +366,7 @@ def apply_paste(db: Session, p: FromVideoProject, text: str) -> FromVideoPaste:
             continue
         entry = {"paste_id": paste.id, "at": now().isoformat(), "old": old}
         if s.status == "approved":
-            s.status = F.file_status(s.image, s.clip)
+            s.status = F.file_status(FR.start_picture(db, s), s.clip)
             s.approved_at = None
             entry["note"] = "The text changed, so the approval was removed. Check the shot again."
         s.history = [*(s.history or []), entry]
@@ -664,6 +676,9 @@ def get_shot(pid: int, n: int, db: Session = Depends(get_db)):
     out["of"] = len(numbers)
     out["prefix_warnings"] = F.prefix_warnings(s.image_prompt or "", s.video_prompt or "", prefix_rows(db, "image_prefix")[0].text,
                                                prefix_rows(db, "video_prefix")[0].text)
+    frame = FR.frame_of(db, s)
+    out["frame"] = FR.frame_out(db, frame) if frame else None
+    out["frames"] = [{"id": f.id, "full_label": FR.full_label(f), "locked": f.status == "locked"} for f in FR.frames(db, pid)]
     plan = _zip_plan(db, s, by_name)
     out["references_zip"] = {**plan, "files": [{k: v for k, v in f.items() if k != "key"} for f in plan["files"]]}
     out.update(T.shot_trace(db, s))
@@ -679,8 +694,19 @@ def _zip_plan(db: Session, s: FromVideoShot, by_name: dict) -> dict:
     picture of the library version this project uses. File names: "1 Kay.png", "3 Set - Flat living room.png" (the number is
     the place in the shot's list, so two names never clash; characters a file name cannot hold become "-"). A reference
     without a picture is left out and listed as missing; a draft version goes in and is listed. Only these pictures: never
-    reference video, reference audio, contact sheets or angle pictures."""
+    reference video, reference audio, contact sheets, angle pictures or the voice track. M4d: the shot's start frame, when it
+    has a picture, goes first ("0 Start frame - FRAME_01 Wide office.png"; a draft frame is listed with the drafts)."""
     files, missing, drafts = [], [], []
+    frame = FR.frame_of(db, s)                                                   # M4d: the start frame goes in first
+    fpic = frame.picture if frame is not None else None
+    if fpic and fpic.get("key") and not RF.is_private_key(fpic.get("key")):
+        ext = Path(fpic["key"]).suffix.lower()
+        ext = ext if re.fullmatch(r"\.[a-z0-9]{1,5}", ext) else ".png"
+        draft = frame.status != "locked"
+        if draft:
+            drafts.append(FR.full_label(frame))
+        files.append({"file": f"0 Start frame - {ZIP_UNSAFE.sub('-', FR.full_label(frame)).strip()}{ext}",
+                      "name": FR.full_label(frame), "kind": "frame", "draft": draft, "key": fpic["key"]})
     for i, name in enumerate(s.refs or [], 1):
         r = by_name.get(name.strip().lower())
         v = L.version_of(db, r) if r is not None else None
@@ -709,7 +735,7 @@ def references_zip(pid: int, n: int, db: Session = Depends(get_db)):
         raise HTTPException(404, f"There is no shot {n} in this list.")
     plan = _zip_plan(db, s, {r.name.strip().lower(): r for r in _active_refs(db, pid)})
     if not plan["files"]:
-        raise HTTPException(404, f"Shot {n} has no reference pictures yet. Add them on Characters.")
+        raise HTTPException(404, f"Shot {n} has no reference pictures yet. Add them on Characters, or a start frame on Frames.")
     st, buf = storage(), io.BytesIO()
     with tempfile.TemporaryDirectory() as td, zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
         for i, f in enumerate(plan["files"]):
@@ -732,10 +758,22 @@ async def attach(pid: int, n: int, what: str, request: Request, name: str = "", 
         s.notes = body.notes
         db.commit()
         return {"notes": s.notes}
+    if what == "frame":                                                 # M4d: link the shot to a frame, or to none
+        return FR.link_frame(pid, n, FR.LinkIn.model_validate(await request.json()), db)
     if what not in ("image", "clip"):
         raise HTTPException(404, "Not found.")
     _project(db, pid)
     s = _shot(db, pid, n)
+    if what == "image":                                                 # M4d: a shot's picture is its start frame's picture
+        frame = FR.frame_of(db, s)
+        if frame is not None:
+            FR.draft_only(frame)
+        else:
+            frame = FR.new_frame(db, pid, f"Shot {n:02d}", s)
+            FR.link(db, s, frame)
+        await FR.store_picture(db, frame, request, name, s)
+        db.commit()
+        return get_shot(pid, n, db)
     label = "picture" if what == "image" else "clip"
     tmp = await _body_to_file(request, MAX_IMAGE if what == "image" else MAX_CLIP, label)
     try:
@@ -1034,3 +1072,4 @@ def ref_action(pid: int, rid: int, action: str, db: Session = Depends(get_db)):
 from . import from_video_library as L  # noqa: E402  (the shared library; imported last: it uses this module's file helpers)
 from . import from_video_trace as T  # noqa: E402  (M4b traceability and snapshots; it uses this module's helpers too)
 from . import from_video_reference as RF  # noqa: E402  (M4c reference pack, test only: its guard refuses its files here)
+from . import from_video_frames as FR  # noqa: E402  (M4d frames and the voice track: start pictures and the voice-track guard)

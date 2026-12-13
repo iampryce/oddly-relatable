@@ -210,6 +210,11 @@ class ApiTests(unittest.TestCase):
         r = self.c.post(f"/api/from-video/projects/{pid}/shots/2/approve")
         self.assertEqual(r.status_code, 409)
         self.assertIn("Add the picture and the clip first", r.json()["detail"])
+        r = self.c.post(f"/api/from-video/projects/{pid}/shots/1/approve")      # M4d: the start frame is approved first
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("Approve FRAME_01 first", r.json()["detail"])
+        fid = self.shot(pid, 1)["frame"]["id"]
+        self.assertEqual(self.c.post(f"/api/from-video/projects/{pid}/frames/{fid}/approve").status_code, 200)
         s = self.c.post(f"/api/from-video/projects/{pid}/shots/1/approve").json()
         self.assertEqual((s["status"], s["status_label"]), ("approved", "Approved"))
         from oddstudio.db import new_session
@@ -225,11 +230,14 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(s["status"], "clip_ready")
         self.assertIsNone(s["approved_at"])
         self.assertIn("approval was removed", s["history"][-1]["note"])
-        # Redo stays until a new file is added
+        # Redo stays until a new file is added (the approved FRAME_01 is locked: a new picture needs a new frame)
         self.assertEqual(self.c.post(f"/api/from-video/projects/{pid}/shots/1/redo").json()["status"], "redo")
         self.paste(pid, sample("sample-table.txt"))
         self.assertEqual(self.shot(pid, 1)["status"], "redo")
-        self.assertEqual(self.put(f"/projects/{pid}/shots/1/image", PNG2).json()["status"], "image_ready")
+        self.assertEqual(self.put(f"/projects/{pid}/shots/1/image", PNG2).status_code, 409)
+        self.c.put(f"/api/from-video/projects/{pid}/shots/1/frame", json={"frame_id": None})
+        r = self.put(f"/projects/{pid}/shots/1/image", PNG2)
+        self.assertEqual(r.json().get("status"), "image_ready", r.text)
 
     def test_next_batch_adds_and_updates_by_number_and_keeps_files(self):
         pid = self.new()
@@ -264,11 +272,11 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(len(b["files_history"]), 1)
         from oddstudio.storage import storage
         from oddstudio.db import new_session
-        from oddstudio.models import FromVideoShot
-        with new_session() as db:
-            row = db.query(FromVideoShot).filter_by(project_id=pid, number=1).one()
+        from oddstudio.models import FromVideoFrame, FromVideoShot
+        with new_session() as db:                                   # M4d: the picture is the shot's start frame's
+            row = db.get(FromVideoFrame, db.query(FromVideoShot).filter_by(project_id=pid, number=1).one().frame_id)
             self.assertEqual(storage().local_path(row.files_history[0]["key"]).read_bytes(), PNG)
-            self.assertEqual(storage().local_path(row.image["key"]).read_bytes(), PNG2)
+            self.assertEqual(storage().local_path(row.picture["key"]).read_bytes(), PNG2)
 
     def test_wrong_files_are_refused_with_the_fix(self):
         pid = self.new()
@@ -853,6 +861,8 @@ class TraceTests(unittest.TestCase):
         kay = next(r for r in self.c.get(f"/api/from-video/projects/{pid}/refs").json() if r["name"] == "Kay")
         self.c.put(f"/api/from-video/projects/{pid}/refs/{kay['id']}/description", json={"description": "red cap"})
         self.put(f"/projects/{pid}/shots/3/clip", MP4)
+        self.assertEqual(self.shot(pid, 3)["approve_problem"], "Approve (approve FRAME_01 first)")      # M4d
+        self.c.post(f"/api/from-video/projects/{pid}/frames/{self.shot(pid, 3)['frame']['id']}/approve")
         s = approve().json()
         self.assertEqual((s["status"], s["approve_problem"]), ("approved", ""))
         self.assertEqual(len(s["snapshots"]), 1)
@@ -864,7 +874,7 @@ class TraceTests(unittest.TestCase):
         self.assertEqual((snap["picture"]["attempt"], snap["clip"]["attempt"]), (1, 1))
         import hashlib
         whats = {f["what"] for f in snap["frozen"]}
-        self.assertTrue({"style_lock", "acting_bible", "rules", "character", "set", "image_prompt", "video_prompt"} >= whats >=
+        self.assertTrue({"style_lock", "acting_bible", "rules", "character", "set", "image_prompt", "video_prompt", "frame"} >= whats >=
                         {"style_lock", "acting_bible", "rules", "character", "image_prompt", "video_prompt"})
         for f in snap["frozen"]:
             self.assertEqual(f["sha256"], hashlib.sha256(f["text"].encode("utf-8")).hexdigest(), f["label"])
@@ -1044,6 +1054,421 @@ class ReferenceTests(unittest.TestCase):
         self.assertEqual(self.c.get(f"/api/from-video/projects/{pid}/shots/1/references.zip").status_code, 404)
 
 
+def make_audio(path: Path, seconds: float, freq: int = 1000) -> bytes:
+    """A test recording made here with ffmpeg (nothing downloaded); the extension picks the format (.m4a, .wav)."""
+    import subprocess
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", f"sine=frequency={freq}:duration={seconds}",
+                    *(["-c:a", "aac"] if path.suffix == ".m4a" else []), str(path)], check=True, capture_output=True)
+    return path.read_bytes()
+
+
+def make_clip(path: Path, colours: list[tuple[str, float]], size: str = "160x90", sound: bool = True) -> bytes:
+    """A test clip made here with ffmpeg: solid colours one after the other (e.g. [("red", 2.5), ("blue", 0.5)]), 25 fps,
+    with a 440 Hz tone when sound is True."""
+    import subprocess
+    args = ["ffmpeg", "-nostdin", "-v", "error", "-y"]
+    for c, d in colours:
+        args += ["-f", "lavfi", "-i", f"color=c={c}:s={size}:r=25:d={d}"]
+    total = sum(d for _, d in colours)
+    if sound:
+        args += ["-f", "lavfi", "-i", f"sine=frequency=440:duration={total}"]
+    n = len(colours)
+    args += ["-filter_complex", "".join(f"[{i}:v]" for i in range(n)) + f"concat=n={n}:v=1:a=0[v]", "-map", "[v]"]
+    if sound:
+        args += ["-map", f"{n}:a", "-c:a", "aac"]
+    args += ["-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p", str(path)]
+    subprocess.run(args, check=True, capture_output=True)
+    return path.read_bytes()
+
+
+class FrameTests(unittest.TestCase):
+    """M4d: frames are named master pictures that shots share; the owner's Approve locks one; Copy, Download references,
+    Approve and Made from use the linked frame; the voice track is never a generation reference."""
+    setUp, tearDown = ApiTests.setUp, ApiTests.tearDown
+    new, paste, shot, put = ApiTests.new, ApiTests.paste, ApiTests.shot, ApiTests.put
+    copy, project_with_refs = TraceTests.copy, TraceTests.project_with_refs
+    _zip = ReferencesZipTests._zip
+
+    def api(self, method, path, **kw):
+        return getattr(self.c, method)(f"/api/from-video/projects{path}", **kw)
+
+    def test_frames_are_named_shared_and_a_new_picture_reaches_every_shot(self):
+        pid = self.new()
+        self.paste(pid, sample("sample-table.txt"))
+        s1 = self.put(f"/projects/{pid}/shots/1/image?name=office.png", PNG).json()   # a picture on a shot with no frame
+        self.assertEqual((s1["frame"]["label"], s1["frame"]["name"], s1["frame"]["status"]), ("FRAME_01", "Shot 01", "draft"))
+        fid = s1["frame"]["id"]
+        f = self.api("put", f"/{pid}/frames/{fid}", json={"name": "Wide office"}).json()
+        self.assertEqual(f["full_label"], "FRAME_01 Wide office")
+        self.assertEqual(self.api("put", f"/{pid}/frames/{fid}", json={"name": "  "}).status_code, 400)
+        for n in (2, 3):                                              # two more shots share the same picture
+            s = self.api("put", f"/{pid}/shots/{n}/frame", json={"frame_id": fid}).json()
+            self.assertEqual((s["frame"]["id"], s["status"]), (fid, "image_ready"))
+            self.assertEqual(_unsigned(s["image"]), _unsigned(s1["image"]))
+        frames = self.api("get", f"/{pid}/frames").json()
+        self.assertEqual([(x["label"], x["used_by"]) for x in frames["frames"]], [("FRAME_01", [1, 2, 3])])
+        from oddstudio.db import new_session
+        from oddstudio.models import FromVideoFrame, FromVideoShot
+        with new_session() as db:                                     # one stored picture, not three copies
+            self.assertEqual(db.query(FromVideoFrame).count(), 1)
+            self.assertEqual({s.image for s in db.query(FromVideoShot).filter_by(project_id=pid)}, {None})
+        # a clip on shot 2, approved frame not needed yet; a new frame picture reaches every shot and the old file is kept
+        self.put(f"/projects/{pid}/shots/2/clip", MP4)
+        f = self.put(f"/projects/{pid}/frames/{fid}/picture?name=office2.png", PNG2).json()
+        self.assertEqual((f["replaced"], f["used_by"]), (1, [1, 2, 3]))
+        for n in (1, 2, 3):
+            s = self.shot(pid, n)
+            self.assertEqual((s["status"], s["image"]["name"]), ("image_ready", "office2.png"))
+        self.assertEqual([h.get("frame") for h in self.shot(pid, 2)["files_history"]], ["FRAME_01 Wide office"])
+        # archive: refused while a shot uses it; a shot can go back to no frame
+        self.assertEqual(self.api("post", f"/{pid}/frames/{fid}/archive").status_code, 409)
+        f2 = self.api("post", f"/{pid}/frames", json={"name": "Close-up sofa"}).json()
+        self.assertEqual((f2["label"], f2["used_by"], f2["picture"], f2["prompt"]), ("FRAME_02", [], None, None))
+        self.assertEqual(self.api("post", f"/{pid}/frames/{f2['id']}/archive").json()["archived"], True)
+        self.assertEqual(self.api("put", f"/{pid}/shots/3/frame", json={"frame_id": f2["id"]}).status_code, 409)  # archived
+        s3 = self.api("put", f"/{pid}/shots/3/frame", json={"frame_id": None}).json()
+        self.assertEqual((s3["frame"], s3["image"], s3["status"]), (None, None, "todo"))
+        self.assertIn("Start frame: none (was FRAME_01 Wide office).", [h.get("note") for h in s3["history"]])
+        self.assertEqual(self.api("put", f"/{pid}/frames/{fid}/picture", content=b"not a picture").status_code, 400)
+
+    def test_approve_locks_a_frame_and_nothing_changes_it_afterwards(self):
+        pid = self.new()
+        self.paste(pid, sample("sample-table.txt"))
+        f = self.api("post", f"/{pid}/frames", json={"name": "Wide office", "shot": 1}).json()
+        self.assertEqual((f["used_by"], f["approve_problem"]), ([1], "Approve this frame (add its picture first)"))
+        r = self.api("post", f"/{pid}/frames/{f['id']}/approve")
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("Add the picture of FRAME_01 Wide office first", r.json()["detail"])
+        self.put(f"/projects/{pid}/frames/{f['id']}/picture", PNG)
+        f = self.api("post", f"/{pid}/frames/{f['id']}/approve").json()
+        self.assertEqual((f["status"], f["locked"]), ("locked", True))
+        self.assertIsNotNone(f["locked_at"])
+        from oddstudio.db import new_session
+        from oddstudio.models import FromVideoFrame
+        with new_session() as db:
+            self.assertEqual(db.get(FromVideoFrame, f["id"]).locked_by, "owner@example.com")
+        refusals = [self.api("put", f"/{pid}/frames/{f['id']}", json={"name": "Other"}),
+                    self.put(f"/projects/{pid}/frames/{f['id']}/picture", PNG2),
+                    self.put(f"/projects/{pid}/shots/1/image", PNG2),
+                    self.api("post", f"/{pid}/frames/{f['id']}/archive"),
+                    self.api("post", f"/{pid}/frames/{f['id']}/approve")]
+        for r in refusals:
+            self.assertEqual(r.status_code, 409, r.text)
+        self.assertIn("approved and locked", refusals[0].json()["detail"])
+        g = self.api("get", f"/{pid}/frames").json()["frames"][0]
+        self.assertEqual((g["name"], g["picture"]["name"], g["replaced"]), ("Wide office", f["picture"]["name"], 0))
+        # a locked frame can still be linked by more shots (linking changes the shot, not the frame)
+        self.assertEqual(self.api("put", f"/{pid}/shots/2/frame", json={"frame_id": f["id"]}).json()["frame"]["locked"], True)
+        # only the approve route locks a frame
+        root = Path(__file__).resolve().parents[1] / "oddstudio"
+        setters = [p.name for p in root.glob("*.py") if '"locked", now(), user' in p.read_text()]
+        self.assertEqual(setters, ["from_video_frames.py"])
+
+    def test_copy_zip_snapshot_and_made_from_use_the_linked_frame(self):
+        pid = self.project_with_refs()
+        f = self.api("post", f"/{pid}/frames", json={"name": "Wide office", "shot": 1}).json()
+        one = self.shot(pid, 1)
+        self.assertEqual(f["prompt"]["text"], one["image_prompt"])             # the frame keeps shot 1's prompt, verbatim
+        self.assertEqual((f["prompt"]["shot"], f["prompt"]["number"]), (1, 1))
+        s3 = self.api("put", f"/{pid}/shots/3/frame", json={"frame_id": f["id"]}).json()
+        s3 = self.shot(pid, 3)
+        self.assertEqual((s3["frame_prompt"]["text"], s3["frame_prompt"]["frame"]), (one["image_prompt"], "FRAME_01 Wide office"))
+        self.assertNotEqual(s3["image_prompt"], one["image_prompt"])           # shot 3 keeps its own prompt
+        # Copy on shot 3 logs the frame's prompt version; a version of another shot that is not the frame's is refused
+        r = self.api("post", f"/{pid}/shots/3/copies", json={"version_id": f["prompt"]["id"]})
+        self.assertEqual(r.status_code, 200, r.text)
+        two = self.shot(pid, 2)
+        self.assertEqual(self.api("post", f"/{pid}/shots/3/copies", json={"version_id": two["prompt_now"]["image"]["id"]}).status_code, 404)
+        self.assertTrue(self.shot(pid, 3)["frame_prompt"]["last_copied"])
+        # a picture added on shot 3 goes into FRAME_01, made from the frame's copied prompt
+        s3 = self.put(f"/projects/{pid}/shots/3/image?name=wide.png", PNG).json()
+        pic = s3["uploads"][0]
+        self.assertEqual((pic["kind"], pic["frame"]["full_label"], pic["made_from"]["prompt"]["id"]),
+                         ("picture", "FRAME_01 Wide office", f["prompt"]["id"]))
+        self.assertEqual(self.shot(pid, 1)["image"]["name"], "wide.png")       # shot 1 shares it
+        # Download references: the start frame first, listed as a draft until approved
+        z = self.shot(pid, 3)["references_zip"]
+        self.assertEqual(z["files"][0]["file"], "0 Start frame - FRAME_01 Wide office.png")
+        self.assertIn("FRAME_01 Wide office", z["drafts"])
+        files, order = self._zip(pid, 3)
+        self.assertEqual(order[0], "0 Start frame - FRAME_01 Wide office.png")
+        self.assertEqual(files[order[0]], PNG)
+        # the clip records the start frame and the picture upload; Approve needs the frame approved, then freezes it
+        self.copy(pid, 3, "video")
+        clip = self.put(f"/projects/{pid}/shots/3/clip", MP4).json()["uploads"][0]
+        self.assertEqual((clip["kind"], clip["frame"]["label"], clip["made_from"]["picture"]["id"]), ("clip", "FRAME_01", pic["id"]))
+        self.assertEqual(self.shot(pid, 3)["approve_problem"], "Approve (approve FRAME_01 first)")
+        r = self.api("post", f"/{pid}/shots/3/approve")
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("Approve FRAME_01 first on Frames", r.json()["detail"])
+        self.api("post", f"/{pid}/frames/{f['id']}/approve")
+        self.assertNotIn("FRAME_01 Wide office", self.shot(pid, 3)["references_zip"]["drafts"])
+        snap = self.api("post", f"/{pid}/shots/3/approve").json()["snapshots"][0]
+        self.assertEqual((snap["frame"]["full_label"], snap["picture"]["file"]["name"]), ("FRAME_01 Wide office", "wide.png"))
+        import hashlib
+        frozen = {x["label"]: x for x in snap["frozen"] if x["what"] == "frame"}
+        self.assertEqual(frozen["FRAME_01 Wide office · prompt"]["text"], one["image_prompt"])
+        self.assertEqual(frozen["FRAME_01 Wide office · picture"]["text"], f"wide.png sha256 {hashlib.sha256(PNG).hexdigest()}")
+
+    def test_the_voice_track_is_never_a_generation_reference(self):
+        pid = self.new()
+        self.paste(pid, sample("sample-table.txt"))
+        d = Path(tempfile.mkdtemp(prefix="fv-voice-"))
+        track = make_audio(d / "voice.m4a", 3.0)
+        self.assertEqual(self.api("put", f"/{pid}/voice-track", content=PNG).status_code, 400)
+        v = self.put(f"/projects/{pid}/voice-track?name=voice.m4a", track).json()
+        self.assertEqual((v["track"]["name"], v["label"]), ("voice.m4a", "Voice track: used only by Build full video, never as a generation reference"))
+        self.assertAlmostEqual(v["track"]["seconds"], 3.0, delta=0.1)
+        v2 = self.put(f"/projects/{pid}/voice-track?name=voice2.m4a", make_audio(d / "voice2.m4a", 2.0, 600)).json()
+        self.assertEqual((v2["track"]["name"], [h["name"] for h in v2["history"]]), ("voice2.m4a", ["voice.m4a"]))
+        kay = self.put(f"/projects/{pid}/refs?name=Kay&kind=character", PNG).json()
+        vid = kay["library"]["version_id"]
+        fid = self.api("post", f"/{pid}/frames", json={"name": "Wide office", "shot": 2}).json()["id"]
+        routes = [f"/projects/{pid}/shots/1/clip", f"/projects/{pid}/shots/1/image", f"/projects/{pid}/frames/{fid}/picture",
+                  f"/projects/{pid}/refs?name=Rob&kind=character", f"/projects/{pid}/refs/{kay['id']}/picture",
+                  f"/projects/{pid}/refs/{kay['id']}/voice", f"/library/versions/{vid}/picture",
+                  f"/library/versions/{vid}/angles?label=side", f"/library/versions/{vid}/voice"]
+        for path in routes:
+            for data in (track, (d / "voice2.m4a").read_bytes()):          # the current track and the replaced one
+                r = self.put(path, data)
+                self.assertIn(r.status_code, (400, 409), f"{path} took the voice track: {r.text}")
+                if r.status_code == 409:
+                    self.assertIn("voice track", r.json()["detail"])
+        # an M4A has the same first bytes as an MP4, so the clip and voice routes reach the guard and refuse by sha256
+        for path in (f"/projects/{pid}/shots/1/clip", f"/projects/{pid}/refs/{kay['id']}/voice", f"/library/versions/{vid}/voice"):
+            self.assertEqual(self.put(path, track).status_code, 409, path)
+        s = self.shot(pid, 1)
+        self.assertEqual((s["clip"], s["uploads"]), (None, []))
+        self.assertEqual([r["name"] for r in self.c.get(f"/api/from-video/projects/{pid}/refs").json()], ["Kay"])
+        keys = {f["file"] for f in s["references_zip"]["files"]}
+        self.assertFalse(any("voice" in k for k in keys))
+        # the reference pack's audio is refused as a voice track, like every other production route
+        self.put(f"/projects/{pid}/reference/video?name=reference.mp4", make_video(d / "ref.mp4"))
+        self.c.post(f"/api/from-video/projects/{pid}/reference/audio")
+        from oddstudio.db import new_session
+        from oddstudio.models import FromVideoReference
+        from oddstudio.storage import storage
+        with new_session() as db:
+            ref = db.query(FromVideoReference).filter_by(project_id=pid).one()
+            audio = storage().local_path(ref.audio["key"]).read_bytes()
+        r = self.put(f"/projects/{pid}/voice-track?name=ref.m4a", audio)
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("reference pack (test only, private)", r.json()["detail"])
+
+
+class AssembleTests(unittest.TestCase):
+    """M10a: Build full video. Approved clips in shot order, each trimmed to its shot's length (start kept), hard cuts, 9:16;
+    the voice track replaces the clips' sound; a short clip or a missing one stops it; a new file and provenance each time."""
+    setUp, tearDown = ApiTests.setUp, ApiTests.tearDown
+    new, paste, shot, put = ApiTests.new, ApiTests.paste, ApiTests.shot, ApiTests.put
+
+    def setUp(self):
+        ApiTests.setUp(self)
+        self.tmp = Path(tempfile.mkdtemp(prefix="fv-asm-"))
+
+    def lengths(self, pid, lengths: dict):
+        from oddstudio.db import new_session
+        from oddstudio.models import FromVideoShot
+        with new_session() as db:
+            for n, L in lengths.items():
+                s = db.query(FromVideoShot).filter_by(project_id=pid, number=n).one()
+                s.start_s, s.end_s, s.seconds = (None, None, None) if L is None else (10.0, 10.0 + L, None)
+            db.commit()
+
+    def approve(self, pid, n, clip: bytes, picture: bytes = PNG):
+        s = self.put(f"/projects/{pid}/shots/{n}/image?name=p{n}.png", picture + bytes([n])).json()
+        self.c.post(f"/api/from-video/projects/{pid}/frames/{s['frame']['id']}/approve")
+        self.put(f"/projects/{pid}/shots/{n}/clip?name=c{n}.mp4", clip)
+        r = self.c.post(f"/api/from-video/projects/{pid}/shots/{n}/approve")
+        self.assertEqual(r.status_code, 200, r.text)
+
+    def clip(self, name, colours, **kw):
+        return make_clip(self.tmp / f"{name}.mp4", colours, **kw)
+
+    def project(self, lengths=(1.0, 1.5, 2.0), clips=None, order=(1, 2, 3)):
+        pid = self.new()
+        self.paste(pid, sample("sample-table.txt"))
+        self.lengths(pid, dict(zip((1, 2, 3), lengths)))
+        clips = clips or {1: self.clip("g", [("green", 2)]), 2: self.clip("b", [("blue", 2)]),
+                          3: self.clip("rb", [("red", 2.5), ("blue", 0.5)])}
+        for n in order:
+            self.approve(pid, n, clips[n])
+        return pid
+
+    def build(self, pid, voice_track=False, expect=200):
+        r = self.c.post(f"/api/from-video/projects/{pid}/assemble", json={"voice_track": voice_track})
+        self.assertEqual(r.status_code, expect, r.text)
+        if expect != 200:
+            return r.json()
+        ran = self.env.run_jobs(kinds=["from_video_assemble"])
+        self.assertEqual([x[1] for x in ran], ["succeeded"], ran)
+        a = self.c.get(f"/api/from-video/projects/{pid}/assembly").json()
+        self.assertEqual(a["builds"][0]["status"], "done", a["builds"][0])
+        return a["builds"][0]
+
+    def path(self, b):
+        from oddstudio.db import new_session
+        from oddstudio.models import FromVideoAssembly
+        from oddstudio.storage import storage
+        with new_session() as db:
+            return storage().local_path(db.get(FromVideoAssembly, b["id"]).file["key"])
+
+    def streams(self, path):
+        import json
+        import subprocess
+        out = subprocess.run(["ffprobe", "-v", "error", "-print_format", "json", "-show_streams", "-show_format", str(path)],
+                             capture_output=True, check=True).stdout
+        info = json.loads(out)
+        return {s["codec_type"]: s for s in info["streams"]}, float(info["format"]["duration"])
+
+    def colours(self, path):
+        """The colour at the centre of every frame: 'red', 'green', 'blue' or 'other'."""
+        import subprocess
+        raw = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(path), "-vf", "crop=20:20:(iw-20)/2:(ih-20)/2,scale=1:1",
+                              "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
+        out = []
+        for i in range(0, len(raw), 3):
+            r, g, b = raw[i:i + 3]
+            out.append("red" if r > 150 and g < 100 and b < 100 else "green" if g > 90 and r < 100 and b < 100 else
+                       "blue" if b > 150 and r < 100 and g < 100 else "other")
+        return out
+
+    def volume(self, path, start, seconds):
+        import re as _re
+        import subprocess
+        r = subprocess.run(["ffmpeg", "-nostdin", "-ss", str(start), "-t", str(seconds), "-i", str(path), "-vn", "-af", "volumedetect",
+                            "-f", "null", "-"], capture_output=True)
+        m = _re.search(rb"mean_volume: (-?[\d.]+|-inf) dB", r.stderr)
+        return -200.0 if m is None or m.group(1) == b"-inf" else float(m.group(1))
+
+    def test_trim_lengths_order_and_format(self):
+        pid = self.project(order=(3, 1, 2))                          # approved in another order: shot order still wins
+        b = self.build(pid)
+        path = self.path(b)
+        st, dur = self.streams(path)
+        self.assertEqual((st["video"]["width"], st["video"]["height"], st["video"]["codec_name"], st["audio"]["codec_name"]),
+                         (1080, 1920, "h264", "aac"))
+        self.assertEqual(st["video"]["r_frame_rate"], "30/1")
+        self.assertAlmostEqual(dur, 4.5, delta=1 / 30 + 0.03)
+        cols = self.colours(path)
+        self.assertAlmostEqual(len(cols), 135, delta=1)
+        self.assertEqual((cols[15], cols[30 + 22], cols[75 + 30]), ("green", "blue", "red"))      # the middle of each piece
+        self.assertEqual(set(cols[:30]), {"green"})
+        self.assertEqual(set(cols[30:75]), {"blue"})
+        self.assertEqual(set(cols[75:]), {"red"})                 # shot 3's clip keeps its first 2 s: no blue frame (blue from 2.5 s)
+        self.assertEqual([(p["shot"], p["used_s"]) for p in b["pieces"]], [(1, 1.0), (2, 1.5), (3, 2.0)])
+        for got, want in zip([p["clip_seconds"] for p in b["pieces"]], (2.0, 2.0, 3.0)):
+            self.assertAlmostEqual(got, want, delta=0.05)
+
+    def test_missing_clips_lengths_and_short_clips_are_refused_with_the_buttons_words(self):
+        pid = self.new()
+        self.paste(pid, sample("sample-table.txt"))
+        self.lengths(pid, {1: None, 2: 1.0, 3: 1.0})
+        self.approve(pid, 1, self.clip("g", [("green", 2)]))
+        self.put(f"/projects/{pid}/shots/2/clip", self.clip("b", [("blue", 2)]))     # a clip, but not approved
+        a = self.c.get(f"/api/from-video/projects/{pid}/assembly").json()
+        self.assertFalse(a["ready"])
+        self.assertEqual(a["button"], "Build full video (shots 02 and 03 have no approved clip; shot 01 has no length)")
+        self.assertEqual(a["lines"], ["Shot 01: no length in the timing list", "Shot 02: not approved yet", "Shot 03: no clip"])
+        d = self.build(pid, expect=409)
+        self.assertIn("Build full video (shots 02 and 03 have no approved clip; shot 01 has no length)", d["detail"])
+        from oddstudio.db import new_session
+        from oddstudio.models import FromVideoAssembly, Job
+        with new_session() as db:
+            self.assertEqual((db.query(Job).filter_by(kind="from_video_assemble").count(), db.query(FromVideoAssembly).count()), (0, 0))
+        # a clip shorter than its shot stops the build before it starts (never held, never stretched)
+        pid = self.project(lengths=(1.0, 1.5, 1.0), clips={1: self.clip("g", [("green", 2)]), 2: self.clip("s", [("blue", 1)]),
+                                                           3: self.clip("r", [("red", 1)])})
+        d = self.build(pid, expect=409)
+        self.assertIn("Shot 02's clip is 1.0 s, its length is 1.5 s", d["detail"])
+        with new_session() as db:
+            self.assertEqual((db.query(Job).filter_by(kind="from_video_assemble").count(), db.query(FromVideoAssembly).count()), (0, 0))
+        self.assertEqual(self.c.get(f"/api/from-video/projects/{pid}/assembly").json()["button"], "Build full video · Free")
+
+    def test_the_voice_track_replaces_the_clips_sound_and_is_cut_or_followed_by_silence(self):
+        pid = self.project(lengths=(1.0, 1.0, 1.0), clips={n: self.clip(f"c{n}", [("green", 1.2)]) for n in (1, 2, 3)})
+        b = self.build(pid)                                           # no track: the clips' own sound
+        st, dur = self.streams(self.path(b))
+        self.assertAlmostEqual(float(st["audio"]["duration"]), dur, delta=0.06)
+        self.assertGreater(self.volume(self.path(b), 2.2, 0.6), -40)
+        self.assertIsNone(b["audio"])
+        self.assertEqual(self.build(pid, voice_track=True, expect=409)["detail"][:36], "This project has no voice track. Add")
+        self.put(f"/projects/{pid}/voice-track?name=long.m4a", make_audio(self.tmp / "long.m4a", 8.0))
+        b = self.build(pid, voice_track=True)                         # longer: cut at the video's end
+        st, dur = self.streams(self.path(b))
+        self.assertAlmostEqual(dur, 3.0, delta=0.06)
+        self.assertAlmostEqual(float(st["audio"]["duration"]), dur, delta=0.06)
+        self.put(f"/projects/{pid}/voice-track?name=short.m4a", make_audio(self.tmp / "short.m4a", 1.0))
+        b = self.build(pid, voice_track=True)                         # shorter: silence after it, to the end
+        st, dur = self.streams(self.path(b))
+        self.assertAlmostEqual(float(st["audio"]["duration"]), dur, delta=0.06)
+        self.assertGreater(self.volume(self.path(b), 0.2, 0.6), -40)
+        self.assertLess(self.volume(self.path(b), 1.6, 1.2), -80)    # the clips have sound here: the track REPLACES it
+        self.assertEqual((b["audio"]["name"], b["audio"]["seconds"] is not None), ("short.m4a", True))
+
+    def test_provenance_and_a_second_build_never_overwrites_the_first(self):
+        import hashlib
+        pid = self.project()
+        from oddstudio.db import new_session
+        from oddstudio.models import FromVideoShot, FromVideoSnapshot, FromVideoUpload
+        with new_session() as db:
+            shots = db.query(FromVideoShot).filter_by(project_id=pid).order_by(FromVideoShot.number).all()
+            want = []
+            for s in shots:
+                snap = db.query(FromVideoSnapshot).filter_by(shot_id=s.id).order_by(FromVideoSnapshot.id.desc()).first()
+                clip = db.get(FromVideoUpload, snap.clip_upload_id)
+                want.append((s.number, snap.id, clip.id, clip.file["sha256"]))
+            before = [(s.number, s.status, s.approved_at) for s in shots]
+            snaps = db.query(FromVideoSnapshot).count()
+        self.put(f"/projects/{pid}/voice-track?name=v.m4a", make_audio(self.tmp / "v.m4a", 2.0))
+        first = self.build(pid, voice_track=True)
+        self.assertEqual([(p["shot"], p["snapshot_id"], p["clip_upload_id"], p["clip_sha256"]) for p in first["pieces"]], want)
+        self.assertEqual([p["length_s"] for p in first["pieces"]], [1.0, 1.5, 2.0])
+        voice = self.c.get(f"/api/from-video/projects/{pid}/voice-track").json()["track"]
+        self.assertEqual((first["audio"]["sha256"], first["audio"]["name"]), (voice["sha256"], "v.m4a"))
+        p1 = self.path(first)
+        data1 = p1.read_bytes()
+        self.assertEqual(first["sha256"], hashlib.sha256(data1).hexdigest())
+        self.assertTrue(str(p1).endswith(f"from-video/{pid}/assembled/full-v1.mp4"))
+        second = self.build(pid)
+        p2 = self.path(second)
+        self.assertNotEqual(p1, p2)
+        self.assertTrue(str(p2).endswith("full-v2.mp4"))
+        self.assertEqual(p1.read_bytes(), data1)                      # the first file, byte for byte unchanged
+        self.assertIsNone(second["audio"])
+        a = self.c.get(f"/api/from-video/projects/{pid}/assembly").json()
+        self.assertEqual([b["number"] for b in a["builds"]], [2, 1])  # newest first
+        with new_session() as db:                                     # building changed nothing and approved nothing
+            shots = db.query(FromVideoShot).filter_by(project_id=pid).order_by(FromVideoShot.number).all()
+            self.assertEqual([(s.number, s.status, s.approved_at) for s in shots], before)
+            self.assertEqual(db.query(FromVideoSnapshot).count(), snaps)
+
+    def test_reference_files_are_refused_as_the_track_and_the_build_calls_no_network(self):
+        pid = self.project(lengths=(1.0, 1.0, 1.0), clips={n: self.clip(f"c{n}", [("green", 1.2)]) for n in (1, 2, 3)})
+        self.put(f"/projects/{pid}/reference/video?name=reference.mp4", make_video(self.tmp / "ref.mp4"))
+        for what in ("audio", "contact-sheets"):
+            self.c.post(f"/api/from-video/projects/{pid}/reference/{what}")
+        from oddstudio.db import new_session
+        from oddstudio.models import FromVideoContactSheet, FromVideoProject, FromVideoReference
+        from oddstudio.storage import storage
+        with new_session() as db:
+            ref = db.query(FromVideoReference).filter_by(project_id=pid).one()
+            sheet = db.query(FromVideoContactSheet).filter_by(reference_id=ref.id).first()
+            audio, sheet_bytes = storage().local_path(ref.audio["key"]).read_bytes(), storage().local_path(sheet.file["key"]).read_bytes()
+            ref_audio = dict(ref.audio)
+        self.assertEqual(self.put(f"/projects/{pid}/voice-track", audio).status_code, 409)      # by sha256
+        self.assertEqual(self.put(f"/projects/{pid}/voice-track", sheet_bytes).status_code, 400)  # not a recording
+        with new_session() as db:                                     # even if a reference file got in (a bug, raw SQL): refused
+            p = db.get(FromVideoProject, pid)
+            p.voice_track = ref_audio
+            db.commit()
+        d = self.build(pid, voice_track=True, expect=409)
+        self.assertIn("reference pack (test only, private)", d["detail"])
+        src = (Path(__file__).resolve().parents[1] / "oddstudio" / "from_video_assemble.py").read_text()
+        for word in ("http", "requests", "urllib", "socket", "httpx"):
+            self.assertNotIn(word, src)
+
+
 class ImmutabilityTests(unittest.TestCase):
     """Section 6a: all eight checks on SQLite, in raw SQL (3 to 8 from M4a; 1 and 2, the snapshots, from M4b)."""
     setUp, tearDown = ApiTests.setUp, ApiTests.tearDown
@@ -1105,6 +1530,35 @@ class ImmutabilityTests(unittest.TestCase):
             self.assertEqual(row(), before)
         self.assertEqual(self._one("SELECT COUNT(*) FROM from_video_snapshots"), 1)
 
+    def test_a_locked_frame_is_refused_any_update_or_delete_by_the_database(self):
+        """Section 6a checks 9 to 12 (M4d), in raw SQL: UPDATE (9) and DELETE (10) of a locked frame are refused and the row
+        is unchanged; locking a draft is allowed (11); a draft can still be edited and deleted (12)."""
+        from sqlalchemy import text
+        from sqlalchemy.exc import DatabaseError
+        from oddstudio.db import engine
+        with engine().begin() as c:
+            for n in (1, 2):
+                c.execute(text("INSERT INTO from_video_frames (project_id, number, name, status, picture, files_history, created_at, "
+                               "locked_by) VALUES (1, :n, 'Wide office', 'draft', '{\"key\": \"a.png\"}', '[]', CURRENT_TIMESTAMP, '')"),
+                          {"n": n})
+            f1, f2 = [r[0] for r in c.execute(text("SELECT id FROM from_video_frames ORDER BY number"))]
+            c.execute(text("UPDATE from_video_frames SET status = 'locked', locked_at = CURRENT_TIMESTAMP, locked_by = 'owner' "
+                           "WHERE id = :f"), {"f": f1})                                                  # 11
+        row = lambda: self._one("SELECT name || '|' || status || '|' || picture || '|' || locked_by FROM from_video_frames WHERE id = :f", f=f1)
+        before = row()
+        for sql in ("UPDATE from_video_frames SET name = 'Other' WHERE id = :f",                         # 9
+                    "UPDATE from_video_frames SET picture = '{}' WHERE id = :f",                          # 9
+                    "UPDATE from_video_frames SET status = 'draft' WHERE id = :f",                        # 9 (no unlocking)
+                    "DELETE FROM from_video_frames WHERE id = :f"):                                       # 10
+            with self.assertRaises(DatabaseError, msg=sql):
+                with engine().begin() as c:
+                    c.execute(text(sql), {"f": f1})
+            self.assertEqual(row(), before)
+        with engine().begin() as c:                                                                       # 12
+            c.execute(text("UPDATE from_video_frames SET name = 'Close-up' WHERE id = :f"), {"f": f2})
+            c.execute(text("DELETE FROM from_video_frames WHERE id = :f"), {"f": f2})
+        self.assertEqual(self._one("SELECT COUNT(*) FROM from_video_frames"), 1)
+
     def _one(self, sql, **kw):
         from sqlalchemy import text
         from oddstudio.db import engine
@@ -1122,7 +1576,7 @@ def _unsigned(x):
 
 
 class MigrationTest(unittest.TestCase):
-    def test_0027_to_0035_are_additive_and_reversible(self):
+    def test_0027_to_0037_are_additive_and_reversible(self):
         from alembic import command
         from alembic.config import Config
         from sqlalchemy import create_engine, inspect
@@ -1209,6 +1663,36 @@ class MigrationTest(unittest.TestCase):
                         c.execute(sql(bad))
             command.upgrade(cfg, "0035")                                # M4c: the reference pack, then its contact sheets
             self.assertTrue({"from_video_reference", "from_video_contact_sheets"} <= set(inspect(eng).get_table_names()))
+            # M4d: 0036 copies the shot's picture into its own DRAFT frame and links it (the shot's picture column is kept)
+            command.upgrade(cfg, "0036")
+            with eng.connect() as c:
+                fr = c.execute(sql("SELECT id, number, name, status, picture, prompt_version_id FROM from_video_frames")).one()
+                shot = c.execute(sql("SELECT frame_id, image FROM from_video_shots")).one()
+                v2 = c.execute(sql("SELECT id FROM from_video_prompt_versions WHERE kind = 'image' AND number = 2")).scalar()
+                ups = dict(c.execute(sql("SELECT id, frame_id FROM from_video_uploads WHERE kind = 'picture' ORDER BY attempt")).all())
+            self.assertEqual((fr[1], fr[2], fr[3], fr[5]), (1, "Shot 01 picture", "draft", v2))
+            self.assertEqual(_j.loads(fr[4]) if isinstance(fr[4], str) else fr[4], pic2)
+            self.assertEqual(shot[0], fr[0])
+            self.assertEqual(_j.loads(shot[1]) if isinstance(shot[1], str) else shot[1], pic2)
+            self.assertEqual(sorted(ups.values(), key=lambda x: x or 0), [None, fr[0]])     # only the current picture's row
+            self.assertTrue({"voice_track", "voice_track_history"} <= {c["name"] for c in inspect(eng).get_columns("from_video_projects")})
+            with eng.begin() as c:
+                c.execute(sql("UPDATE from_video_frames SET status = 'locked'"))           # locking a draft is allowed
+            for bad in ("UPDATE from_video_frames SET name = 'x'", "DELETE FROM from_video_frames"):
+                with self.assertRaises(DatabaseError):
+                    with eng.begin() as c:
+                        c.execute(sql(bad))
+            command.upgrade(cfg, "0037")                                # M10a: the builds
+            self.assertIn("from_video_assemblies", inspect(eng).get_table_names())
+            command.downgrade(cfg, "0036")
+            self.assertNotIn("from_video_assemblies", inspect(eng).get_table_names())
+            command.downgrade(cfg, "0035")
+            self.assertNotIn("from_video_frames", inspect(eng).get_table_names())
+            self.assertNotIn("frame_id", {c["name"] for c in inspect(eng).get_columns("from_video_shots")})
+            self.assertNotIn("frame_id", {c["name"] for c in inspect(eng).get_columns("from_video_uploads")})
+            self.assertFalse({"voice_track", "voice_track_history"} & {c["name"] for c in inspect(eng).get_columns("from_video_projects")})
+            with eng.begin() as c:                                      # the frame triggers went with the downgrade
+                self.assertEqual(c.execute(sql("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'from_video_frames%'")).scalar(), 0)
             command.downgrade(cfg, "0034")
             self.assertFalse({"from_video_reference", "from_video_contact_sheets"} & set(inspect(eng).get_table_names()))
             command.downgrade(cfg, "0033")
