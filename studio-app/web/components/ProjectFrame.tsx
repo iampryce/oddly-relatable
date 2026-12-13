@@ -9,7 +9,7 @@ import {api} from '@/lib/api';
 import {useAction, useApi} from '@/lib/hooks';
 import {ErrorBox} from '@/components/ui';
 import {RawFlag} from '@/components/FromVideo';
-import {Project, Ref, chatOpening, menuActive, pasteSummary, projectMenu, tabActive} from '@/lib/fromVideo';
+import {ParseFlag, Project, Ref, chatOpening, menuActive, pasteSummary, projectMenu, tabActive} from '@/lib/fromVideo';
 
 type Shared = {
   p: Project | null; error: string; reload: () => Promise<void>; setData: (p: Project) => void;
@@ -73,9 +73,13 @@ function PasteChat({p, onRead}: {p: Project; onRead: (p: Project) => void}) {
         <div className="small muted">{justPasted ? 'Read it.' : 'Your last paste:'}</div>
         {pasteSummary(last)}
         {last.flags.length ? <details open={justPasted || !p.shots?.length} style={{marginTop: 6}}>
-          <summary className="small">{last.flags.length} part{last.flags.length === 1 ? ' was' : 's were'} not used. Nothing was guessed.</summary>
-          <p className="small muted" style={{margin: '6px 0'}}>If a part matters, ask ChatGPT to send it again in the shot format, then paste the answer.</p>
-          <div className="stack">{last.flags.map((f, i) => <RawFlag key={i} message={f.message} raw={f.raw} />)}</div>
+          <summary className="small">{flagSummary(last.flags)}</summary>
+          {last.flags.some(f => f.kind !== 'library_match')
+            ? <p className="small muted" style={{margin: '6px 0'}}>If a part matters, ask ChatGPT to send it again in the shot format, then paste the answer.</p> : null}
+          <div className="stack">{last.flags.map((f, i) => <div key={i} className="stack" style={{gap: 6}}>
+            <RawFlag message={f.message} raw={f.raw} />
+            {f.kind === 'library_match' && last.id ? <LibraryChoice pid={p.id} pasteId={last.id} flag={f} onDone={onRead} /> : null}
+          </div>)}</div>
         </details> : null}
       </div> : null}
     </div>
@@ -88,4 +92,32 @@ function PasteChat({p, onRead}: {p: Project; onRead: (p: Project) => void}) {
         {act.busy === 'paste' ? 'Reading…' : 'Read it · Free'}</button>
     </div>
   </aside>;
+}
+
+// A Step 1 name that is already in the shared library: nothing is linked by guess. The owner picks the library's character
+// (this project then uses its newest locked version; a different Step 1 text becomes a new draft) or makes a new one.
+// "2 parts were not used" for parts the parser left out; a name already in the library is a question, counted apart.
+function flagSummary(flags: ParseFlag[]): string {
+  const asks = flags.filter(f => f.kind === 'library_match' && !f.resolved).length;
+  const unused = flags.filter(f => f.kind !== 'library_match').length;
+  const bits = [];
+  if (unused) bits.push(`${unused} part${unused === 1 ? ' was' : 's were'} not used.`);
+  if (asks) bits.push(`${asks} name${asks === 1 ? ' is' : 's are'} already in the library: choose below.`);
+  if (!bits.length) bits.push('Library names chosen.');
+  return `${bits.join(' ')} Nothing was guessed.`;
+}
+
+function LibraryChoice({pid, pasteId, flag, onDone}: {pid: number; pasteId: number; flag: ParseFlag; onDone: (p: Project) => void}) {
+  const act = useAction();
+  if (flag.resolved) return <div className="small muted">Done: {flag.resolved}</div>;
+  const choose = (choice: 'library' | 'new', gid = '') => act.run(`${choice}${gid}`, async () => {
+    const r = await api<any>(`/from-video/projects/${pid}/step1/resolve`, {body: {paste_id: pasteId, name: flag.name, choice, gid}});
+    onDone(r.project);
+  });
+  return <div className="row">
+    <ErrorBox error={act.error} />
+    {(flag.options || []).map(o => <button key={o.gid} className="btn sm primary" disabled={!!act.busy} onClick={() => choose('library', o.gid)}>
+      Use the library&apos;s {o.name} ({o.gid})</button>)}
+    <button className="btn sm" disabled={!!act.busy} onClick={() => choose('new')}>Make a new {flag.name}</button>
+  </div>;
 }

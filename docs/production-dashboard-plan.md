@@ -1,9 +1,9 @@
 # Production dashboard plan (step 1: plan only)
 
 Written 2026-12-13 from the owner's brief (`docs/inbox/chatgpt-dashboard-brief.md`, private, not committed). Updated the same
-day with the owner's decisions and review findings. **Nothing in this plan is built. M4a starts only when the owner writes
-"M4a go".** (A first start of M4a on 2026-12-13 was paused by the owner before anything was committed; that unreviewed work is
-kept in `git stash` "M4a work in progress", not applied. It will be checked against this plan, and Gate 0, before it is used.)
+day with the owner's decisions and review findings. **Status: M4a is built (2026-12-13, after "M4a go"; local commits, not
+pushed, waiting for the owner's review). M4b, M4c and M5 to M10 are not built.** The paused M4a stash was checked against this
+plan first; it lacked the database triggers, the "Step 1 never changes a version" rule and the prefixes, which were added.
 
 **Authority.** `docs/UX-STANDARD-v2.md` and `docs/dashboard-flow-style-plan.md` say what exists and how screens look. This plan
 extends them and replaces neither.
@@ -446,7 +446,7 @@ ever merges.
     main. It would need its own careful repair. Production never did, per the owner.
   - The numbers stay out of order on disk (0022, then 0027). That is cosmetic only.
 
-### e. Test plan (not run yet)
+### e. Test plan (run 2026-12-13 for 0022 → 0029, PASS; rerun for M4a, step 6a, PASS)
 
 All inside Docker with `--network none`, on a scratch database that is thrown away after:
 1. **Production check (owner, read-only):** the owner runs `SELECT version_num FROM alembic_version;` on production and
@@ -476,3 +476,16 @@ All inside Docker with `--network none`, on a scratch database that is thrown aw
     UPDATE and DELETE of a locked library version rejected; UPDATE and DELETE of an angle of a locked version rejected;
     locking a draft allowed; a draft and its angles can still be edited and deleted. From 0034 (M4b) on, add checks 1 and 2.
 7. Report the full log to the owner. Nothing touches production until the owner reads it and gives a separate go.
+
+### f. M4a rerun (2026-12-13), result PASS
+
+Throwaway `postgres:16-alpine` (PostgreSQL 16.16, local image, `--network none`, data in tmpfs); the runner shared its
+loopback-only network namespace (no outside network) instead of a socket folder, because a Unix socket does not work across
+the macOS folder mount. Removed after.
+- Heads: 1 (0031) before, after the upgrade and after the downgrade; no branch points.
+- Path 0029 → 0030 → 0031, one row in `alembic_version` at each step; chain 0001…0022, 0027…0031.
+- At 0031: 33 tables, equal to the models, no column differences; triggers `library_versions_guard` and `library_angles_guard`.
+- Sample rows at 0029 in 29 tables (`character_assets` refused a row of plain values, as before): none changed or lost; the
+  only new rows are the two seeded prefixes. A locked character became a locked version 1, an unlocked set a draft version 1.
+- Checks 3 to 6 refused (SQLSTATE 23001), a just-locked draft refused too; checks 7 and 8 allowed.
+- Down 0031 → 0030 → 0029: schema identical to 0029 (triggers and functions included), no table left, sample rows intact.

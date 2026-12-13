@@ -392,3 +392,18 @@ details.acting summary { cursor: pointer; }
 .char-facts dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .text-history { margin: 0; padding: 0; list-style: none; }
 .text-history li { border-top: 1px solid var(--line); padding: 8px 0; }
+
+/* Shared library (M4a) */
+.lib-tile { color: inherit; text-decoration: none; }
+.lib-tile:hover { border-color: var(--accent); }
+.lib-nopic { aspect-ratio: 1; display: grid; place-items: center; background: var(--panel-2); border-radius: 8px; }
+.lib-version > summary { cursor: pointer; list-style: none; }
+.lib-version.locked { border-color: var(--good); }
+.lib-version-body { display: grid; grid-template-columns: minmax(0, 240px) minmax(0, 1fr); gap: 16px; margin-top: 12px; }
+@media (max-width: 700px) { .lib-version-body { grid-template-columns: 1fr; } }
+.lib-angles { display: grid; grid-template-columns: repeat(auto-fill, minmax(90px, 1fr)); gap: 8px; }
+.lib-angle { margin: 0; }
+.lib-angle img { width: 100%; aspect-ratio: 1; object-fit: contain; background: var(--panel-2); border-radius: 6px; }
+label.btn.disabled { opacity: .5; pointer-events: none; }
+.tabs a { border-bottom: 2px solid transparent; padding: 10px 14px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.tabs a.on { color: var(--accent); border-bottom-color: var(--accent); }

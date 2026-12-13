@@ -46,6 +46,9 @@ export default function FromVideoShot() {
     <p className="sub">{timeText(s)} · <span className={`ep-status ${statusTone(s.status)}`}>{s.status_text}</span></p>
     <ErrorBox error={act.error} />
     {s.flags.length ? <div className="alert warn small" role="status"><b>To check:</b><FlagList flags={s.flags} /></div> : null}
+    {s.prefix_warnings?.length ? <div className="alert warn small" role="status"><b>Prompt prefix:</b>
+      <ul style={{margin: '4px 0 0', paddingLeft: 18}}>{s.prefix_warnings.map(w => <li key={w}>{w}</li>)}</ul>
+      <div className="muted" style={{marginTop: 4}}>A warning only: the prompt is copied exactly as ChatGPT wrote it. Ask ChatGPT for a corrected prompt if it matters.</div></div> : null}
     <div className="stack">
       <section className="card stack" aria-label="What ChatGPT wrote">
         <h2 style={{margin: 0}}>What ChatGPT wrote</h2>

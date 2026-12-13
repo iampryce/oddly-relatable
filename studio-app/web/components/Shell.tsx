@@ -20,9 +20,9 @@ export const ADVANCED = [
 ] as const;
 
 function active(path: string, href: string): boolean {
-  if (href === '/') return path === '/' || path.startsWith('/episodes') || path.startsWith('/kit') || path.startsWith('/voiced') ||
+  if (href === '/') return path === '/' || path.startsWith('/episodes') || path.startsWith('/kit') || (path.startsWith('/voiced') && !path.startsWith('/voiced/library')) ||
     (path.startsWith('/explainer') && !path.startsWith('/explainer/library'));
-  if (href === '/explainer/library') return path.startsWith('/explainer/library') || path.startsWith('/characters');
+  if (href === '/explainer/library') return path.startsWith('/explainer/library') || path.startsWith('/characters') || path.startsWith('/voiced/library');
   if (href === '/settings') return path.startsWith('/settings') || ADVANCED.some(([h]) => path.startsWith(h));
   return path.startsWith(href);
 }

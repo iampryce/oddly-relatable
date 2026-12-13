@@ -358,15 +358,19 @@ class CharacterTests(unittest.TestCase):
         r = self.c.post(f"{base}/lock")
         self.assertEqual(r.status_code, 200, r.text)
         self.assertTrue(r.json()["locked"])
-        # locked: no change, no archive, until Unlock to change
+        # locked (M4a): the version never changes; Unlock is gone; "Make a new version" gives the project a new draft
         for resp in (self.c.put(f"{base}/description", json={"description": "x"}),
                      self.put(f"/projects/{pid}/refs/{kay['id']}/picture", PNG2),
                      self.put(f"/projects/{pid}/refs/{kay['id']}/voice?file=k.wav", WAV),
-                     self.c.post(f"{base}/archive")):
+                     self.c.post(f"{base}/unlock")):
             self.assertEqual(resp.status_code, 409, resp.text)
-            self.assertIn("Unlock to change", resp.json()["detail"])
-        self.assertFalse(self.c.post(f"{base}/unlock").json()["locked"])
+            self.assertIn("Make a new version", resp.json()["detail"])
+        new = self.c.post(f"{base}/new-version").json()
+        self.assertEqual((new["locked"], new["library"]["number"], new["description"]), (False, 2, "red cap, green torso"))
         self.assertEqual(self.put(f"/projects/{pid}/refs/{kay['id']}/picture", PNG2).status_code, 200)
+        item = self.c.get(f"/api/from-video/library/items/{new['library']['gid']}").json()
+        self.assertEqual([(v["number"], v["status"]) for v in item["all"]], [(2, "draft"), (1, "locked")])
+        self.assertEqual(item["all"][1]["picture"]["name"], "kay.png")     # version 1 kept its picture
         # a set locks with its picture only
         flat = self.ref(pid, "Flat", "set", PNG2)
         self.assertTrue(self.c.post(f"/api/from-video/projects/{pid}/refs/{flat['id']}/lock").json()["locked"])
@@ -391,9 +395,9 @@ class CharacterTests(unittest.TestCase):
         self.assertEqual(r.json()["voice"], {"source": "library", "id": vid, "label": "Dry slow", "gender": "him", "description": "calm, deadpan"})
         self.put(f"/projects/{pid}/refs/{kay['id']}/voice?file=kay2.wav", WAV)
         from oddstudio.db import new_session
-        from oddstudio.models import FromVideoRef
-        with new_session() as db:
-            hist = db.get(FromVideoRef, kay["id"]).voice_history
+        from oddstudio.models import FromVideoRef, LibraryVersion
+        with new_session() as db:   # the voice lives on the character's library version (a draft), with its history
+            hist = db.get(LibraryVersion, db.get(FromVideoRef, kay["id"]).library_version_id).voice_history
         self.assertEqual([h.get("source") for h in hist], ["upload", "library"])   # nothing replaced is lost
         flat = self.ref(pid, "Flat", "set", PNG2)
         self.assertEqual(self.put(f"/projects/{pid}/refs/{flat['id']}/voice?file=a.wav", WAV).status_code, 400)
@@ -478,8 +482,9 @@ class ActingAndStep1Tests(unittest.TestCase):
         self.assertEqual(self.put(f"/projects/{pid}/refs/{kay}/picture?file=kay.png", PNG).status_code, 200)
         self.assertEqual(self.c.post(f"/api/from-video/projects/{pid}/refs/{kay}/lock").status_code, 200)
         r = self.paste(pid, text.replace("red cap", "blue cap"))
-        self.assertIn("locked", {x["kind"] for x in r["flags"]})
-        self.assertEqual({x["name"]: x for x in r["project"]["references"]}["Kay"]["headwear"], "red cap")
+        self.assertEqual(r["refs_drafts"], [{"name": "Kay", "number": 2, "uses": 1}])
+        kay_now = {x["name"]: x for x in r["project"]["references"]}["Kay"]
+        self.assertEqual((kay_now["headwear"], kay_now["locked"], kay_now["library"]["newer_drafts"]), ("red cap", True, [2]))
         # the earlier From video paste still works on the same project
         r = self.paste(pid, sample("sample-headings.txt"))
         self.assertGreater(r["found"], 0)
@@ -493,11 +498,10 @@ class ActingAndStep1Tests(unittest.TestCase):
         self.assertEqual(self.c.put(f"{base}/style_lock", json={"text": lock1}).json()["versions"], 1)   # unchanged: no new version
         self.assertEqual(self.c.put(f"{base}/style_lock", json={"text": lock2}).json()["versions"], 2)
         self.assertEqual([h["text"] for h in self.c.get(f"{base}/style_lock/history").json()], [lock2, lock1])
-        bible = "ACTING BIBLE\n1. Acting follows the voice.\n2. Restraint first."
-        self.c.put(f"{base}/acting_bible", json={"text": bible})
-        self.c.put(f"{base}/acting_bible", json={"text": bible + "\n3. Listeners react."})
-        hist = self.c.get(f"{base}/acting_bible/history").json()
-        self.assertEqual(hist[1]["text"].encode("utf-8"), bible.encode("utf-8"))
+        # M4a: the acting bible is shared (Library); a project cannot save its own any more
+        r = self.c.put(f"{base}/acting_bible", json={"text": "ACTING BIBLE"})
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("Library", r.json()["detail"])
         # the opening template is studio-wide: another project sees it
         self.c.put(f"{base}/opening_template", json={"text": "Hello ChatGPT. Read the rules below."})
         other = self.new()
@@ -507,8 +511,182 @@ class ActingAndStep1Tests(unittest.TestCase):
         self.assertEqual(self.c.put(f"{base}/nonsense", json={"text": "x"}).status_code, 404)
 
 
+class LibraryTests(unittest.TestCase):
+    """M4a: the shared library (versions, locks, Step 1 drafts, library matches), the shared acting bible pinned per project,
+    and the locked prompt prefixes (warnings only)."""
+    setUp, tearDown, new, put, paste = ApiTests.setUp, ApiTests.tearDown, ApiTests.new, ApiTests.put, ApiTests.paste
+    ref = CharacterTests.ref
+
+    def test_a_step1_paste_never_changes_an_existing_version(self):
+        pid = self.new()
+        text = sample("sample-step1.txt")
+        self.paste(pid, text)
+        refs = {x["name"]: x for x in self.c.get(f"/api/from-video/projects/{pid}").json()["references"]}
+        gid = refs["Rob"]["library"]["gid"]
+        before = self.c.get(f"/api/from-video/library/items/{gid}").json()["all"]
+        self.assertEqual([(v["number"], v["status"]) for v in before], [(1, "draft")])
+        changed = text.replace("grey beanie", "green beanie")
+        r = self.paste(pid, changed)                       # a DRAFT that differs: still a new draft, never an edit
+        self.assertEqual(r["refs_drafts"], [{"name": "Rob", "number": 2, "uses": 1}])
+        after = self.c.get(f"/api/from-video/library/items/{gid}").json()["all"]
+        self.assertEqual(after[1], before[0])              # version 1 is exactly as it was
+        self.assertIn("green beanie", after[0]["headwear"])
+        r = self.paste(pid, changed)                       # the same text again: nothing new
+        self.assertEqual(r["refs_drafts"], [])
+        self.assertIn("draft exists", {f["kind"] for f in r["flags"]})
+        self.assertEqual(len(self.c.get(f"/api/from-video/library/items/{gid}").json()["all"]), 2)
+        # the project moves only on the owner's click
+        rob = {x["name"]: x for x in r["project"]["references"]}["Rob"]
+        self.assertEqual(rob["library"]["number"], 1)
+        moved = self.c.post(f"/api/from-video/projects/{pid}/refs/{rob['id']}/use", json={"number": 2}).json()
+        self.assertEqual(moved["library"]["number"], 2)
+        # typed edits to a draft stay allowed, with history
+        vid = moved["library"]["version_id"]
+        r = self.c.put(f"/api/from-video/library/versions/{vid}/texts", json={"accessories": "  a scarf  "})
+        self.assertEqual(r.status_code, 200, r.text)
+        v2 = r.json()["all"][0]
+        self.assertEqual((v2["accessories"], v2["edits"]), ("  a scarf  ", 1))     # stored exactly as typed
+
+    def test_a_library_name_in_another_project_is_never_linked_by_guess(self):
+        first = self.new()
+        self.paste(first, sample("sample-step1.txt"))
+        second = self.new()
+        r = self.paste(second, sample("sample-step1.txt"))
+        self.assertEqual(r["refs_added"], [])
+        matches = [f for f in r["flags"] if f["kind"] == "library_match"]
+        self.assertEqual({f["name"] for f in matches}, {"Kay", "Rob", "Flat living room"})
+        self.assertEqual(r["project"]["references"], [])
+        kay = next(f for f in matches if f["name"] == "Kay")
+        res = self.c.post(f"/api/from-video/projects/{second}/step1/resolve",
+                          json={"paste_id": r["paste_id"], "name": "Kay", "choice": "library", "gid": kay["options"][0]["gid"]})
+        self.assertEqual(res.status_code, 200, res.text)
+        refs = {x["name"]: x for x in res.json()["project"]["references"]}
+        self.assertEqual(refs["Kay"]["library"]["gid"], kay["options"][0]["gid"])
+        res = self.c.post(f"/api/from-video/projects/{second}/step1/resolve",
+                          json={"paste_id": r["paste_id"], "name": "Rob", "choice": "new"})
+        refs = {x["name"]: x for x in res.json()["project"]["references"]}
+        self.assertNotEqual(refs["Rob"]["library"]["gid"], next(f for f in matches if f["name"] == "Rob")["options"][0]["gid"])
+        again = self.c.post(f"/api/from-video/projects/{second}/step1/resolve",
+                            json={"paste_id": r["paste_id"], "name": "Kay", "choice": "new"})
+        self.assertEqual(again.status_code, 409)
+        # the library item lists both projects
+        item = self.c.get(f"/api/from-video/library/items/{kay['options'][0]['gid']}").json()
+        self.assertEqual(sorted(u["project_id"] for u in item["used_by"]), sorted([first, second]))
+        self.assertEqual(self.c.post(f"/api/from-video/library/items/{item['gid']}/archive").status_code, 409)
+
+    def test_library_versions_lock_and_never_change(self):
+        it = self.c.post("/api/from-video/library/items", json={"name": "Desk lamp", "kind": "set"}).json()
+        vid = it["all"][0]["id"]
+        self.assertEqual(self.c.post(f"/api/from-video/library/versions/{vid}/lock").status_code, 409)     # no picture
+        self.assertEqual(self.put(f"/library/versions/{vid}/picture?file=lamp.png", PNG).status_code, 200)
+        self.assertEqual(self.put(f"/library/versions/{vid}/angles?label=side&file=side.png", PNG2).status_code, 200)
+        locked = self.c.post(f"/api/from-video/library/versions/{vid}/lock").json()["all"][0]
+        self.assertEqual((locked["status"], [a["label"] for a in locked["angles"]]), ("locked", ["side"]))
+        for resp in (self.c.put(f"/api/from-video/library/versions/{vid}/texts", json={"description": "x"}),
+                     self.put(f"/library/versions/{vid}/picture?file=b.png", PNG2),
+                     self.put(f"/library/versions/{vid}/angles?label=back&file=b.png", PNG2),
+                     self.c.post(f"/api/from-video/library/angles/{locked['angles'][0]['id']}/archive")):
+            self.assertEqual(resp.status_code, 409, resp.text)
+        nv = self.c.post(f"/api/from-video/library/items/{it['gid']}/new-version").json()["all"]
+        self.assertEqual((nv[0]["number"], nv[0]["status"], nv[0]["picture"]["name"], [a["label"] for a in nv[0]["angles"]]),
+                         (2, "draft", "lamp.png", ["side"]))
+        self.assertEqual(_unsigned(nv[1]), _unsigned(locked))   # the locked version is unchanged (links are re-signed each read)
+
+    def test_acting_bible_is_shared_and_pinned_by_the_owners_click(self):
+        bible = "ACTING BIBLE v1\n  1. Acting follows the voice.  \n"
+        b = self.c.post("/api/from-video/library/acting-bible", json={"text": bible}).json()
+        self.assertEqual(b[0]["text"].encode("utf-8"), bible.encode("utf-8"))   # exactly as pasted
+        self.assertIsNone(b[0]["approved_at"])
+        pid = self.new()
+        pin = self.c.put(f"/api/from-video/projects/{pid}/acting-bible", json={"text_id": b[0]["id"]})
+        self.assertEqual(pin.status_code, 409)                                  # not approved yet
+        self.c.post(f"/api/from-video/library/acting-bible/{b[0]['id']}/approve")
+        self.assertEqual(self.c.put(f"/api/from-video/projects/{pid}/acting-bible", json={"text_id": b[0]["id"]}).json()["pinned"]["number"], 1)
+        b2 = self.c.post("/api/from-video/library/acting-bible", json={"text": bible + "2. Restraint."}).json()
+        self.c.post(f"/api/from-video/library/acting-bible/{b2[0]['id']}/approve")
+        t = self.c.get(f"/api/from-video/projects/{pid}/texts").json()["acting_bible"]
+        self.assertEqual((t["pinned"]["number"], [a["number"] for a in t["approved"]]), (1, [1, 2]))   # unchanged until chosen
+        self.assertEqual(t["pinned"]["text"], bible)
+        self.assertEqual(len(self.c.post("/api/from-video/library/acting-bible", json={"text": bible + "2. Restraint."}).json()), 2)
+
+    def test_prefixes_are_locked_versioned_exact_and_only_warn(self):
+        pid = self.new()
+        base = f"/api/from-video/projects/{pid}/texts"
+        t = self.c.get(base).json()
+        self.assertEqual(t["image_prefix"]["text"], "One single still frame, one picture only, no panels, no borders, no storyboard.")
+        self.assertTrue(t["video_prefix"]["text"].startswith("Animate the supplied start frame exactly as drawn"))
+        self.assertEqual(self.c.put(f"{base}/image_prefix", json={"text": "New."}).status_code, 409)    # needs confirm
+        new = " One single still frame — one picture only.\t"
+        r = self.c.put(f"{base}/image_prefix", json={"text": new, "confirm": True}).json()
+        self.assertEqual((r["text"].encode("utf-8"), r["versions"]), (new.encode("utf-8"), 2))         # byte for byte
+        self.assertEqual(self.c.get(f"/api/from-video/projects/{self.new()}/texts").json()["image_prefix"]["text"], new)  # shared
+        # warnings only: the prompts stay exactly as pasted
+        self.c.put(f"{base}/image_prefix", json={"text": t["image_prefix"]["text"], "confirm": True})
+        self.paste(pid, sample("sample-labelled-fences.txt"))
+        shot = self.c.get(f"/api/from-video/projects/{pid}/shots/1").json()
+        self.assertEqual(len(shot["prefix_warnings"]), 2)
+        self.assertIn("Image prompt does not start with the image prefix", shot["prefix_warnings"][0])
+        self.assertIn(shot["image_prompt"], sample("sample-labelled-fences.txt"))
+
+
+class ImmutabilityTests(unittest.TestCase):
+    """Section 6a checks 3 to 8 on SQLite, in raw SQL (checks 1 and 2 arrive with the snapshots table in M4b)."""
+    setUp, tearDown = ApiTests.setUp, ApiTests.tearDown
+
+    def test_locked_versions_and_their_angles_are_refused_by_the_database(self):
+        from sqlalchemy import text
+        from sqlalchemy.exc import DatabaseError
+        from oddstudio.db import engine
+        with engine().begin() as c:
+            c.execute(text("INSERT INTO library_items (gid, kind, name, created_at) VALUES ('chr_test0001', 'character', 'Kay', CURRENT_TIMESTAMP)"))
+            item = c.execute(text("SELECT id FROM library_items WHERE gid = 'chr_test0001'")).scalar()
+            for n in (1, 2):
+                c.execute(text("INSERT INTO library_versions (item_id, number, status, description, headwear, accessories, torso_colour, "
+                               "sheet_prompt, set_notes, source, created_at) VALUES (:i, :n, 'draft', 'red cap', '', '', '', '', '', 'typed', CURRENT_TIMESTAMP)"), {"i": item, "n": n})
+            v1, v2 = [r[0] for r in c.execute(text("SELECT id FROM library_versions WHERE item_id = :i ORDER BY number"), {"i": item})]
+            for v in (v1, v2):
+                c.execute(text("INSERT INTO library_angles (version_id, label, position, added_at) VALUES (:v, 'side', 1, CURRENT_TIMESTAMP)"), {"v": v})
+            # 7. locking a draft is allowed
+            c.execute(text("UPDATE library_versions SET status = 'locked' WHERE id = :v"), {"v": v1})
+        a1 = self._one("SELECT id FROM library_angles WHERE version_id = :v", v=v1)
+
+        def refused(sql, **kw):
+            with self.assertRaises(DatabaseError, msg=sql):
+                with engine().begin() as c:
+                    c.execute(text(sql), kw)
+        refused("UPDATE library_versions SET description = 'blue cap' WHERE id = :v", v=v1)            # 3
+        refused("UPDATE library_versions SET status = 'draft' WHERE id = :v", v=v1)                    # 3 (no unlocking)
+        refused("DELETE FROM library_versions WHERE id = :v", v=v1)                                    # 4
+        refused("UPDATE library_angles SET label = 'back' WHERE id = :a", a=a1)                        # 5
+        refused("DELETE FROM library_angles WHERE id = :a", a=a1)                                      # 6
+        self.assertEqual(self._one("SELECT description FROM library_versions WHERE id = :v", v=v1), "red cap")
+        self.assertEqual(self._one("SELECT label FROM library_angles WHERE id = :a", a=a1), "side")
+        # 8. a draft and its angles can still be edited and deleted
+        with engine().begin() as c:
+            c.execute(text("UPDATE library_versions SET description = 'blue cap' WHERE id = :v"), {"v": v2})
+            c.execute(text("UPDATE library_angles SET label = 'back' WHERE version_id = :v"), {"v": v2})
+            c.execute(text("DELETE FROM library_angles WHERE version_id = :v"), {"v": v2})
+            c.execute(text("DELETE FROM library_versions WHERE id = :v"), {"v": v2})
+        self.assertEqual(self._one("SELECT COUNT(*) FROM library_versions WHERE item_id = (SELECT id FROM library_items WHERE gid = 'chr_test0001')"), 1)
+
+    def _one(self, sql, **kw):
+        from sqlalchemy import text
+        from oddstudio.db import engine
+        with engine().connect() as c:
+            return c.execute(text(sql), kw).scalar()
+
+
+def _unsigned(x):
+    """The same data with every media link's time-limited signature (?exp=…&sig=…) removed."""
+    if isinstance(x, dict):
+        return {k: (v.split("?", 1)[0] if k == "url" and isinstance(v, str) else _unsigned(v)) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_unsigned(v) for v in x]
+    return x
+
+
 class MigrationTest(unittest.TestCase):
-    def test_0027_to_0029_are_additive_and_reversible(self):
+    def test_0027_to_0031_are_additive_and_reversible(self):
         from alembic import command
         from alembic.config import Config
         from sqlalchemy import create_engine, inspect
@@ -534,6 +712,37 @@ class MigrationTest(unittest.TestCase):
             self.assertIn("from_video_texts", inspect(eng).get_table_names())
             self.assertIn("acting_table", {c["name"] for c in inspect(eng).get_columns("from_video_shots")})
             self.assertIn("sheet_prompt", {c["name"] for c in inspect(eng).get_columns("from_video_refs")})
+            # M4a: 0030 copies each reference into the library (its own row unchanged); 0031 seeds the prefixes
+            from sqlalchemy import text as sql
+            with eng.begin() as c:
+                c.execute(sql("INSERT INTO from_video_projects (title, notes, step) VALUES ('m', '', 'paste')"))
+                c.execute(sql("INSERT INTO from_video_refs (project_id, name, kind, files_history, position, description, locked_at, "
+                              "role, headwear, accessories, torso_colour, sheet_prompt) VALUES (1, 'Kay', 'character', '[]', 1, 'red cap', "
+                              "'2026-12-13 10:00:00', '', 'red cap', '', 'green', 'Full body sheet')"))
+            command.upgrade(cfg, "0030")
+            with eng.connect() as c:
+                row = c.execute(sql("SELECT v.number, v.status, v.headwear, v.sheet_prompt, i.name, i.gid FROM from_video_refs r "
+                                    "JOIN library_versions v ON v.id = r.library_version_id JOIN library_items i ON i.id = v.item_id")).one()
+            self.assertEqual(tuple(row[:5]), (1, "locked", "red cap", "Full body sheet", "Kay"))
+            self.assertTrue(row[5].startswith("chr_"))
+            command.upgrade(cfg, "0031")
+            with eng.connect() as c:
+                pre = dict(c.execute(sql("SELECT kind, text FROM from_video_texts WHERE kind IN ('image_prefix', 'video_prefix')")).all())
+            self.assertEqual(pre["image_prefix"], "One single still frame, one picture only, no panels, no borders, no storyboard.")
+            self.assertIn("acting_bible_text_id", {c["name"] for c in inspect(eng).get_columns("from_video_projects")})
+            from sqlalchemy.exc import DatabaseError
+            with self.assertRaises(DatabaseError):                     # the trigger came with 0030
+                with eng.begin() as c:
+                    c.execute(sql("UPDATE library_versions SET headwear = 'blue cap'"))
+            command.downgrade(cfg, "0030")
+            with eng.connect() as c:
+                self.assertEqual(c.execute(sql("SELECT COUNT(*) FROM from_video_texts WHERE kind IN ('image_prefix', 'video_prefix')")).scalar(), 0)
+            self.assertNotIn("acting_bible_text_id", {c["name"] for c in inspect(eng).get_columns("from_video_projects")})
+            command.downgrade(cfg, "0029")
+            self.assertFalse({"library_items", "library_versions", "library_angles"} & set(inspect(eng).get_table_names()))
+            self.assertNotIn("library_version_id", {c["name"] for c in inspect(eng).get_columns("from_video_refs")})
+            with eng.connect() as c:                                    # the reference row is as it was before 0030
+                self.assertEqual(c.execute(sql("SELECT headwear, description FROM from_video_refs")).one(), ("red cap", "red cap"))
             command.downgrade(cfg, "0028")
             self.assertNotIn("from_video_texts", inspect(eng).get_table_names())
             self.assertNotIn("acting_table", {c["name"] for c in inspect(eng).get_columns("from_video_shots")})

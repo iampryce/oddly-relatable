@@ -158,12 +158,23 @@ Review findings added: Step 1 never changes any existing version; prefixes store
 and a clip; reference audio and contact sheets never usable as assets; database triggers make snapshots and locked versions
 immutable (PostgreSQL 16 in production, SQLite in tests); **Gate 0** (section 10): 0027 chains on 0022 (not 0026), the
 AI shots branch holds 0023 to 0026, `push-app` has a second "0022"; options A and B and a scratch-database test plan.
-**Do not start M4a until the owner writes "M4a go".** A paused, uncommitted M4a start is kept in `git stash` ("M4a work in
-progress"), not applied.
+**M4a built 2026-12-13 after "M4a go" (local commits, not pushed, not reviewed):** shared Library (Characters, Sets,
+Acting bible) at `/voiced/library`, API `oddstudio/from_video_library.py` (`/api/from-video/library`); every project
+reference points at a library version (`from_video_refs.library_version_id`); a locked version never changes ("Make a new
+version" copies it into a draft; there is no Unlock); a Step 1 paste never changes any version (a differing text makes a draft,
+a name already in the library is never linked by guess: the chat asks "use the library one or make a new one"); the acting
+bible is one shared, versioned text, approved and pinned per project only by the owner's click; two locked, versioned prompt
+prefixes (shared, changed only with a confirm) give warnings on the shot card and never rewrite a prompt. Migrations 0030
+(library tables, copy of each reference into a version, immutability triggers) and 0031 (prefixes seeded, bible pin) chain on
+0029. Triggers: `oddstudio/immutability.py` (attached to the models for SQLite tests); 0030 holds its own copy of the SQL.
+Checks 3 to 8 of plan section 6a are tested on SQLite (`ImmutabilityTests`) and on PostgreSQL 16 (Gate 0 rerun). The stash
+"M4a work in progress" is kept (applied, not dropped). M4b and M4c are not started.
 
 **Gate 0 (2026-12-13):** owner chose option B (From video migrations stay 0027 to 0029 on 0022; nothing renumbered).
 Scratch PostgreSQL 16 test PASSED: one head, 0022 → 0027 → 0028 → 0029 and back, schema identical to 0022 after the downgrade.
-**Waiting on the owner:** "M4a go" (after the screenshot review); the production `alembic_version` check (should be 0022;
+Rerun for M4a PASSED: one head (0031) before, after the upgrade and after the downgrade; 0029 → 0030 → 0031 and back one step at a
+time; schema (triggers and functions included) identical to 0029 after the downgrade; checks 3 to 8 behave as required.
+**Waiting on the owner:** review of M4a and its `m4a-*` screenshots (M4b needs M4a approved); the production `alembic_version` check (should be 0022;
 `ai_shot_runs` and `ai_shot_steps` present, `publish_packs` and `publish_posts` absent); review of the `m3-*` and `fo-*` screenshots before any deploy;
 the Pixabay licence link for the AtlasAudio "Inspirational" track; the first real ChatGPT answers for the From video
 fixtures (the `sample-*` files are hand-made); the `motion/` decision; the "Yeah." caption decision for the v6 film (stopped

@@ -512,6 +512,8 @@ class FromVideoProject(Timestamps, Base):
     step: Mapped[str] = mapped_column(String(20), default="setup")    # setup | paste | shots
     channel_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Migration 0031: the shared acting bible version this project uses (changed only by the owner's click).
+    acting_bible_text_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class FromVideoShot(Timestamps, Base):
@@ -576,6 +578,64 @@ class FromVideoRef(Timestamps, Base):
     torso_colour: Mapped[str] = mapped_column(Text, default="")
     sheet_prompt: Mapped[str] = mapped_column(Text, default="")
     text_history: Mapped[list | None] = mapped_column(JSON, default=list)
+    # The shared library (migration 0030): this project's reference points to ONE library version, which holds the
+    # picture, identity texts and voice. The identity columns above are the pre-0030 copy, kept unchanged and no longer
+    # written; `role` and `name` stay here because they belong to this project.
+    library_version_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+
+
+class LibraryItem(Base):
+    """A character or set in the shared library (migration 0030): one global identity used by any number of projects."""
+    __tablename__ = "library_items"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    gid: Mapped[str] = mapped_column(String(20), unique=True)            # e.g. chr_7f3a91c2 / set_0b12aa4e
+    kind: Mapped[str] = mapped_column(String(20), default="character")   # character | set
+    name: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class LibraryVersion(Base):
+    """One version of a library character or set. A locked version never changes (no route writes to it); a change
+    makes a new draft. Texts are stored exactly as given."""
+    __tablename__ = "library_versions"
+    __table_args__ = (UniqueConstraint("item_id", "number", name="uq_library_version_number"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    item_id: Mapped[int] = mapped_column(Integer, index=True)
+    number: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(10), default="draft")     # draft | locked
+    description: Mapped[str] = mapped_column(Text, default="")
+    headwear: Mapped[str] = mapped_column(Text, default="")
+    accessories: Mapped[str] = mapped_column(Text, default="")
+    torso_colour: Mapped[str] = mapped_column(Text, default="")
+    sheet_prompt: Mapped[str] = mapped_column(Text, default="")
+    set_notes: Mapped[str] = mapped_column(Text, default="")             # sets: furniture, layout, lighting, continuity
+    picture: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    files_history: Mapped[list | None] = mapped_column(JSON, default=list)
+    voice: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    voice_history: Mapped[list | None] = mapped_column(JSON, default=list)
+    text_history: Mapped[list | None] = mapped_column(JSON, default=list)  # edits made while it was a draft
+    source: Mapped[str] = mapped_column(String(40), default="typed")     # typed | step1 paste | copied from version N | moved from project
+    source_paste_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class LibraryAngle(Base):
+    """An angle picture (front, three-quarter, side, back…) of one library version; frozen with it when it is locked."""
+    __tablename__ = "library_angles"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    version_id: Mapped[int] = mapped_column(Integer, index=True)
+    label: Mapped[str] = mapped_column(String(60), default="")
+    picture: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+# Locked library versions and their angle pictures are refused by the database itself (section 6a of the plan).
+from . import immutability as _immutability  # noqa: E402
+_immutability.attach(LibraryVersion.__table__, LibraryAngle.__table__)
 
 
 class FromVideoText(Base):
@@ -590,6 +650,8 @@ class FromVideoText(Base):
     text: Mapped[str] = mapped_column(Text, default="")
     source: Mapped[str] = mapped_column(String(30), default="typed")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    # Migration 0031: set only by the owner's "Approve this version" click (the shared acting bible).
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class FromVideoPaste(Base):

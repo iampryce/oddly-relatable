@@ -19,6 +19,15 @@
   GET    /api/from-video/style-lock | voice-library      the studio style lock (one setting) and the Settings voice list
   GET    /api/from-video/projects/{id}/texts             style lock, acting bible, rules, speakers table, opening template
   PUT    /api/from-video/projects/{id}/texts/{kind}      {text}: saved exactly as given, as a new version; /history: all versions
+M4a (docs/production-dashboard-plan.md): a reference points to ONE version in the shared library (from_video_library.py);
+its picture, identity texts and voice are that version's. A locked version never changes (the server refuses, and the
+database rejects it: immutability.py). The acting bible is shared and pinned per project; the two prompt prefixes are
+shared, locked and versioned, and only warn.
+  POST   /api/from-video/projects/{id}/refs/{rid}/new-version   a new draft copied from the version used; the project uses it
+  POST   /api/from-video/projects/{id}/refs/{rid}/use           {number}: use another version of the same library item
+  POST   /api/from-video/projects/{id}/refs/library             {gid}: add a library character or set to this project
+  POST   /api/from-video/projects/{id}/step1/resolve            {paste_id, name, choice: library|new, gid}: the owner's choice
+  PUT    /api/from-video/projects/{id}/acting-bible             {text_id}: pin an approved shared acting bible version
 A paste with no shots that reads as a Step 1 answer (who speaks and listens, cast, character sheets, master room) adds or
 updates the characters and the set, and keeps the speakers table as a project text.
 Nothing is deleted: archive only, and a replaced file stays stored (files_history).
@@ -32,12 +41,12 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from . import from_video as F
 from .auth import current_user
 from .db import get_db
-from .models import FromVideoPaste, FromVideoProject, FromVideoRef, FromVideoShot, FromVideoText, now
+from .models import FromVideoPaste, FromVideoProject, FromVideoRef, FromVideoShot, FromVideoText, LibraryItem, now
 from .storage import storage
 
 router = APIRouter(prefix="/api/from-video", dependencies=[Depends(current_user)])
@@ -49,8 +58,9 @@ DEFAULT_TITLE = "New shot list"
 MERGE_FIELDS = ("start_s", "end_s", "seconds", "speaker", "line", "image_prompt", "video_prompt", "refs", *F.ACTING_FIELDS)
 STEP1_FIELDS = ("role", "headwear", "accessories", "torso_colour", "sheet_prompt")
 # Project texts (Style and rules page). The opening template is studio-wide (project_id NULL); the rest belong to a project.
-TEXT_KINDS = ("style_lock", "acting_bible", "rules", "speakers", "opening_template")
-STUDIO_TEXT_KINDS = ("opening_template",)
+TEXT_KINDS = ("style_lock", "acting_bible", "rules", "speakers", "opening_template", "image_prefix", "video_prefix")
+STUDIO_TEXT_KINDS = ("opening_template", "image_prefix", "video_prefix")
+PREFIX_KINDS = ("image_prefix", "video_prefix")
 MAX_TEXT = 200_000
 
 
@@ -103,11 +113,19 @@ def _voice_out(v: dict | None) -> dict | None:
 
 
 def _ref_out(r: FromVideoRef) -> dict:
-    return {"id": r.id, "name": r.name, "kind": r.kind, "position": r.position, "picture": _file_out(r.picture),
-            "archived": r.archived_at is not None, "replaced": len(r.files_history or []),
-            "description": r.description or "", "locked": r.locked_at is not None,
-            "locked_at": r.locked_at.isoformat() if r.locked_at else None, "voice": _voice_out(r.voice),
-            **{k: getattr(r, k) or "" for k in STEP1_FIELDS}}
+    """A project reference with the texts, picture and voice of the library version it uses (M4a). `role` is the project's."""
+    db = object_session(r)
+    v = L.version_of(db, r)
+    return {"id": r.id, "name": r.name, "kind": r.kind, "position": r.position, "picture": _file_out(v.picture),
+            "archived": r.archived_at is not None, "replaced": len(v.files_history or []),
+            "description": v.description or "", "locked": v.status == "locked",
+            "locked_at": v.locked_at.isoformat() if v.locked_at else None, "voice": _voice_out(v.voice),
+            "role": r.role or "", **{k: getattr(v, k) or "" for k in ("headwear", "accessories", "torso_colour", "sheet_prompt", "set_notes")},
+            "library": L.ref_library(db, r, v)}
+
+
+def _picture_of(r: FromVideoRef):
+    return L.version_of(object_session(r), r).picture
 
 
 def _shot_dict(s: FromVideoShot) -> dict:
@@ -133,7 +151,7 @@ def _shot_out(s: FromVideoShot, flags: list, refs_by_name: dict, full: bool = Fa
 
 
 def _flags_for(db: Session, pid: int, shots: list[FromVideoShot]) -> dict[int, list]:
-    with_picture = {r.name for r in _active_refs(db, pid) if r.picture}
+    with_picture = {r.name for r in _active_refs(db, pid) if _picture_of(r)}
     return F.shot_flags([_shot_dict(s) for s in shots if s.archived_at is None], with_picture)
 
 
@@ -170,7 +188,7 @@ def _project_out(db: Session, p: FromVideoProject, detail: bool = False) -> dict
         named = []
         for s in active:
             for name in s.refs or []:
-                if name.strip().lower() not in {r.name.strip().lower() for r in refs if r.picture} and name not in named:
+                if name.strip().lower() not in {r.name.strip().lower() for r in refs if _picture_of(r)} and name not in named:
                     named.append(name)
         out["missing_references"] = named
         last = db.query(FromVideoPaste).filter_by(project_id=p.id).order_by(FromVideoPaste.id.desc()).first()
@@ -346,52 +364,155 @@ def apply_paste(db: Session, p: FromVideoProject, text: str) -> FromVideoPaste:
     return paste
 
 
+STEP1_TEXTS = ("headwear", "accessories", "torso_colour", "sheet_prompt")
+
+
+def _step1_texts(item: dict) -> dict:
+    """The library texts a Step 1 entry gives (role stays on the project reference)."""
+    return {k: item[k] for k in STEP1_TEXTS if item.get(k)}
+
+
+def _step1_entry(db: Session, p: FromVideoProject, paste: FromVideoPaste, kind: str, item: dict, r: FromVideoRef,
+                 result: dict) -> None:
+    """One Step 1 character or set that this project already has. No existing version is ever changed (locked or draft):
+    a text that differs makes a NEW draft version marked "not yet locked"; the project keeps the version it uses. A text
+    identical to an existing version of the item makes nothing new. A differing role (the project's own) is updated with
+    its old value kept in the reference's text_history."""
+    name = r.name
+    texts = _step1_texts(item)
+    role = item.get("role") or ""
+    if role and role != (r.role or ""):
+        r.text_history = [*(r.text_history or []), {"paste_id": paste.id, "at": now().isoformat(), "old": {"role": r.role or ""}}]
+        r.role = role
+    v = L.version_of(db, r)
+    differs = {k: t for k, t in texts.items() if (getattr(v, k) or "") != t}
+    if not differs:
+        result["unchanged"].append(name)
+        return
+    lib_item = L.item_of(db, v)
+    for other in L.versions(db, lib_item.id):
+        merged = {k: getattr(v, k) or "" for k in L.TEXT_FIELDS} | texts
+        if all((getattr(other, k) or "") == merged[k] for k in L.TEXT_FIELDS) and other.id != v.id:
+            result["unchanged"].append(name)
+            result["flags"].append({"kind": "draft exists", "raw": "\n".join(f"{k}: {t}" for k, t in differs.items()),
+                                    "message": f"{name}: this Step 1 text is already in version {other.number} "
+                                               f"({'locked' if other.status == 'locked' else 'draft, not yet locked'}). "
+                                               f"This project still uses version {v.number}; nothing new was made."})
+            return
+    d = L.new_draft(db, lib_item, v, "step1 paste", paste_id=paste.id, texts=texts)
+    result["drafts"].append({"name": name, "number": d.number, "uses": v.number})
+
+
+def _step1_add(db: Session, p: FromVideoProject, paste: FromVideoPaste, kind: str, item: dict, lib_item=None) -> FromVideoRef:
+    """Add a Step 1 character or set to this project: as a NEW library item (draft version 1), or, when the owner chose a
+    library item, pointing to that item's newest locked version (else its newest version)."""
+    name = item["name"].strip()[:120]
+    pos = 1 + max([x.position for x in db.query(FromVideoRef).filter_by(project_id=p.id).all()] or [0])
+    if lib_item is None:
+        _, v = L.create_item(db, name, kind, _step1_texts(item), source="step1 paste", paste_id=paste.id)
+    else:
+        vs = L.versions(db, lib_item.id)
+        locked = [x for x in vs if x.status == "locked"]
+        v = (locked or vs)[-1]
+    r = FromVideoRef(project_id=p.id, name=name, kind=kind, picture=None, files_history=[], position=pos, text_history=[],
+                     role=item.get("role") or "", library_version_id=v.id)
+    db.add(r)
+    db.flush()
+    return r
+
+
+def _library_matches(db: Session, name: str, kind: str, taken: set) -> list:
+    return [i for i in db.query(LibraryItem).filter(LibraryItem.kind == kind, LibraryItem.archived_at.is_(None)).all()
+            if i.name.strip().lower() == name.strip().lower() and i.gid not in taken]
+
+
 def _apply_step1(db: Session, p: FromVideoProject, paste: FromVideoPaste, st: "F.Step1") -> FromVideoPaste:
-    """A Step 1 answer: each character becomes (or updates) a character reference with its texts, the master room a set,
-    and the who-speaks-and-listens table is kept as a project text. A locked reference is never changed: its new text is
-    flagged instead. Pictures and voices are never touched."""
-    flags = list(st.flags)
-    added, updated, unchanged = [], [], []
+    """A Step 1 answer (M4a). For a name this project already has: see _step1_entry (never changes a version; a different
+    text becomes a new draft). For a new name: when the shared library already has an item with that name, nothing is linked
+    by guess: a "library_match" flag asks the owner to choose (POST step1/resolve). Otherwise a new library item is made with
+    draft version 1. The who-speaks-and-listens table is kept as a project text. Pictures and voices are never touched."""
+    result = {"flags": list(st.flags), "added": [], "drafts": [], "unchanged": []}
     refs = {r.name.strip().lower(): r for r in _active_refs(db, p.id)}
-    pos = max([r.position for r in db.query(FromVideoRef).filter_by(project_id=p.id).all()] or [0])
+    taken = {L.item_of(db, L.version_of(db, r)).gid for r in refs.values()}
     for kind, items in (("character", st.characters), ("set", st.rooms)):
         for item in items:
             name = item["name"].strip()[:120]
-            texts = {k: item[k] for k in STEP1_FIELDS if item.get(k)}
             r = refs.get(name.lower())
-            if r is None:
-                pos += 1
-                r = FromVideoRef(project_id=p.id, name=name, kind=kind, picture=None, files_history=[], position=pos,
-                                 text_history=[], **texts)
-                db.add(r)
-                refs[name.lower()] = r
-                added.append(name)
+            if r is not None:
+                if r.kind != kind:
+                    result["flags"].append({"kind": "unplaced", "message": f"{name} is already a {r.kind}, not a {kind}; this text was not used.",
+                                            "raw": "\n".join(f"{k}: {v}" for k, v in item.items() if k != "name")})
+                    continue
+                _step1_entry(db, p, paste, kind, item, r, result)
                 continue
-            if r.kind != kind:
-                flags.append({"kind": "unplaced", "message": f"{name} is already a {r.kind}, not a {kind}; this text was not used.",
-                              "raw": "\n".join(f"{k}: {v}" for k, v in texts.items())})
+            matches = _library_matches(db, name, kind, taken)
+            if matches:
+                result["flags"].append({
+                    "kind": "library_match", "name": name, "ref_kind": kind,
+                    "message": f"{name} is already in the library ({', '.join(m.gid for m in matches)}). Nothing was linked by "
+                               f"guess: choose to use the library's {name}, or make a new {name}.",
+                    "raw": "\n".join(f"{k}: {v}" for k, v in item.items() if k != "name"),
+                    "options": [{"gid": m.gid, "name": m.name, "used_by": len(L.used_by(db, m))} for m in matches]})
                 continue
-            changed = {k: getattr(r, k) or "" for k, v in texts.items() if (getattr(r, k) or "") != v}
-            if not changed:
-                unchanged.append(name)
-                continue
-            if r.locked_at is not None:
-                flags.append({"kind": "locked", "message": f"{name} is locked, so its new Step 1 text was not used. Press Unlock to "
-                              "change on the Characters page, then paste again.", "raw": "\n".join(f"{k}: {texts[k]}" for k in changed)})
-                continue
-            for k in changed:
-                setattr(r, k, texts[k])
-            r.text_history = [*(r.text_history or []), {"paste_id": paste.id, "at": now().isoformat(), "old": changed}]
-            r.updated_at = now()
-            updated.append(name)
+            refs[name.lower()] = _step1_add(db, p, paste, kind, item)
+            result["added"].append(name)
     if st.speakers is not None and _text_now(db, p.id, "speakers") != st.speakers:
         db.add(FromVideoText(project_id=p.id, kind="speakers", text=st.speakers, source="step1 paste"))
-    paste.result = {"step1": True, "refs_added": added, "refs_updated": updated, "refs_unchanged": unchanged,
-                    "speakers": st.speakers is not None, "added": [], "updated": [], "unchanged": [], "archived_updated": [],
-                    "flags": flags, "found": 0}
+    paste.result = {"step1": True, "refs_added": result["added"], "refs_updated": [], "refs_drafts": result["drafts"],
+                    "refs_unchanged": result["unchanged"], "speakers": st.speakers is not None, "added": [], "updated": [],
+                    "unchanged": [], "archived_updated": [], "flags": result["flags"], "found": 0}
     p.updated_at = now()
     db.commit()
     return paste
+
+
+class ResolveIn(BaseModel):
+    paste_id: int
+    name: str
+    choice: str               # library | new
+    gid: str = ""
+
+
+@router.post("/projects/{pid}/step1/resolve")
+def resolve_step1(pid: int, body: ResolveIn, db: Session = Depends(get_db)):
+    """The owner's choice for a Step 1 name that is already in the library. The paste is read again from its stored text."""
+    p = _project(db, pid)
+    paste = db.get(FromVideoPaste, body.paste_id)
+    if paste is None or paste.project_id != pid:
+        raise HTTPException(404, "That paste is not in this shot list.")
+    flags = list((paste.result or {}).get("flags") or [])
+    idx = next((i for i, f in enumerate(flags) if f.get("kind") == "library_match" and f.get("name") == body.name), None)
+    if idx is None:
+        raise HTTPException(404, f"There is no open choice for {body.name} in that paste.")
+    if flags[idx].get("resolved"):
+        raise HTTPException(409, f"{body.name} was already chosen: {flags[idx]['resolved']}.")
+    kind = flags[idx].get("ref_kind") or "character"
+    st = F.parse_step1(paste.text)
+    item = next((x for x in (st.characters if kind == "character" else st.rooms) if x["name"].strip()[:120] == body.name), None)
+    if item is None:
+        raise HTTPException(409, f"{body.name} is no longer in that paste's text.")
+    if any(r.name.strip().lower() == body.name.strip().lower() for r in _active_refs(db, pid)):
+        raise HTTPException(409, f"This shot list already has {body.name}. Archive it first to choose again.")
+    if body.choice == "library":
+        lib_item = db.query(LibraryItem).filter_by(gid=body.gid).one_or_none()
+        if lib_item is None or lib_item.gid not in {o["gid"] for o in flags[idx].get("options") or []}:
+            raise HTTPException(400, "Choose one of the library items offered for this name.")
+        r = _step1_add(db, p, paste, kind, item, lib_item=lib_item)
+        result = {"flags": [], "added": [], "drafts": [], "unchanged": []}
+        _step1_entry(db, p, paste, kind, item, r, result)
+        v = L.version_of(db, r)
+        done = (f"uses the library's {body.name} ({lib_item.gid}), version {v.number}"
+                + (f"; the different Step 1 text is in new draft version {result['drafts'][0]['number']}" if result["drafts"] else ""))
+    elif body.choice == "new":
+        _step1_add(db, p, paste, kind, item)
+        done = f"made a new {body.name} (draft version 1)"
+    else:
+        raise HTTPException(400, "Choose library or new.")
+    flags[idx] = {**flags[idx], "resolved": done}
+    paste.result = {**(paste.result or {}), "flags": flags}
+    p.updated_at = now()
+    db.commit()
+    return {"project": _project_out(db, p, detail=True), "resolved": done}
 
 
 # ---------------------------------------------------------------- project texts (Style and rules)
@@ -413,14 +534,43 @@ def _text_out(rows: list[FromVideoText]) -> dict:
             "source": cur.source if cur else "", "versions": len(rows)}
 
 
+def prefix_rows(db: Session, kind: str) -> list[FromVideoText]:
+    """The versions of a shared prompt prefix, newest first. Version 1 is the owner's sentence (migration 0031); a database
+    made without the migration (tests) stores it here the first time it is read."""
+    rows = _text_rows(db, 0, kind)
+    if not rows:
+        db.add(FromVideoText(project_id=None, kind=kind, text=F.PREFIXES[kind], source="owner 2026-12-13"))
+        db.commit()
+        rows = _text_rows(db, 0, kind)
+    return rows
+
+
+def _bible_info(db: Session, p: FromVideoProject) -> dict:
+    """The shared acting bible as this project sees it: the pinned version, the approved versions it may choose, and how
+    many of its own pre-M4a acting-bible texts are kept (read-only)."""
+    own = _text_rows(db, p.id, "acting_bible")
+    approved = [{"id": b["id"], "number": b["number"]} for b in L.bible_out(db) if b["approved_at"]]
+    return {**_text_out(own), "text": "", "studio_wide": True, "pinned": L.bible_version(db, p.acting_bible_text_id),
+            "approved": sorted(approved, key=lambda a: a["number"])}
+
+
 @router.get("/projects/{pid}/texts")
 def get_texts(pid: int, db: Session = Depends(get_db)):
-    _project(db, pid)
-    return {k: {**_text_out(_text_rows(db, pid, k)), "studio_wide": k in STUDIO_TEXT_KINDS} for k in TEXT_KINDS}
+    p = _project(db, pid)
+    out = {}
+    for k in TEXT_KINDS:
+        if k == "acting_bible":
+            out[k] = _bible_info(db, p)
+        elif k in PREFIX_KINDS:
+            out[k] = {**_text_out(prefix_rows(db, k)), "studio_wide": True}
+        else:
+            out[k] = {**_text_out(_text_rows(db, pid, k)), "studio_wide": k in STUDIO_TEXT_KINDS}
+    return out
 
 
 class TextIn(BaseModel):
     text: str
+    confirm: bool = False      # a prefix is only changed with the owner's confirmation (a new version)
 
 
 @router.put("/projects/{pid}/texts/{kind}")
@@ -429,6 +579,15 @@ def put_text(pid: int, kind: str, body: TextIn, db: Session = Depends(get_db)):
     _project(db, pid)
     if kind not in TEXT_KINDS:
         raise HTTPException(404, "Not found.")
+    if kind == "acting_bible":
+        raise HTTPException(409, "The acting bible is shared now: paste it in Library › Acting bible, approve it there, then "
+                                 "choose that version on this project's Style and rules page.")
+    if kind in PREFIX_KINDS:
+        prefix_rows(db, kind)
+        if not body.text.strip():
+            raise HTTPException(400, "A prefix cannot be empty. Paste the whole opening sentence.")
+        if not body.confirm:
+            raise HTTPException(409, "Changing a prefix makes a new version. Confirm to save it.")
     if len(body.text) > MAX_TEXT:
         raise HTTPException(413, f"That text is over {MAX_TEXT:,} characters. Paste a shorter one.")
     if _text_now(db, pid, kind) != body.text:
@@ -492,6 +651,8 @@ def get_shot(pid: int, n: int, db: Session = Depends(get_db)):
     out["prev"] = numbers[i - 1] if i > 0 else None
     out["next"] = numbers[i + 1] if 0 <= i < len(numbers) - 1 else None
     out["of"] = len(numbers)
+    out["prefix_warnings"] = F.prefix_warnings(s.image_prompt or "", s.video_prompt or "", prefix_rows(db, "image_prefix")[0].text,
+                                               prefix_rows(db, "video_prefix")[0].text)
     return out
 
 
@@ -594,9 +755,10 @@ async def add_ref(pid: int, request: Request, name: str, kind: str = "character"
     if any(r.name.strip().lower() == clean.lower() for r in _active_refs(db, pid)):
         raise HTTPException(409, f"There is already a reference called {clean}. Use Replace picture on it instead.")
     pos = 1 + max([r.position for r in db.query(FromVideoRef).filter_by(project_id=pid).all()] or [0])
-    slug = re.sub(r"[^a-z0-9]+", "-", clean.lower()).strip("-")[:40] or "ref"
-    info = await _ref_picture(request, pid, f"{pos:02d}-{slug}", file, [])
-    r = FromVideoRef(project_id=pid, name=clean[:120], kind=kind, picture=info, files_history=[], position=pos)
+    item, v = L.create_item(db, clean, kind)
+    v.picture = await L.store_upload(request, item, "v1-picture", file, [], MAX_IMAGE, "image")
+    r = FromVideoRef(project_id=pid, name=clean[:120], kind=kind, picture=None, files_history=[], position=pos,
+                     library_version_id=v.id)
     db.add(r)
     db.commit()
     return _ref_out(r)
@@ -606,19 +768,15 @@ def _ref(db: Session, pid: int, rid: int, unlocked: bool = False) -> FromVideoRe
     r = db.get(FromVideoRef, rid)
     if r is None or r.project_id != pid:
         raise HTTPException(404, "That reference is not in this shot list.")
-    if unlocked and r.locked_at is not None:
-        raise HTTPException(409, f"{r.name} is locked. Press Unlock to change first.")
+    if unlocked:
+        L.draft_only(db, L.version_of(db, r))
     return r
 
 
 @router.put("/projects/{pid}/refs/{rid}/picture")
 async def replace_ref_picture(pid: int, rid: int, request: Request, file: str = "", db: Session = Depends(get_db)):
     r = _ref(db, pid, rid, unlocked=True)
-    slug = re.sub(r"[^a-z0-9]+", "-", r.name.lower()).strip("-")[:40] or "ref"
-    info = await _ref_picture(request, pid, f"{r.position:02d}-{slug}", file, [*(r.files_history or []), r.picture])
-    if r.picture:
-        r.files_history = [*(r.files_history or []), {**r.picture, "replaced_at": now().isoformat()}]
-    r.picture = info
+    await L.replace_picture(db, L.version_of(db, r), request, file)
     r.updated_at = now()
     db.commit()
     return _ref_out(r)
@@ -679,35 +837,17 @@ class DescriptionIn(BaseModel):
 @router.put("/projects/{pid}/refs/{rid}/description")
 def put_ref_description(pid: int, rid: int, body: DescriptionIn, db: Session = Depends(get_db)):
     r = _ref(db, pid, rid, unlocked=True)
-    r.description = body.description.strip()[:1000]
+    L.set_texts(db, L.version_of(db, r), {"description": body.description.strip()[:1000]})
     r.updated_at = now()
     db.commit()
     return _ref_out(r)
 
 
-def _keep_old_voice(r: FromVideoRef) -> None:
-    if r.voice:
-        r.voice_history = [*(r.voice_history or []), {**r.voice, "replaced_at": now().isoformat()}]
-
-
 @router.put("/projects/{pid}/refs/{rid}/voice")
 async def put_ref_voice(pid: int, rid: int, request: Request, file: str = "", db: Session = Depends(get_db)):
-    """The owner's own recording for this character (stored under a new versioned key; the old one is kept)."""
+    """The owner's own recording for this character's draft version (a new versioned key; the old one is kept)."""
     r = _ref(db, pid, rid, unlocked=True)
-    if r.kind != "character":
-        raise HTTPException(400, "Only a character has a voice.")
-    tmp = await _body_to_file(request, MAX_VOICE, "recording")
-    try:
-        ext = _audio_kind(tmp)
-        if ext is None:
-            raise HTTPException(400, "That file is not an MP3, WAV, M4A, OGG or FLAC recording. Export the recording as one of those and try again.")
-        slug = re.sub(r"[^a-z0-9]+", "-", r.name.lower()).strip("-")[:40] or "voice"
-        olds = [v for v in [*(r.voice_history or []), r.voice] if v and v.get("source") != "library"]
-        info = _store(tmp, f"from-video/{pid}/voices", f"{r.position:02d}-{slug}", ext, file, olds)
-    finally:
-        tmp.unlink(missing_ok=True)
-    _keep_old_voice(r)
-    r.voice = {"source": "upload", **info}
+    await L.upload_voice(db, L.version_of(db, r), request, file)
     r.updated_at = now()
     db.commit()
     return _ref_out(r)
@@ -719,37 +859,88 @@ class LibraryVoiceIn(BaseModel):
 
 @router.put("/projects/{pid}/refs/{rid}/voice-library")
 def put_ref_library_voice(pid: int, rid: int, body: LibraryVoiceIn, db: Session = Depends(get_db)):
-    from .settings_store import get_section
-    from .voice_library import parse_library
     r = _ref(db, pid, rid, unlocked=True)
-    if r.kind != "character":
-        raise HTTPException(400, "Only a character has a voice.")
-    lib = {v.id: v for v in parse_library(get_section(db, "voice").get("library", ""))}
-    v = lib.get(body.id.strip().lower())
-    if v is None:
-        raise HTTPException(400, "That voice is not in the voice library. Add it in Settings > Voice, then pick it again.")
-    _keep_old_voice(r)
-    r.voice = {"source": "library", "id": v.id, "label": v.label, "gender": v.gender, "description": v.description}
+    L.library_voice(db, L.version_of(db, r), body.id)
     r.updated_at = now()
     db.commit()
     return _ref_out(r)
 
 
+class LibraryRefIn(BaseModel):
+    gid: str
+
+
+@router.post("/projects/{pid}/refs/library")
+def add_library_ref(pid: int, body: LibraryRefIn, db: Session = Depends(get_db)):
+    """Add a library character or set: this project uses its newest locked version (else its newest version)."""
+    p = _project(db, pid)
+    item = db.query(LibraryItem).filter_by(gid=body.gid).one_or_none()
+    if item is None or item.archived_at is not None:
+        raise HTTPException(404, "That character or set is not in the library.")
+    if any(r.name.strip().lower() == item.name.strip().lower() for r in _active_refs(db, pid)):
+        raise HTTPException(409, f"This shot list already has a reference called {item.name}. Archive it first.")
+    if any(L.item_of(db, L.version_of(db, r)).id == item.id for r in _active_refs(db, pid)):
+        raise HTTPException(409, f"{item.name} is already in this shot list.")
+    vs = L.versions(db, item.id)
+    v = ([x for x in vs if x.status == "locked"] or vs)[-1]
+    pos = 1 + max([r.position for r in db.query(FromVideoRef).filter_by(project_id=pid).all()] or [0])
+    r = FromVideoRef(project_id=pid, name=item.name, kind=item.kind, picture=None, files_history=[], position=pos,
+                     text_history=[], library_version_id=v.id)
+    db.add(r)
+    p.updated_at = now()
+    db.commit()
+    return _ref_out(r)
+
+
+class UseVersionIn(BaseModel):
+    number: int
+
+
+@router.post("/projects/{pid}/refs/{rid}/use")
+def use_version(pid: int, rid: int, body: UseVersionIn, db: Session = Depends(get_db)):
+    """The owner's click: this project uses another version of the same library item. Nothing else changes."""
+    r = _ref(db, pid, rid)
+    item = L.item_of(db, L.version_of(db, r))
+    v = next((x for x in L.versions(db, item.id) if x.number == body.number), None)
+    if v is None:
+        raise HTTPException(404, f"{item.name} has no version {body.number}.")
+    r.library_version_id = v.id
+    r.updated_at = now()
+    db.commit()
+    return _ref_out(r)
+
+
+class BiblePinIn(BaseModel):
+    text_id: int
+
+
+@router.put("/projects/{pid}/acting-bible")
+def pin_bible(pid: int, body: BiblePinIn, db: Session = Depends(get_db)):
+    """The owner's click: this project uses this APPROVED version of the shared acting bible."""
+    p = _project(db, pid)
+    t = db.get(FromVideoText, body.text_id)
+    if t is None or t.kind != "acting_bible" or t.project_id is not None:
+        raise HTTPException(404, "That acting bible version does not exist.")
+    if t.approved_at is None:
+        raise HTTPException(409, "That version is not approved yet. Approve it in Library › Acting bible first.")
+    p.acting_bible_text_id = t.id
+    p.updated_at = now()
+    db.commit()
+    return _bible_info(db, p)
+
+
 @router.post("/projects/{pid}/refs/{rid}/{action}")
 def ref_action(pid: int, rid: int, action: str, db: Session = Depends(get_db)):
     r = _ref(db, pid, rid)
+    v = L.version_of(db, r)
     if action == "lock":
-        if not r.picture:
-            raise HTTPException(409, f"Add the {'picture of the set' if r.kind == 'set' else 'full-body picture'} of {r.name} first, then lock it.")
-        if r.kind == "character" and not any((getattr(r, k) or "").strip() for k in ("description", "headwear", "accessories", "torso_colour")):
-            raise HTTPException(409, f"Write what identifies {r.name} (headwear, torso colour, accessories) first, then lock it.")
-        r.locked_at = r.locked_at or now()
+        L.lock(db, v)                              # the owner's click; needs a picture (and identity text for a character)
     elif action == "unlock":
-        r.locked_at = None
+        raise HTTPException(409, f"A locked version never changes. Press Make a new version to change {r.name}.")
+    elif action == "new-version":
+        r.library_version_id = L.new_draft(db, L.item_of(db, v), v, f"copied from version {v.number}").id
     elif action == "archive":
-        if r.locked_at is not None:
-            raise HTTPException(409, f"{r.name} is locked. Press Unlock to change first.")
-        r.archived_at = r.archived_at or now()
+        r.archived_at = r.archived_at or now()     # out of this project only; the library keeps every version
     elif action == "unarchive":
         if any(x.id != r.id and x.name.strip().lower() == r.name.strip().lower() for x in _active_refs(db, pid)):
             raise HTTPException(409, f"Another reference is already called {r.name}. Archive that one first.")
@@ -758,3 +949,6 @@ def ref_action(pid: int, rid: int, action: str, db: Session = Depends(get_db)):
         raise HTTPException(404, "Not found.")
     db.commit()
     return _ref_out(r)
+
+
+from . import from_video_library as L  # noqa: E402  (the shared library; imported last: it uses this module's file helpers)

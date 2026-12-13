@@ -690,3 +690,23 @@ STATUS_LABEL = {"todo": "To do", "image_ready": "Image ready", "clip_ready": "Cl
 def file_status(image: dict | None, clip: dict | None) -> str:
     """The status from the attached files alone (never Approved: only the owner's click approves)."""
     return "clip_ready" if clip else "image_ready" if image else "todo"
+
+
+# ---------------------------------------------------------------- M4a: the two locked prompt prefixes (warnings only)
+# The owner's exact sentences (decision 6, 2026-12-13). Migration 0031 stores them as version 1 of the shared texts
+# image_prefix and video_prefix; these copies seed a database made without the migration (tests). Never prepended to a
+# prompt and never used to change one.
+PREFIXES = {
+    "image_prefix": "One single still frame, one picture only, no panels, no borders, no storyboard.",
+    "video_prefix": "Animate the supplied start frame exactly as drawn, keeping every character's design, face, colours and the room unchanged.",
+}
+
+
+def prefix_warnings(image_prompt: str, video_prompt: str, image_prefix: str, video_prefix: str) -> list[str]:
+    """A warning for each prompt that does not begin with its prefix, exactly (only leading blank space is ignored). An
+    empty prompt is not given yet, so it gets no warning. The prompts are never changed."""
+    out = []
+    for label, prompt, prefix in (("Image", image_prompt, image_prefix), ("Video", video_prompt, video_prefix)):
+        if prompt.strip() and prefix.strip() and not prompt.lstrip().startswith(prefix):
+            out.append(f"{label} prompt does not start with the {label.lower()} prefix: “{prefix}”")
+    return out

@@ -6,7 +6,9 @@ export type Flag = {kind: string; message: string; name?: string};
 export type Voice = ({source: 'upload'} & NonNullable<FileInfo>) | {source: 'library'; id: string; label: string; gender: string; description: string};
 export type Ref = {id: number; name: string; kind: 'character' | 'set'; position: number; picture: FileInfo; archived: boolean; replaced: number;
   description?: string; locked?: boolean; locked_at?: string | null; voice?: Voice | null;
-  role?: string; headwear?: string; accessories?: string; torso_colour?: string; sheet_prompt?: string};
+  role?: string; headwear?: string; accessories?: string; torso_colour?: string; sheet_prompt?: string; set_notes?: string;
+  // M4a: the shared-library version this project uses (the picture, texts and voice above are that version's)
+  library?: import('./library.ts').RefLibrary};
 export type Shot = {
   number: number; start_s: number | null; end_s: number | null; seconds: number | null; speaker: string; line: string;
   image_prompt: string; video_prompt: string; refs: string[]; extra: Record<string, string>;
@@ -14,6 +16,7 @@ export type Shot = {
   image: FileInfo; clip: FileInfo; notes: string; flags: Flag[]; archived: boolean; approved_at: string | null;
   references?: {name: string; ref: Ref | null}[]; history?: any[]; files_history?: any[];
   prev?: number | null; next?: number | null; of?: number;
+  prefix_warnings?: string[];   // M4a: the prompt does not begin with the locked prefix (a warning only; the prompt is never changed)
 } & Partial<Record<ActingField, string>>;
 // The acting breakdown ChatGPT writes per shot (all optional, all verbatim).
 export type ActingField = 'audio_moment' | 'acting_table' | 'start_expression' | 'primary_action' | 'secondary_action' | 'listener_reaction';
@@ -25,7 +28,9 @@ export const ACTING_LABEL: [ActingField, string][] = [
 export function actingFields(s: Partial<Record<ActingField, string>>): [ActingField, string, string][] {
   return ACTING_LABEL.filter(([k]) => (s[k] || '').trim()).map(([k, label]) => [k, label, s[k] as string]);
 }
-export type ParseFlag = {kind: string; message: string; raw: string};
+// kind "library_match": a Step 1 name already in the shared library; nothing is linked by guess, the owner chooses.
+export type ParseFlag = {kind: string; message: string; raw: string; name?: string; ref_kind?: 'character' | 'set';
+  options?: {gid: string; name: string; used_by: number}[]; resolved?: string};
 export type Project = {
   id: number; title: string; notes: string; step: 'setup' | 'paste' | 'shots'; archived: boolean; created_at: string | null;
   updated_at: string | null; status: {tone: Tone; text: string};
@@ -36,7 +41,8 @@ export type Project = {
 
 export type PasteResult = {id?: number; at?: string | null; added: number[]; updated: number[]; unchanged: number[];
   archived_updated?: number[]; flags: ParseFlag[]; found: number;
-  step1?: boolean; refs_added?: string[]; refs_updated?: string[]; refs_unchanged?: string[]; speakers?: boolean};
+  step1?: boolean; refs_added?: string[]; refs_updated?: string[]; refs_unchanged?: string[]; speakers?: boolean;
+  refs_drafts?: {name: string; number: number; uses: number}[]};
 
 export const BASE = '/voiced/from-video';
 export const projectHref = (id: number) => `${BASE}/${id}`;
@@ -142,6 +148,7 @@ export function pasteSummary(r: PasteResult): string {
     const bits: string[] = [];
     if (r.refs_added?.length) bits.push(`added ${names(r.refs_added)} to Characters`);
     if (r.refs_updated?.length) bits.push(`updated the texts of ${names(r.refs_updated)} (the old texts are kept)`);
+    for (const d of r.refs_drafts || []) bits.push(`${d.name}: new draft version ${d.number}, not yet locked (this project still uses version ${d.uses})`);
     if (r.refs_unchanged?.length) bits.push(`${names(r.refs_unchanged)} unchanged`);
     if (r.speakers) bits.push('kept the who-speaks-and-listens table on Style and rules');
     return `Step 1 answer: ${bits.length ? bits.join('; ') : 'nothing could be placed'}.`;
@@ -228,8 +235,12 @@ export function openingMessage(template: string, styleLock: string): string {
 }
 
 // The project's own style lock (Style and rules) when it has one; otherwise the studio-wide one (Characters page).
-export type Texts = Record<'style_lock' | 'acting_bible' | 'rules' | 'speakers' | 'opening_template',
-  {text: string; at: string | null; source: string; versions: number; studio_wide: boolean}>;
+export type TextInfo = {text: string; at: string | null; source: string; versions: number; studio_wide: boolean};
+export type Texts = Record<'style_lock' | 'rules' | 'speakers' | 'opening_template' | 'image_prefix' | 'video_prefix', TextInfo> & {
+  // M4a: the acting bible is shared (Library); a project pins one approved version. `versions` counts this project's own
+  // older acting-bible texts (before M4a), kept read-only.
+  acting_bible: TextInfo & {pinned: import('./library.ts').BibleVersion | null; approved: {id: number; number: number}[]};
+};
 export function styleLockFor(texts: Partial<Texts> | null | undefined, studio: string): string {
   const own = texts?.style_lock?.text || '';
   return own.trim() ? own : studio;

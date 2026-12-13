@@ -128,6 +128,8 @@ from . import ai_shots_routes  # noqa: E402  (AI shots: shot list -> keyframes -
 app.include_router(ai_shots_routes.router)
 from . import from_video_routes  # noqa: E402  (Voiced Skit "From video": ChatGPT's shot list, pasted; free)
 app.include_router(from_video_routes.router)
+from . import from_video_library  # noqa: E402  (the shared library of characters, sets and the acting bible; free)
+app.include_router(from_video_library.router)
 from .blender_director import routes as blender_routes  # noqa: E402  (Blender director stage)
 app.include_router(blender_routes.router)
 from . import kit_video  # noqa: E402  (kit video pipeline)
