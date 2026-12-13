@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {chatOpening, clock, correctionMessage, menuActive, nextAction, pasteSummary, progressText, projectMenu, statusTone, timeText} from './fromVideo.ts';
+import {chatOpening, clock, correctionMessage, mediaCounts, mediaItems, menuActive, nextAction, pasteSummary, progressText, projectMenu, statusTone, tabActive, timeText} from './fromVideo.ts';
 import {itemFromFromVideo, KIND_LABEL} from './home.ts';
 
 test('times read like a clock', () => {
@@ -57,12 +57,19 @@ test('a From video shot list shows on Home under Voiced Skit', () => {
   assert.equal(empty.hidden, true);
 });
 
+const f = (name: string, at: string | null) => ({name, size: 1000, type: 'image/png', added_at: at, url: `/u/${name}`});
+const MP: any = {id: 4, counts: {shots: 2, approved: 0, images: 1, clips: 1}, archived_shots: [{number: 9, line: ''}],
+  shots: [{number: 1, image: f('s1.png', '2026-12-01T10:00:00Z'), clip: f('s1.mp4', '2026-12-03T10:00:00Z')}, {number: 2, image: null, clip: null}],
+  references: [{id: 7, name: 'Kay', kind: 'character', picture: f('kay.png', '2026-12-02T10:00:00Z')}, {id: 8, name: 'Kitchen', kind: 'set', picture: null}]};
+
 test('the project menu lists only parts that exist, with counts', () => {
-  const m = projectMenu({id: 4, counts: {shots: 6, approved: 0, images: 0, clips: 0}, references: [{} as any, {} as any], archived_shots: [{number: 2, line: ''}]}, 3);
-  assert.deepEqual(m.map(i => [i.id, i.label, i.href, i.count]), [
-    ['shots', 'Shot list', '/voiced/from-video/4', 6], ['refs', 'References', '/voiced/from-video/4/refs', 2],
-    ['archived', 'Archived', '/voiced/from-video/4/archived', 4]]);
-  assert.equal(projectMenu({id: 1, counts: {shots: 0, approved: 0, images: 0, clips: 0}}, 0)[2].count, 0);
+  const m = projectMenu(MP, 3);
+  assert.deepEqual(m.map(i => [i.id, i.label, i.href, i.count, i.tab]), [
+    ['shots', 'Shot list', '/voiced/from-video/4', 2, true], ['media', 'All media', '/voiced/from-video/4/media', 3, true],
+    ['images', 'Images', '/voiced/from-video/4/images', 2, false], ['clips', 'Clips', '/voiced/from-video/4/clips', 1, false],
+    ['refs', 'References', '/voiced/from-video/4/refs', 2, true], ['uploads', 'Uploads', '/voiced/from-video/4/uploads', 3, false],
+    ['archived', 'Archived', '/voiced/from-video/4/archived', 4, true]]);
+  assert.equal(projectMenu({id: 1, counts: {shots: 0, approved: 0, images: 0, clips: 0}}, 0).at(-1)!.count, 0);
 });
 
 test('the menu highlights the part the page belongs to', () => {
@@ -70,6 +77,24 @@ test('the menu highlights the part the page belongs to', () => {
   assert.equal(menuActive('/voiced/from-video/4/shot/3'), 'shots');
   assert.equal(menuActive('/voiced/from-video/4/refs'), 'refs');
   assert.equal(menuActive('/voiced/from-video/4/archived'), 'archived');
+  assert.equal(menuActive('/voiced/from-video/4/clips'), 'clips');
+  assert.equal(menuActive('/voiced/from-video/4/uploads'), 'uploads');
+  assert.equal(tabActive('clips'), 'media');
+  assert.equal(tabActive('refs'), 'refs');
+});
+
+test('media views list the files already added, without inventing any', () => {
+  const keys = (k: any) => mediaItems(MP, k).map(m => m.key);
+  assert.deepEqual(keys('media'), ['s1i', 's1c', 'r7']);
+  assert.deepEqual(keys('images'), ['s1i', 'r7']);
+  assert.deepEqual(keys('clips'), ['s1c']);
+  assert.deepEqual(keys('uploads'), ['s1c', 'r7', 's1i']);           // newest first
+  const clip = mediaItems(MP, 'clips')[0];
+  assert.equal(clip.poster, '/u/s1.png');
+  assert.equal(clip.href, '/voiced/from-video/4/shot/1');
+  assert.equal(mediaItems(MP, 'images')[1].what, 'character');
+  assert.deepEqual(mediaCounts(MP), {media: 3, images: 2, clips: 1, uploads: 3});
+  assert.deepEqual(mediaItems({id: 1}, 'media'), []);
 });
 
 test('the chat opening says what to paste and when', () => {

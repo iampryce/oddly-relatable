@@ -364,3 +364,16 @@ video.wide { aspect-ratio: 16 / 9; } video.tall { max-height: 60vh; }
   .pframe-tabs a { color: var(--muted); font-size: 13px; font-weight: 600; padding: 8px 10px; }
   .pframe-tabs a.on { color: var(--accent); }
 }
+
+/* Media views (components/MediaView.tsx): tiles of the pictures and clips already added. */
+.media-switch { margin: 0 0 14px; }
+.media-switch a { flex: 1; text-align: center; background: var(--panel); color: var(--muted); padding: 8px 6px; font-weight: 600; font-size: 13px; }
+.media-switch a + a { border-left: 1px solid var(--line); }
+.media-switch a:hover { text-decoration: none; background: var(--panel-2); }
+.media-switch a.on { background: var(--accent-soft); color: var(--accent); }
+.media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
+.media-tile { margin: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); overflow: hidden; }
+.media-tile img, .media-tile video { display: block; width: 100%; aspect-ratio: 9 / 16; object-fit: contain; background: var(--panel-2); }
+.media-tile figcaption { padding: 7px 9px; font-size: 13px; overflow-wrap: anywhere; }
+.media-thumb { width: 40px; height: 56px; object-fit: cover; border-radius: 6px; flex: none; background: var(--panel-2); }
+@media (max-width: 760px) { .media-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .media-switch a { font-size: 12px; padding: 8px 2px; } }

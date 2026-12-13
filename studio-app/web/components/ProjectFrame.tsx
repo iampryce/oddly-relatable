@@ -9,7 +9,7 @@ import {api} from '@/lib/api';
 import {useAction, useApi} from '@/lib/hooks';
 import {ErrorBox} from '@/components/ui';
 import {RawFlag} from '@/components/FromVideo';
-import {Project, Ref, chatOpening, menuActive, pasteSummary, projectMenu} from '@/lib/fromVideo';
+import {Project, Ref, chatOpening, menuActive, pasteSummary, projectMenu, tabActive} from '@/lib/fromVideo';
 
 type Shared = {
   p: Project | null; error: string; reload: () => Promise<void>; setData: (p: Project) => void;
@@ -47,8 +47,8 @@ export function ProjectFrame({id, children}: {id: string; children: React.ReactN
       <div className="pframe-mid">{children}</div>
       {p ? <PasteChat p={p} onRead={v => { setData(v); setPasted(n => n + 1); }} /> : <aside className="pframe-chat" aria-label="Chat" />}
       <nav className="pframe-tabs" aria-label="This shot list">
-        {menu.map(m => <Link key={m.id} href={m.href} className={on === m.id ? 'on' : ''} aria-current={on === m.id ? 'page' : undefined}>
-          {m.label}{m.count ? ` · ${m.count}` : ''}</Link>)}
+        {menu.filter(m => m.tab).map(m => <Link key={m.id} href={m.href} className={tabActive(on) === m.id ? 'on' : ''}
+          aria-current={tabActive(on) === m.id ? 'page' : undefined}>{m.id === 'media' ? 'Media' : m.label}{m.count ? ` · ${m.count}` : ''}</Link>)}
       </nav>
     </div>
   </ProjectContext.Provider>;

@@ -20,7 +20,7 @@ export default function FromVideoArchived() {
     <h1 style={{margin: 0}}>Archived</h1>
     <p className="sub">Hidden from the shot list, never deleted. Unarchive brings an item back as it was.</p>
     <ErrorBox error={act.error} />
-    {!shots.length && !archivedRefs.length ? <div className="card"><Empty>Nothing is archived in this shot list.</Empty></div> : null}
+    {!shots.length && !archivedRefs.length ? <Empty>Nothing is archived in this shot list.</Empty> : null}
     <div className="stack">
       {shots.length ? <section className="card" style={{padding: 0}} aria-label="Archived shots">
         <div className="home-row"><b>Shots</b></div>

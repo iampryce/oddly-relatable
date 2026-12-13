@@ -27,21 +27,61 @@ export const projectHref = (id: number) => `${BASE}/${id}`;
 export const shotHref = (id: number, n: number) => `${BASE}/${id}/shot/${n}`;
 export const refsHref = (id: number) => `${BASE}/${id}/refs`;
 export const archivedHref = (id: number) => `${BASE}/${id}/archived`;
+export type MediaKind = 'media' | 'images' | 'clips' | 'uploads';
+export const mediaHref = (id: number, kind: MediaKind) => `${BASE}/${id}/${kind}`;
 
 // The project frame (docs/UX-STANDARD-v2.md rule 7, milestone 1 of docs/dashboard-flow-style-plan.md): the project menu.
-// Only parts that exist are listed; Media, Characters, Scenes and Uploads come in later milestones.
-export type MenuId = 'shots' | 'refs' | 'archived';
-export type MenuItem = {id: MenuId; label: string; href: string; count: number};
-export function projectMenu(p: Pick<Project, 'id' | 'counts' | 'references' | 'archived_shots'>, archivedRefs: number): MenuItem[] {
+// Only parts that exist are listed; Characters and Scenes come in later milestones. `tab`: also on the phone's bottom bar
+// (the four media views share one tab there and switch with the row of buttons at the top of the page).
+export type MenuId = 'shots' | MediaKind | 'refs' | 'archived';
+export type MenuItem = {id: MenuId; label: string; href: string; count: number; tab: boolean};
+export function projectMenu(p: Pick<Project, 'id' | 'counts' | 'references' | 'archived_shots' | 'shots'>, archivedRefs: number): MenuItem[] {
+  const m = mediaCounts(p);
   return [
-    {id: 'shots', label: 'Shot list', href: projectHref(p.id), count: p.counts.shots},
-    {id: 'refs', label: 'References', href: refsHref(p.id), count: p.references?.length || 0},
-    {id: 'archived', label: 'Archived', href: archivedHref(p.id), count: (p.archived_shots?.length || 0) + archivedRefs},
+    {id: 'shots', label: 'Shot list', href: projectHref(p.id), count: p.counts.shots, tab: true},
+    {id: 'media', label: 'All media', href: mediaHref(p.id, 'media'), count: m.media, tab: true},
+    {id: 'images', label: 'Images', href: mediaHref(p.id, 'images'), count: m.images, tab: false},
+    {id: 'clips', label: 'Clips', href: mediaHref(p.id, 'clips'), count: m.clips, tab: false},
+    {id: 'refs', label: 'References', href: refsHref(p.id), count: p.references?.length || 0, tab: true},
+    {id: 'uploads', label: 'Uploads', href: mediaHref(p.id, 'uploads'), count: m.uploads, tab: false},
+    {id: 'archived', label: 'Archived', href: archivedHref(p.id), count: (p.archived_shots?.length || 0) + archivedRefs, tab: true},
   ];
 }
 export function menuActive(path: string): MenuId {
-  return /\/refs(\/|$)/.test(path) ? 'refs' : /\/archived(\/|$)/.test(path) ? 'archived' : 'shots';
+  const m = path.match(/^\/voiced\/from-video\/[^/]+\/(refs|archived|media|images|clips|uploads)(\/|$)/);
+  return m ? m[1] as MenuId : 'shots';
 }
+// the phone's bottom bar highlights "All media" for any of the four media views
+export const tabActive = (on: MenuId): MenuId => on === 'images' || on === 'clips' || on === 'uploads' ? 'media' : on;
+
+// The media views (milestone 2): read-only, built from the files already on the shots and references. Nothing is generated.
+export type MediaItem = {
+  key: string; kind: 'image' | 'clip'; file: NonNullable<FileInfo>; label: string; what: string; href: string; poster?: string;
+};
+export function mediaItems(p: Pick<Project, 'id' | 'shots' | 'references'>, kind: MediaKind): MediaItem[] {
+  const out: MediaItem[] = [];
+  for (const s of p.shots || []) {
+    const label = `Shot ${pad2(s.number)}`;
+    if (s.image && kind !== 'clips') out.push({key: `s${s.number}i`, kind: 'image', file: s.image, label, what: 'picture', href: shotHref(p.id, s.number)});
+    if (s.clip && kind !== 'images') out.push({key: `s${s.number}c`, kind: 'clip', file: s.clip, label, what: 'clip', href: shotHref(p.id, s.number), poster: s.image?.url});
+  }
+  if (kind !== 'clips') for (const r of p.references || []) if (r.picture)
+    out.push({key: `r${r.id}`, kind: 'image', file: r.picture, label: r.name, what: r.kind === 'set' ? 'set' : 'character', href: refsHref(p.id)});
+  // Uploads: every file you added, newest first (files without a date last, in shot order)
+  if (kind === 'uploads') return out.map((m, i) => ({m, i})).sort((a, b) =>
+    (b.m.file.added_at || '').localeCompare(a.m.file.added_at || '') || a.i - b.i).map(x => x.m);
+  return out;
+}
+export function mediaCounts(p: Pick<Project, 'id' | 'shots' | 'references'>): Record<MediaKind, number> {
+  const all = mediaItems(p, 'media');
+  return {media: all.length, images: all.filter(m => m.kind === 'image').length, clips: all.filter(m => m.kind === 'clip').length, uploads: all.length};
+}
+export const MEDIA_EMPTY: Record<MediaKind, string> = {
+  media: 'No pictures or clips yet. Add them on each shot card, and reference pictures on the References page.',
+  images: 'No pictures yet. Add them on each shot card, and reference pictures on the References page.',
+  clips: 'No clips yet. Add each clip on its shot card.',
+  uploads: 'Nothing added yet. Pictures and clips you add on the shot cards and the References page show here, newest first.',
+};
 
 // The chat's first message: what to paste, and when. The chat only reads pastes for now (no paid calls, no new backend).
 export function chatOpening(p: Pick<Project, 'step' | 'counts'>): string {

@@ -27,4 +27,16 @@ export const PAGES = [
     ['m1-project-paste-mobile', 'Milestone 1: first paste (phone)', `${FV}/[id]/page.tsx`, '/voiced/from-video/2', {id: '2'}, 1100, 390],
     ['m1-shot-mobile', 'Milestone 1: shot card (phone)', `${FV}/[id]/shot/[n]/page.tsx`, '/voiced/from-video/1/shot/3', {id: '1', n: '3'}, 3100, 390],
   ].map(([name, label, page, path, params, height, width]) => ({...fv(name, label, page, path, params, height, width), layout: `${FV}/[id]/layout.tsx`})),
+  // Milestone 2 (2026-12-13): the media views (All media, Images, Clips, Uploads) in the project frame.
+  ...[
+    ['m2-media', 'Milestone 2: All media', 'media', 1, 1150, 1440],
+    ['m2-images', 'Milestone 2: Images', 'images', 1, 1150, 1440],
+    ['m2-clips', 'Milestone 2: Clips', 'clips', 1, 900, 1440],
+    ['m2-uploads', 'Milestone 2: Uploads', 'uploads', 1, 900, 1440],
+    ['m2-empty', 'Milestone 2: All media, nothing added yet', 'media', 2, 700, 1440],
+    ['m2-media-mobile', 'Milestone 2: All media (phone)', 'media', 1, 1500, 390],
+    ['m2-uploads-mobile', 'Milestone 2: Uploads (phone)', 'uploads', 1, 1150, 390],
+  ].map(([name, label, kind, id, height, width]) => ({...fv(name, label, `${FV}/[id]/${kind}/page.tsx`, `/voiced/from-video/${id}/${kind}`, {id: String(id)}, height, width),
+    layout: `${FV}/[id]/layout.tsx`})),
+  {...fv('m2-project', 'Milestone 2: shot list with the full menu', `${FV}/[id]/page.tsx`, '/voiced/from-video/1', {id: '1'}, 1250, 1440), layout: `${FV}/[id]/layout.tsx`},
 ];

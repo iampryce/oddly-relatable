@@ -12,8 +12,8 @@ export function pic(label, kind = 'figure', w = 540, h = 960, hue = 30) {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
-const file = (name, url, type = 'image/png', size = 812000) => ({name, size, type, added_at: T, url});
-const ref = (id, name, kind, hue) => ({id, name, kind, position: id, picture: file(`${name.toLowerCase().replace(/ /g, '-')}.png`, pic(name, kind === 'set' ? 'set' : 'figure', 540, 540, hue)), archived: false, replaced: 0});
+const file = (name, url, type = 'image/png', size = 812000, at = T) => ({name, size, type, added_at: at, url});
+const ref = (id, name, kind, hue) => ({id, name, kind, position: id, picture: file(`${name.toLowerCase().replace(/ /g, '-')}.png`, pic(name, kind === 'set' ? 'set' : 'figure', 540, 540, hue), 'image/png', 640000, `2026-12-12T18:1${id}:00Z`), archived: false, replaced: 0});
 const REFS = [ref(1, 'Kay', 'character', 20), ref(2, 'Rob', 'character', 200), ref(3, 'Flat living room', 'set', 40)];
 
 const shot = (n, o) => ({
@@ -26,11 +26,11 @@ export const SHOTS = [
   shot(1, {speaker: 'Kay', line: '"Who moved my plant?"', status: 'approved', status_label: 'Approved', status_text: 'Approved',
     image_prompt: 'Stickman Kay stands by an empty window sill, hands on hips, medium shot, 9:16.',
     video_prompt: '0–3 s: Kay turns to the camera, eyebrows up. Static camera. Kay says: "Who moved my plant?"',
-    refs: ['Kay', 'Flat living room'], image: file('shot01.png', pic('Shot 01', 'figure', 540, 960, 20)), clip: file('shot01.mp4', '', 'video/mp4', 4200000), approved_at: T}),
+    refs: ['Kay', 'Flat living room'], image: file('shot01.png', pic('Shot 01', 'figure', 540, 960, 20), 'image/png', 812000, '2026-12-12T19:02:00Z'), clip: file('shot01.mp4', 'sample-shot01.mp4', 'video/mp4', 4200000, '2026-12-12T21:40:00Z'), approved_at: T}),
   shot(2, {speaker: 'Rob', line: '"It looked thirsty."', status: 'clip_ready', status_label: 'Clip ready', status_text: 'Clip ready: check it, then Looks good or Redo',
     image_prompt: 'Stickman Rob on the sofa holding a watering can, close-up, 9:16.',
     video_prompt: '0–3 s: Rob shrugs and lifts the can. Slow push-in. Rob says: "It looked thirsty."',
-    refs: ['Rob', 'Flat living room'], image: file('shot02.png', pic('Shot 02', 'figure', 540, 960, 200)), clip: file('shot02.mp4', '', 'video/mp4', 3900000)}),
+    refs: ['Rob', 'Flat living room'], image: file('shot02.png', pic('Shot 02', 'figure', 540, 960, 200), 'image/png', 812000, '2026-12-12T19:10:00Z'), clip: file('shot02.mp4', 'sample-shot02.mp4', 'video/mp4', 3900000, '2026-12-13T08:55:00Z')}),
   shot(3, {speaker: 'Kay', line: '"It\'s plastic, Rob."', status: 'image_ready', status_label: 'Image ready', status_text: 'Image ready: add the clip',
     image_prompt: 'Kay and Rob side by side, Kay pointing at a dripping plastic plant, two-shot, 9:16.',
     video_prompt: '0–3 s: Kay points, water drips from the pot. Static camera. Kay says: "It\'s plastic, Rob."',
