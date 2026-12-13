@@ -16,6 +16,7 @@ export type Shot = {
   image: FileInfo; clip: FileInfo; notes: string; flags: Flag[]; archived: boolean; approved_at: string | null;
   references?: {name: string; ref: Ref | null}[]; history?: any[]; files_history?: any[];
   prev?: number | null; next?: number | null; of?: number;
+  references_zip?: RefZip;     // P2: what Download references gives for this shot (from the server, never guessed here)
   prefix_warnings?: string[];   // M4a: the prompt is missing the locked prefix as a line of its own (a warning only; the prompt is never changed)
 } & Partial<Record<ActingField, string>>;
 // The acting breakdown ChatGPT writes per shot (all optional, all verbatim).
@@ -183,6 +184,44 @@ export function nextAction(shot: Pick<Shot, 'status' | 'image' | 'clip'>): 'imag
   if (!shot.image) return 'image';
   if (!shot.clip || shot.status === 'image_ready') return 'clip';
   return 'review';
+}
+
+// ---- P2: the shot card's quick actions (Copy prompt, Download references, Next shot) ----
+export type RefZip = {files: {file: string; name: string; kind: 'character' | 'set'; draft: boolean}[]; missing: string[]; drafts: string[]};
+
+// The prompt the big Copy prompt button copies: the image prompt until the shot has a picture, then the video prompt.
+// The text is the stored string itself, unchanged (nothing trimmed, added or prepended).
+export function mainPrompt(s: Pick<Shot, 'image' | 'image_prompt' | 'video_prompt'>): {which: 'image' | 'video'; text: string; label: string} {
+  const which = s.image ? 'video' : 'image';
+  const text = which === 'image' ? s.image_prompt : s.video_prompt;
+  return {which, text, label: text ? `Copy prompt (${which})` : `No ${which} prompt yet`};
+}
+
+// Which of the three quick-action buttons is the main one (UX standard: one main button). Before the picture or the clip:
+// Copy prompt. When the clip is in and waits for your check, the main button is Looks good, further down. When the shot is
+// approved: Next shot.
+export function mainQuickAction(s: Pick<Shot, 'status' | 'image' | 'clip'>): 'copy' | 'next' | null {
+  const n = nextAction(s);
+  return n === 'image' || n === 'clip' ? 'copy' : n === 'next' ? 'next' : null;
+}
+
+// Next shot: the following shot that is not archived (the server gives `next` that way), or back to the shot list.
+export function nextShotLink(pid: number, s: Pick<Shot, 'next'>): {href: string; label: string} {
+  return s.next ? {href: shotHref(pid, s.next), label: `Next shot (${pad2(s.next)}) →`} : {href: projectHref(pid), label: 'Back to the shot list'};
+}
+
+export function referencesZipHref(pid: number, n: number): string {
+  return `/api/from-video/projects/${pid}/shots/${n}/references.zip`;
+}
+
+// The note under Download references: what is left out and what is still a draft. Empty when there is nothing to say.
+export function referencesZipNote(z: RefZip | undefined): string {
+  if (!z) return '';
+  const names = (a: string[]) => a.length === 1 ? a[0] : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
+  const bits = [];
+  if (z.missing.length) bits.push(`${names(z.missing)} ${z.missing.length === 1 ? 'has' : 'have'} no picture yet: not in the zip.`);
+  if (z.drafts.length) bits.push(`${names(z.drafts)} ${z.drafts.length === 1 ? 'is a draft' : 'are drafts'}, not locked.`);
+  return bits.join(' ');
 }
 
 export const FIELD_LABEL: Record<string, string> = {

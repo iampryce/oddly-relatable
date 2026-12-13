@@ -654,6 +654,90 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(prefix_warnings(good_i, good_v, f" {ip}\t", vp), [])
 
 
+class ReferencesZipTests(unittest.TestCase):
+    """P2: "Download references" gives one zip per shot, read-only, with exactly the shot's reference pictures."""
+    setUp, tearDown, new, put, paste = ApiTests.setUp, ApiTests.tearDown, ApiTests.new, ApiTests.put, ApiTests.paste
+    ref = CharacterTests.ref
+
+    def _zip(self, pid, n):
+        import io
+        import zipfile
+        r = self.c.get(f"/api/from-video/projects/{pid}/shots/{n}/references.zip")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.headers["content-type"], "application/zip")
+        self.assertIn(f'filename="shot-{n:02d}-references.zip"', r.headers["content-disposition"])
+        z = zipfile.ZipFile(io.BytesIO(r.content))
+        return {i.filename: z.read(i) for i in z.infolist()}, [i.filename for i in z.infolist()]
+
+    def _state(self, pid):
+        """Every table's row count, the project's updated_at and each shot's status: a download must change none of them."""
+        from sqlalchemy import inspect, text
+        from oddstudio.db import engine
+        with engine().connect() as c:
+            counts = {t: c.execute(text(f'SELECT COUNT(*) FROM "{t}"')).scalar() for t in inspect(c).get_table_names()}
+        p = self.c.get(f"/api/from-video/projects/{pid}").json()
+        return counts, p["updated_at"], [(x["number"], x["status"]) for x in p["shots"]]
+
+    def test_the_zip_holds_exactly_the_shots_reference_pictures_named_in_order(self):
+        import hashlib
+        pid = self.new()
+        self.paste(pid, sample("sample-labelled-fences.txt"))          # shot 2 names Jo, Kitchen, Cake
+        jo = self.ref(pid, "Jo", "character", PNG)
+        kitchen = self.ref(pid, "Kitchen", "set", PNG2)
+        self.assertTrue(self.c.post(f"/api/from-video/projects/{pid}/refs/{kitchen['id']}/lock").json()["locked"])
+        # things that must never go in: a voice recording, and an angle picture of the set
+        self.assertEqual(self.put(f"/projects/{pid}/refs/{jo['id']}/voice?file=jo.wav", WAV).status_code, 200)
+        jo_vid = jo["library"]["version_id"]
+        self.assertEqual(self.put(f"/library/versions/{jo_vid}/angles?label=side&file=side.png", PNG2).status_code, 200)
+        before = self._state(pid)
+        files, order = self._zip(pid, 2)
+        self.assertEqual(order, ["1 Jo.png", "2 Set - Kitchen.png"])     # shot order; Cake has no picture, so it is left out
+        self.assertEqual(hashlib.sha256(files["1 Jo.png"]).hexdigest(), hashlib.sha256(PNG).hexdigest())   # the stored bytes
+        self.assertEqual(hashlib.sha256(files["2 Set - Kitchen.png"]).hexdigest(), hashlib.sha256(PNG2).hexdigest())
+        self.assertEqual(self._state(pid), before)                      # read-only: nothing in the database changed
+        z = self.c.get(f"/api/from-video/projects/{pid}/shots/2").json()["references_zip"]
+        self.assertEqual(z, {"files": [{"file": "1 Jo.png", "name": "Jo", "kind": "character", "draft": True},
+                                       {"file": "2 Set - Kitchen.png", "name": "Kitchen", "kind": "set", "draft": False}],
+                             "missing": ["Cake"], "drafts": ["Jo"]})
+        self.assertNotIn("key", str(z))                                 # no storage keys leave the server
+
+    def test_unsafe_names_are_made_safe_and_archived_or_unknown_shots_give_404(self):
+        from urllib.parse import quote
+        pid = self.new()
+        odd = 'Mo/Ji: "Q"?'
+        self.paste(pid, f"## Shot 1 — 0:00–0:02\n\n- **Speaker:** Mo\n- **Spoken line:** Hi.\n- **References:** {odd}\n\n"
+                        "**Image prompt:**\n```\nMo waves.\n```\n")
+        self.assertEqual(self.put(f"/projects/{pid}/refs?name={quote(odd)}&kind=character&file=mo.png", PNG).status_code, 200)
+        files, order = self._zip(pid, 1)
+        self.assertEqual(order, ["1 Mo-Ji- -Q--.png"])
+        self.assertEqual(self.c.get(f"/api/from-video/projects/{pid}/shots/9/references.zip").status_code, 404)
+        self.assertEqual(self.c.post(f"/api/from-video/projects/{pid}/shots/1/archive").status_code, 200)
+        self.assertEqual(self.c.get(f"/api/from-video/projects/{pid}/shots/1/references.zip").status_code, 404)
+
+    def test_a_shot_without_reference_pictures_says_so(self):
+        pid = self.new()
+        self.paste(pid, sample("sample-labelled-fences.txt"))
+        r = self.c.get(f"/api/from-video/projects/{pid}/shots/1/references.zip")
+        self.assertEqual(r.status_code, 404)
+        self.assertIn("no reference pictures yet", r.json()["detail"])
+        self.assertEqual(self.c.get(f"/api/from-video/projects/{pid}/shots/1").json()["references_zip"],
+                         {"files": [], "missing": ["Jo", "Kitchen"], "drafts": []})
+
+
+class ProvidersTests(unittest.TestCase):
+    """P1: the Providers panel is plain links in the web app. The server has no route for it and never names the sites,
+    so it can never call them."""
+
+    def test_the_server_has_no_provider_route_and_never_names_the_provider_sites(self):
+        from oddstudio.main import app
+        paths = [getattr(r, "path", "") for r in app.routes]
+        self.assertFalse([p for p in paths if any(w in p.lower() for w in ("chatgpt", "grok", "labs.google", "google-flow"))])
+        api = Path(__file__).resolve().parents[1] / "oddstudio"
+        hits = [str(f.relative_to(api)) for f in api.rglob("*.py")
+                if any(h in f.read_text(encoding="utf-8", errors="ignore") for h in ("chatgpt.com", "labs.google", "grok.com"))]
+        self.assertEqual(hits, [])
+
+
 class ImmutabilityTests(unittest.TestCase):
     """Section 6a checks 3 to 8 on SQLite, in raw SQL (checks 1 and 2 arrive with the snapshots table in M4b)."""
     setUp, tearDown = ApiTests.setUp, ApiTests.tearDown

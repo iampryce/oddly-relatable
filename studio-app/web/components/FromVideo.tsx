@@ -15,7 +15,7 @@ export function Crumbs({project}: {project?: {id: number; title: string}}) {
 }
 
 // Copies the stored text exactly (character for character). When the browser blocks copying, the text is shown to copy by hand.
-export function CopyButton({text, label, primary}: {text: string; label: string; primary?: boolean}) {
+export function CopyButton({text, label, primary, big}: {text: string; label: string; primary?: boolean; big?: boolean}) {
   const [done, setDone] = useState(false);
   const [manual, setManual] = useState(false);
   const copy = async () => {
@@ -23,7 +23,7 @@ export function CopyButton({text, label, primary}: {text: string; label: string;
     else setManual(true);
   };
   return <>
-    <button className={`btn sm${primary ? ' primary' : ''}`} disabled={!text} onClick={copy}>{done ? 'Copied' : label}</button>
+    <button className={`btn${big ? ' big' : ' sm'}${primary ? ' primary' : ''}`} disabled={!text} onClick={copy}>{done ? 'Copied' : label}</button>
     {manual ? <CopyFallback text={text} label={label.toLowerCase()} onClose={() => setManual(false)} /> : null}
   </>;
 }

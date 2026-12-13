@@ -9,7 +9,8 @@ import {useAction, useApi} from '@/lib/hooks';
 import {useProject} from '@/components/ProjectFrame';
 import {ErrorBox} from '@/components/ui';
 import {CopyButton, Crumbs, FileSlot, FlagList, Text} from '@/components/FromVideo';
-import {FIELD_LABEL, Shot, Texts, actingFields, correctionMessage, shotLockText, styleLockFor, historyValue, nextAction, pad2, projectHref, refsHref, shotHref, statusTone, timeText} from '@/lib/fromVideo';
+import {ProviderLinks} from '@/components/Providers';
+import {FIELD_LABEL, Shot, Texts, actingFields, correctionMessage, shotLockText, styleLockFor, historyValue, mainPrompt, mainQuickAction, nextAction, nextShotLink, pad2, projectHref, referencesZipHref, referencesZipNote, refsHref, shotHref, statusTone, timeText} from '@/lib/fromVideo';
 
 export default function FromVideoShot() {
   const {id, n} = useParams<{id: string; n: string}>();
@@ -35,13 +36,15 @@ export default function FromVideoShot() {
   const missing = (s.references || []).filter(r => !r.ref?.picture);
   const lockText = shotLockText(styleLockFor(texts.data, lock.data?.text || ''), s.references || []);
   const acting = actingFields(s);
+  // P2 quick actions: one big Copy prompt (the stored text, unchanged), Download references (one zip), Next shot
+  const prompt = mainPrompt(s), main = mainQuickAction(s), nextShot = nextShotLink(Number(id), s);
+  const zip = s.references_zip, zipNote = referencesZipNote(zip);
 
   return <>
     <Crumbs project={p} />
     <div className="spread"><h1 style={{margin: 0}}>Shot {pad2(s.number)} <span className="muted" style={{fontWeight: 400, fontSize: 18}}>of {s.of}</span></h1>
       <span className="row">
         {s.prev ? <Link className="btn sm" href={shotHref(Number(id), s.prev)}>← Shot {pad2(s.prev)}</Link> : null}
-        {s.next ? <Link className="btn sm" href={shotHref(Number(id), s.next)}>Shot {pad2(s.next)} →</Link> : null}
       </span></div>
     <p className="sub">{timeText(s)} · <span className={`ep-status ${statusTone(s.status)}`}>{s.status_text}</span></p>
     <ErrorBox error={act.error} />
@@ -50,12 +53,25 @@ export default function FromVideoShot() {
       <ul style={{margin: '4px 0 0', paddingLeft: 18}}>{s.prefix_warnings.map(w => <li key={w}>{w}</li>)}</ul>
       <div className="muted" style={{marginTop: 4}}>A warning only: the prompt is copied exactly as ChatGPT wrote it. Ask ChatGPT for a corrected prompt if it matters.</div></div> : null}
     <div className="stack">
+      <section className="card stack" aria-label="This shot in one click">
+        <div className="quick-row">
+          <CopyButton text={prompt.text} label={prompt.label} primary={main === 'copy'} big />
+          {!s.archived && zip?.files.length
+            ? <a className="btn" href={referencesZipHref(Number(id), s.number)} download>Download references · Free</a>
+            : <button className="btn" disabled>No reference pictures yet</button>}
+          <Link className={`btn${main === 'next' ? ' primary' : ''}`} href={nextShot.href}>{nextShot.label}</Link>
+        </div>
+        <p className="small muted" style={{margin: 0}}>
+          Copy prompt copies the {prompt.which} prompt exactly as ChatGPT wrote it. The zip has each character&apos;s picture and the set, named by name.
+          {zipNote ? <> <span style={{color: 'var(--warn)'}}>{zipNote}</span></> : null}</p>
+        <div className="small row" style={{alignItems: 'center'}}><span className="muted">Open:</span><ProviderLinks small /></div>
+      </section>
       <section className="card stack" aria-label="What ChatGPT wrote">
         <h2 style={{margin: 0}}>What ChatGPT wrote</h2>
         <div className="small"><b>Who speaks:</b> {s.speaker || <span className="muted">not given</span>}</div>
         <div className="stack"><div className="spread"><b>Spoken line</b><CopyButton text={s.line} label="Copy line" /></div><Text text={s.line} /></div>
-        <div className="stack"><div className="spread"><b>Image prompt</b><CopyButton text={s.image_prompt} label="Copy image prompt" primary={next === 'image'} /></div><Text text={s.image_prompt} /></div>
-        <div className="stack"><div className="spread"><b>Video prompt</b><CopyButton text={s.video_prompt} label="Copy video prompt" primary={next === 'clip'} /></div><Text text={s.video_prompt} /></div>
+        <div className="stack"><div className="spread"><b>Image prompt</b><CopyButton text={s.image_prompt} label="Copy image prompt" /></div><Text text={s.image_prompt} /></div>
+        <div className="stack"><div className="spread"><b>Video prompt</b><CopyButton text={s.video_prompt} label="Copy video prompt" /></div><Text text={s.video_prompt} /></div>
         {Object.keys(s.extra || {}).length ? <div className="small stack"><b>Other details</b>
           {Object.entries(s.extra).map(([k, v]) => <div key={k} style={{overflowWrap: 'anywhere', whiteSpace: 'pre-wrap'}}><span className="muted">{k}:</span> {v}</div>)}</div> : null}
         <details className="acting" aria-label="Acting">
@@ -101,8 +117,6 @@ export default function FromVideoShot() {
           <button className={`btn${next === 'review' ? ' primary' : ''}`} disabled={!s.clip || s.status === 'approved' || !!act.busy} onClick={() => post('looks-good')}>
             {s.status === 'approved' ? '✓ Approved' : 'Looks good'}</button>
           <button className="btn" disabled={s.status === 'redo' || !!act.busy} onClick={() => post('redo')}>Redo</button>
-          {next === 'next' && s.next ? <Link className="btn primary" href={shotHref(Number(id), s.next)}>Continue to shot {pad2(s.next)}</Link> : null}
-          {next === 'next' && !s.next ? <Link className="btn primary" href={projectHref(Number(id))}>Continue to the shot list</Link> : null}
         </div>
         <p className="small muted" style={{margin: 0}}>{s.clip ? 'Looks good approves this shot. Only your click does that.' : 'Looks good is available once the clip is added.'}</p>
       </section>

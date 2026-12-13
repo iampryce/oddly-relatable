@@ -35,11 +35,13 @@ Nothing is deleted: archive only, and a replaced file stays stored (files_histor
 from __future__ import annotations
 
 import hashlib
+import io
 import re
 import tempfile
+import zipfile
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session, object_session
 
@@ -653,7 +655,63 @@ def get_shot(pid: int, n: int, db: Session = Depends(get_db)):
     out["of"] = len(numbers)
     out["prefix_warnings"] = F.prefix_warnings(s.image_prompt or "", s.video_prompt or "", prefix_rows(db, "image_prefix")[0].text,
                                                prefix_rows(db, "video_prefix")[0].text)
+    plan = _zip_plan(db, s, by_name)
+    out["references_zip"] = {**plan, "files": [{k: v for k, v in f.items() if k != "key"} for f in plan["files"]]}
     return out
+
+
+# ---------------------------------------------------------------- P2: Download references (one zip per shot; free, read-only)
+ZIP_UNSAFE = re.compile(r'[/\\:*?"<>|\x00-\x1f]')
+
+
+def _zip_plan(db: Session, s: FromVideoShot, by_name: dict) -> dict:
+    """What "Download references" gives for one shot: for each character or set the shot names, in the shot's order, the
+    picture of the library version this project uses. File names: "1 Kay.png", "3 Set - Flat living room.png" (the number is
+    the place in the shot's list, so two names never clash; characters a file name cannot hold become "-"). A reference
+    without a picture is left out and listed as missing; a draft version goes in and is listed. Only these pictures: never
+    reference video, reference audio, contact sheets or angle pictures."""
+    files, missing, drafts = [], [], []
+    for i, name in enumerate(s.refs or [], 1):
+        r = by_name.get(name.strip().lower())
+        v = L.version_of(db, r) if r is not None else None
+        pic = v.picture if v is not None else None
+        if not pic or not pic.get("key"):
+            missing.append(name)
+            continue
+        ext = Path(pic["key"]).suffix.lower()
+        ext = ext if re.fullmatch(r"\.[a-z0-9]{1,5}", ext) else ".png"
+        label = f"Set - {r.name}" if r.kind == "set" else r.name
+        draft = v.status != "locked"
+        if draft:
+            drafts.append(r.name)
+        files.append({"file": f"{i} {ZIP_UNSAFE.sub('-', label).strip() or 'reference'}{ext}", "name": r.name, "kind": r.kind,
+                      "draft": draft, "key": pic["key"]})
+    return {"files": files, "missing": missing, "drafts": drafts}
+
+
+@router.get("/projects/{pid}/shots/{n}/references.zip")
+def references_zip(pid: int, n: int, db: Session = Depends(get_db)):
+    """The shot's reference pictures as one zip, read from the studio's own storage. Read-only: nothing in the project
+    changes and nothing is stored; no outside service is called."""
+    _project(db, pid)
+    s = db.query(FromVideoShot).filter_by(project_id=pid, number=n).first()
+    if s is None or s.archived_at is not None:
+        raise HTTPException(404, f"There is no shot {n} in this list.")
+    plan = _zip_plan(db, s, {r.name.strip().lower(): r for r in _active_refs(db, pid)})
+    if not plan["files"]:
+        raise HTTPException(404, f"Shot {n} has no reference pictures yet. Add them on Characters.")
+    st, buf = storage(), io.BytesIO()
+    with tempfile.TemporaryDirectory() as td, zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
+        for i, f in enumerate(plan["files"]):
+            src = st.local_path(f["key"])
+            if src is None or not src.exists():
+                try:
+                    src = st.get_to_file(f["key"], Path(td) / f"{i}")
+                except Exception:  # noqa: BLE001
+                    raise HTTPException(409, f"The picture of {f['name']} is missing from storage. Add it again on Characters.")
+            z.write(src, f["file"])
+    return Response(buf.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="shot-{n:02d}-references.zip"'})
 
 
 @router.put("/projects/{pid}/shots/{n}/{what}")
