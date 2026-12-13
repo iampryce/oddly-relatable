@@ -147,6 +147,12 @@ back. The stale `handoff-AP74` ignore lines are gone; one-line comments that nam
 Fast API suite after the clean-up: the 3 known failures on main (`test_video1_pixels`, `test_blender_director`,
 `test_episode_sets`) plus the timing-flaky `test_gpu` cap test (passes alone and in serial runs).
 
+**Production dashboard plan (2026-12-13, plan only, nothing built):** `docs/production-dashboard-plan.md`, from the owner's
+private brief (`docs/inbox/`, not committed). Maps the brief's 14 menu items onto the project menu, migrations 0030 to 0037,
+acceptance criteria per screen (Flow and Grok are manual copy and upload), milestones M4 to M10, 15 flags and 6 questions.
+No local speech-to-text model exists offline (checked; nothing downloaded), so transcripts are pasted for now. Step 2 waits
+for the owner's reply.
+
 **Waiting on the owner:** review of the `m3-*` and `fo-*` screenshots before milestone 4 (Scenes, local) and before any deploy;
 the open question whether the acting bible should be one for every project (it is per project now; the table allows both);
 the Pixabay licence link for the AtlasAudio "Inspirational" track; the first real ChatGPT answers for the From video
