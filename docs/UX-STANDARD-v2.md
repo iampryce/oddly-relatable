@@ -1,6 +1,7 @@
-# UX standard v2 (proposal, 2026-12-13): not yet approved
+# UX standard v2 (2026-12-13)
 
-v1 (`docs/UX-STANDARD.md`, owner, 2026-12-01) stays as it is and is still the rule until the owner approves this version.
+The owner's reply of 2026-12-13: use v2 for every screen from now on. v1 (`docs/UX-STANDARD.md`, owner, 2026-12-01) stays in the
+repo, untouched.
 v2 merges v1 with the owner's Flow-style requirements (2026-12-09). The only real conflict was the menu; the rest fits together.
 
 ## What was merged

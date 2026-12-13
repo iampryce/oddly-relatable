@@ -120,12 +120,22 @@ video. The owner pastes the whole answer once per batch, and the dashboard does 
   The owner's first real ChatGPT answers (the fresh will-reading analysis) go in `tests/fixtures/voiced/` when he has them.
 - **Note:** a `references/` folder is git-ignored repo-wide (`.gitignore` line 13), hence the `/refs` path.
 
-**Waiting on the owner:** the Pixabay licence link for the AtlasAudio "Inspirational" track (upload it in Music);
-running the flow with a new ChatGPT story; review of the screenshots in `docs/mockups/` (`fv-*` From video, `flow-*` the
-Flow-style proposal) before any deploy or build; approval of `docs/UX-STANDARD-v2.md` (two-level menu; v1 still rules) and of
-milestone 1 in `docs/dashboard-flow-style-plan.md`; the first real ChatGPT answers for the From video fixtures. Clean-up
-(`docs/cleanup-audit-2026-12-13.md`): groups 1, 3 (docs only), 5 and 6 moved to `_to_delete/` (nothing deleted); still waiting
-on the group 4 list, the agent worktrees, `motion/`, and `api/oddstudio/blender_director/` (still imported, so not moved).
+**Flow-style dashboard (2026-12-13):** the owner chose `docs/UX-STANDARD-v2.md` for every screen (v1 kept, untouched) and the
+plan `docs/dashboard-flow-style-plan.md`. Milestone 1 is built: every page of a From video shot list sits in a project frame
+(`components/ProjectFrame.tsx`, `[id]/layout.tsx`) with a left menu (Shot list, References, Archived), the page in the middle
+and a chat on the right where ChatGPT's answer is pasted (Read it · Free). A new page `[id]/archived` holds the archived
+shots and references. On a phone: bottom tabs and a chat box. No backend or data change. Typecheck and 163 web tests pass;
+screenshots in `docs/mockups/m1-*.png` (static render, SAMPLE DATA). Scenes will export on this computer (Free); character
+voices may come from the owner's recordings or the voice library.
+
+**Waiting on the owner:** review of the milestone 1 screenshots before milestone 2 (media views) starts and before any deploy;
+the Pixabay licence link for the AtlasAudio "Inspirational" track; the first real ChatGPT answers for the From video
+fixtures; the `motion/` decision; the "Yeah." caption decision for the v6 film (stopped until then).
+Clean-up (`docs/cleanup-audit-2026-12-13.md`): groups 1, 3 (docs only), 4, 5 and 6 are in `_to_delete/` (here, and in the old
+checkout's `studio-work/_to_delete/`); nothing deleted. Kept by the owner: `api/oddstudio/blender_director/` (imported) and the
+two loose MP4s at the old checkout's top level. Four agent worktrees were removed (branches kept); the `/private/tmp`
+worktree `wt-29dc118` was kept because it has 2 untracked files. `docs/studios.md` line 80 still says the poc-/spike-/phase0
+folders were "deliberately NOT moved"; they are now in `_to_delete/studio-work/`.
 
 **Next:** Phase 6 publishing (YouTube Private first), the OpenAI API story button (cost shown first), cutout_ai style.
 From video: a later milestone adds price-shown Generate buttons (picture and clip, through the engine layer's spend guard)

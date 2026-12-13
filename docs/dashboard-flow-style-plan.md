@@ -62,7 +62,7 @@ uses the same project frame. Only the sections differ (for example, an Explainer
 
 ## Build order (small milestones; each one gets screenshots, then the owner's go)
 
-1. **Frame only.** Add `ProjectFrame` around the From video project with the Shot list and Archived items. Move the paste box
+1. **Frame only.** *(Built 2026-12-13 on local main; screenshots `docs/mockups/m1-*.png` wait for the owner's review.)* Add `ProjectFrame` around the From video project with the Shot list and Archived items. Move the paste box
    into the chat panel. No new data or backend. Add the phone bottom bar.
 2. **Media views.** All media, Images, Clips and Uploads as tiles from the existing shot files. Read-only, no backend.
 3. **Characters.** Turn references into characters: a "Locked" flag, a full-body picture and an optional voice file.
