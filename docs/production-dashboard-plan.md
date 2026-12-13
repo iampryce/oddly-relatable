@@ -102,13 +102,15 @@ its own screenshots and the owner's go:
 | M8 Review | Six statuses, checklist, compare clip attempts | 0038 |
 | M9 Batches | Batch size (default 8) and "Release batch N" | 0039 |
 | M10 Export | Export files and a zip of approved clips | 0040 |
+| P2 Shot card quick actions (small, free) | One big Copy prompt button, Download references (one zip per shot) and Next shot | none |
 | P1 Providers panel (small, free) | Three plain Open buttons (ChatGPT, Google Flow, Grok) in Settings and on the shot card; each opens the site in a new browser tab | none |
 
 **Dependencies:** M4b starts only after M4a is complete and approved by the owner. M5's waveform and timeline need the
 reference audio and waveform peaks from M4c, so M5 starts after M4c. Before any push or production migration, Gate 0
 (section 10) must be settled.
 
-**P1** depends on nothing and can be built whenever the owner says go. It is not the old plan's "paid provider buttons": it
+**P2** depends on nothing either. If it comes before M4b, M4b logs presses of its Copy prompt button like the other
+Copy buttons. **P1** depends on nothing and can be built whenever the owner says go. It is not the old plan's "paid provider buttons": it
 calls nothing and costs nothing.
 
 The old plan's milestone 4 (local render) is deferred (decision 3). Its milestone 5 (paid provider buttons) stays a
@@ -328,6 +330,86 @@ The tests and local development use **SQLite**. Both support row triggers that r
 - Every exported text comes from the shots' snapshots, verbatim.
 - Making an export changes nothing in the project. No video is rendered and no audio is mixed.
 
+### P2. Shot card quick actions (changed; small, free; added 2026-12-13, not built)
+Follows `docs/UX-STANDARD-v2.md`:
+- one plain status and one main button (rule 3);
+- "Free" on the button (rule 5);
+- the same buttons in every studio (rule 9);
+- phone-friendly (rule 10).
+
+Three buttons sit in one row at the top of the shot card, above "What ChatGPT wrote".
+
+**1. Copy prompt** (the big, main button):
+- It copies the prompt the shot needs next. That is the image prompt until the shot has a picture, then the video prompt.
+  The label says which: "Copy prompt (image)" or "Copy prompt (video)".
+- The clipboard gets the prompt exactly as stored, byte for byte: nothing trimmed, added, prepended or reworded; line
+  breaks and quotes kept; no style lock or prefix inserted.
+- The small "Copy image prompt" and "Copy video prompt" buttons beside each text stay, for copying the other one.
+- When the prompt it would copy is empty, the button is disabled and says "No image prompt yet" (or video).
+- After a press it shows "Copied" for 2 seconds.
+
+**2. Download references · Free:**
+- It gives one zip for the shot, `shot-03-references.zip`.
+- What goes in: each character in the shot's references gets its full-body character picture, and each set gets its set
+  picture. Both come from the library version this project uses ("Uses version N" on Characters).
+- File names are by name, in the shot's order: `1 Kay.png`, `2 Rob.png`, `3 Set - Flat living room.png`. The original
+  file extension is kept, and characters a file name cannot hold (`/ \ : * ? " < > |`) become `-`.
+- The files are the stored bytes, unchanged.
+- Angle pictures are not included.
+- Reference video, reference audio and contact sheets are never included: they are TEST-ONLY and analysis only (rule 5 of
+  this plan).
+- A reference with no picture is left out. Before the download, the button's note names it: "Kitchen has no picture
+  yet: it is not in the zip". When nothing has a picture, the button is disabled ("No reference pictures yet").
+- A version that is still a draft goes in, and the note says so: "Rob is a draft, not locked".
+- How it works: the server builds the zip from its own storage. It reads files only: no network call, no paid call, no
+  change to the project, and nothing is stored.
+
+**3. Next shot →:**
+- It opens the next shot that is not archived.
+- On the last shot it says "Back to the shot list".
+- It stays a normal button. When the shot needs nothing more (approved), it becomes the main button instead of Copy
+  prompt, so there is still one main button.
+- The small "← Shot 02" link stays at the top.
+
+**Upload-back stays one step per shot:**
+- The Picture and Clip slots stay on each shot card, one upload per step.
+- There is no upload of many shots at once, and an upload never goes to a different shot than the open card.
+
+**On a phone:** Copy prompt is full width at the top of the card. Download references and Next shot share the row under it.
+
+Acceptance criteria:
+- Copy prompt on a shot without a picture copies the image prompt, exactly as stored. After a picture is added, it copies
+  the video prompt, exactly as stored. (Pasting into Flow or Grok is manual.)
+- No screen or route changes a prompt to make it copyable.
+- Download references gives one zip containing exactly the shot's references that have a picture, named and ordered as
+  above, each with the same bytes as the stored file.
+- The zip never contains reference video, reference audio, contact sheets or angle pictures.
+- Downloading changes nothing in the project, and the button says "Free".
+- Next shot opens the following non-archived shot. On the last shot it goes back to the shot list.
+- The Picture and Clip uploads work one step at a time, on the open shot only.
+- The card has one main button at a time.
+- The page works on a 390 px phone screen.
+
+Tests (when built):
+- **Web unit, which prompt:** `mainPrompt(shot)` picks the image prompt before the picture and the video prompt after it,
+  and returns the stored string unchanged (equal, whitespace and line breaks included). The labels are "Copy prompt
+  (image)", "Copy prompt (video)", and the disabled "No … prompt yet".
+- **Web unit, Next shot:** `nextShotHref` skips archived shots, and on the last shot goes to the shot list.
+- **Web unit, one main button:** there is exactly one primary button for each step (image, clip, review, done).
+- **API, zip contents:**
+  - the zip route returns `application/zip` with the expected names in order;
+  - each file's sha256 equals the stored file's;
+  - unsafe characters in a name are replaced, and two references with the same name both get in;
+  - a reference without a picture is left out and named in the route's `missing` list;
+  - a draft version goes in and is listed as a draft;
+  - archived references are left out;
+  - an unknown or archived shot gives 404.
+- **API, no TEST-ONLY files:** a project with a reference video and audio uploaded gives a zip without them.
+- **API, read-only:** the project's `updated_at`, shot status and every table's row count are the same before and after a
+  download. The test runs in `--network none` like every test.
+- **Web render:** the three buttons are present, and on 390 px the layout matches the phone rule. There is a mockup
+  screenshot `p2-shot-card` (desktop and phone) for the owner's review.
+
 ### P1. Providers panel (new; small, free; added 2026-12-13, not built)
 Where: a **Providers** panel in Settings, and the same three buttons in one row on the shot card under the prompts (where
 the owner copies). One shared component and one list of links, so both places stay the same.
@@ -378,7 +460,7 @@ Tests (when built):
 ## 9. Not done
 
 - M4a is built and committed locally (not pushed, waiting for the owner's review). M4b, M4c, M5 to M10 and P1 are not
-  built. M4b waits for "M4b go"; P1 waits for the owner's go.
+  built. M4b waits for "M4b go"; P1 and P2 wait for the owner's go.
 - Gate 0: option B chosen; the scratch-database tests (0022 → 0029, and 0029 → 0031 for M4a) passed. Production is not
   touched.
 - No speech-to-text model was downloaded or installed.
