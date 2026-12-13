@@ -3,7 +3,6 @@
 **/.venv
 .git
 studio-work
-handoff-AP74
 studio
 studio-app/web
 **/*.mp4

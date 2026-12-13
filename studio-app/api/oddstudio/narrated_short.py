@@ -1,4 +1,4 @@
-"""Narrated stick-man shorts: the "New short" wizard (owner-approved style guide studio-work/RIVET-STYLE-GUIDE.md, 2026-11-27).
+"""Narrated stick-man shorts: the "New short" wizard (owner-approved style guide RIVET-STYLE-GUIDE.md, 2026-11-27; removed in the 2026-12-13 clean-up).
 
 An episode of kind "narrated_short" (episodes.kind, migration 0017): ONE narrator, 1-2 recurring house characters from
 the cast library acting out each sentence. Its wizard state lives in the settings table (short:<episode id>), like the

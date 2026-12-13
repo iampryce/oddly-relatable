@@ -324,7 +324,7 @@ export function remainingLimits(lock, priorSessions = []) {
 // The watchdog's own defaults are the FULL approved limits. After an earlier session those defaults are too
 // generous, so every limit must be set explicitly and must not exceed what remains. `env` is the set of WD_*
 // settings the operator intends to start the watchdog with. This check runs on the local machine before a
-// session; it cannot force the watchdog on the Pod to use the values (see the open proposal in NEXT_STEPS.md).
+// session; it cannot force the watchdog on the Pod to use the values (the open proposal was in NEXT_STEPS.md, removed in the 2026-12-13 clean-up).
 export function checkSessionSettings(lock, priorSessions = [], env = {}) {
   const r = remainingLimits(lock, priorSessions), problems = [];
   const required = {WD_STOP_SECONDS: String(Math.max(r.watchdogStopSeconds, 0)), WD_NO_NEW_GENERATION_SECONDS: String(Math.max(r.noNewGenerationSeconds, 0)), WD_ESTIMATE_STOP_USD: r.estimateStopUSD};
