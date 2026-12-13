@@ -124,18 +124,21 @@ video. The owner pastes the whole answer once per batch, and the dashboard does 
 plan `docs/dashboard-flow-style-plan.md`. Milestone 1 is built: every page of a From video shot list sits in a project frame
 (`components/ProjectFrame.tsx`, `[id]/layout.tsx`) with a left menu (Shot list, References, Archived), the page in the middle
 and a chat on the right where ChatGPT's answer is pasted (Read it · Free). A new page `[id]/archived` holds the archived
-shots and references. On a phone: bottom tabs and a chat box. No backend or data change. Typecheck and 163 web tests pass;
-screenshots in `docs/mockups/m1-*.png` (static render, SAMPLE DATA). Scenes will export on this computer (Free); character
+shots and references. On a phone: bottom tabs and a chat box. Milestone 2 is built too: All media, Images, Clips and
+Uploads (`components/MediaView.tsx`, `[id]/{media,images,clips,uploads}`), read-only tiles and a newest-first list built
+from the files already on the shots and references; the phone shows them under one Media tab. No backend or data change.
+Typecheck and 164 web tests pass; screenshots in `docs/mockups/m1-*.png` and `m2-*.png` (static render, SAMPLE DATA). Scenes will export on this computer (Free); character
 voices may come from the owner's recordings or the voice library.
 
-**Waiting on the owner:** review of the milestone 1 screenshots before milestone 2 (media views) starts and before any deploy;
+**Waiting on the owner:** review of the milestone 2 screenshots before milestone 3 (Characters: lock, full body, voice)
+starts and before any deploy; Keep or Move for the `_to_delete/` items reported on 2026-12-13;
 the Pixabay licence link for the AtlasAudio "Inspirational" track; the first real ChatGPT answers for the From video
 fixtures; the `motion/` decision; the "Yeah." caption decision for the v6 film (stopped until then).
 Clean-up (`docs/cleanup-audit-2026-12-13.md`): groups 1, 3 (docs only), 4, 5 and 6 are in `_to_delete/` (here, and in the old
 checkout's `studio-work/_to_delete/`); nothing deleted. Kept by the owner: `api/oddstudio/blender_director/` (imported) and the
-two loose MP4s at the old checkout's top level. Four agent worktrees were removed (branches kept); the `/private/tmp`
-worktree `wt-29dc118` was kept because it has 2 untracked files. `docs/studios.md` line 80 still says the poc-/spike-/phase0
-folders were "deliberately NOT moved"; they are now in `_to_delete/studio-work/`.
+two loose MP4s at the old checkout's top level. All five agent worktrees were removed (branches kept). Nothing in code,
+configs, Dockerfiles or tests loads from `_to_delete/`; code comments still cite `docs/GPU-INFRASTRUCTURE.md` (now in
+`_to_delete/studio-app/docs/`), and `.gitignore` / `Dockerfile.dockerignore` still name `handoff-AP74`.
 
 **Next:** Phase 6 publishing (YouTube Private first), the OpenAI API story button (cost shown first), cutout_ai style.
 From video: a later milestone adds price-shown Generate buttons (picture and clip, through the engine layer's spend guard)

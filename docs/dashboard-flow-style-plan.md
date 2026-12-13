@@ -64,7 +64,7 @@ uses the same project frame. Only the sections differ (for example, an Explainer
 
 1. **Frame only.** *(Built 2026-12-13 on local main; screenshots `docs/mockups/m1-*.png` wait for the owner's review.)* Add `ProjectFrame` around the From video project with the Shot list and Archived items. Move the paste box
    into the chat panel. No new data or backend. Add the phone bottom bar.
-2. **Media views.** All media, Images, Clips and Uploads as tiles from the existing shot files. Read-only, no backend.
+2. **Media views.** *(Built 2026-12-13 on local main; screenshots `docs/mockups/m2-*.png` wait for the owner's review.)* All media, Images, Clips and Uploads as tiles from the existing shot files. Read-only, no backend.
 3. **Characters.** Turn references into characters: a "Locked" flag, a full-body picture and an optional voice file.
    This needs a small migration; the voice is an uploaded file only, with no TTS call.
 4. **Scenes, local.** Clip order, captions with the current word highlighted, end card, music and per-platform export, all
