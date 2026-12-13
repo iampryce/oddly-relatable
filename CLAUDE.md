@@ -121,7 +121,8 @@ video. The owner pastes the whole answer once per batch, and the dashboard does 
 
 **Waiting on the owner:** the Pixabay licence link for the AtlasAudio "Inspirational" track (upload it in Music);
 running the flow with a new ChatGPT story; review of the From video screenshots before any deploy; the first real ChatGPT
-answers for the From video fixtures.
+answers for the From video fixtures; the Keep / Move decisions in `docs/cleanup-audit-2026-12-13.md` (read-only audit, nothing moved); the Flow-style
+dashboard requirements doc (9 Dec), which is not in the repo or on this Mac: the Flow-style plan and mockups wait for it.
 
 **Next:** Phase 6 publishing (YouTube Private first), the OpenAI API story button (cost shown first), cutout_ai style.
 From video: a later milestone adds price-shown Generate buttons (picture and clip, through the engine layer's spend guard)
