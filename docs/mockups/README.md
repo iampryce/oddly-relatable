@@ -1,0 +1,19 @@
+# Mockups (SAMPLE DATA, for the owner's review)
+
+Every picture here shows **sample data** (`render/fixtures.mjs`, hand-made) and carries a purple "SAMPLE DATA" banner.
+They are not screenshots of the live app, and nothing was deployed.
+
+- `fv-*.png`: today's From video screens (the real page code, rendered with sample data). `*-mobile` is a phone (390 px wide).
+- `flow-*.png`: the Flow-style **proposal** (`docs/dashboard-flow-style-plan.md`). Its frame and sections are prototypes in
+  `render/flow/`, built from the app's real components and CSS. Prices on them are sample prices.
+
+## How they are made (offline; no Next.js build)
+
+`next build` cannot run in a Linux container on this Mac without downloading swc, so the pages are rendered statically:
+
+1. `render/build.mjs` runs in `node:22-trixie-slim` with `--network none`. It transpiles the real TSX with TypeScript and
+   swaps `next/link`, `next/navigation` and `@/lib/hooks` for `render/stubs/` (`useApi` answers from the fixtures). It then
+   renders each page in `render/pages.mjs` with `react-dom/server`, with `app/globals.css` and `render/mockup.css` inlined.
+2. `render/shoot.sh` screenshots the HTML with headless Chromium in `zenika/alpine-chrome:124` with `--network none`.
+
+Only the first paint is shown: there are no clicks, open menus or effects.

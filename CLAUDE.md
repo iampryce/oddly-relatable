@@ -32,7 +32,7 @@ Updated 2026-11-28. Longer detail lives in the docs linked in section 5; this fi
 - `docs/RIVET-STYLE-GUIDE.md` and `studio-app/api/oddstudio/house_style.py` still describe the old look; update
   them to this style (not done yet).
 
-## 4. Current status (updated 2026-11-29, night)
+## 4. Current status (updated 2026-12-13)
 **Live on main / production:** engine layer (`studio-app/api/oddstudio/engines.py`, `engine_adapters.py`): one interface,
 capability data, spend guard (estimate first, per-run ceiling ODD_ENGINE_RUN_CEILING_USD $10, daily ODD_ENGINE_DAILY_CEILING_USD
 $20, approve flag), JSONL generation records. Adapters: WaveSpeed Seedance 2.0 reference-to-video (terms unknown: off until
@@ -114,15 +114,18 @@ video. The owner pastes the whole answer once per batch, and the dashboard does 
 - **Tests:** `tests/test_from_video.py` on HAND-MADE `tests/fixtures/voiced/sample-*.txt`, and `web/lib/fromVideo.test.ts`.
   On the Mac, offline in Docker (`or-ci-replica:local`, about 6.5 min), the full fast API suite passes except
   `test_video1_pixels`, `test_blender_director` and `test_episode_sets`. Those three also fail on untouched main 92d6242 in
-  that image. All 160 web tests and the typecheck pass. `next build` and screenshots cannot run offline: this Intel Mac has
-  only the macOS Next compiler (`swc-darwin-x64`), and the Linux one would need a download.
+  that image. All 160 web tests and the typecheck pass. `next build` cannot run offline: this Intel Mac has only the macOS
+  Next compiler (`swc-darwin-x64`), and the Linux one would need a download. Screenshots therefore use a static render
+  (`docs/mockups/README.md`): the real pages with SAMPLE DATA, transpiled and rendered in Docker, shot with headless Chromium.
   The owner's first real ChatGPT answers (the fresh will-reading analysis) go in `tests/fixtures/voiced/` when he has them.
 - **Note:** a `references/` folder is git-ignored repo-wide (`.gitignore` line 13), hence the `/refs` path.
 
 **Waiting on the owner:** the Pixabay licence link for the AtlasAudio "Inspirational" track (upload it in Music);
-running the flow with a new ChatGPT story; review of the From video screenshots before any deploy; the first real ChatGPT
-answers for the From video fixtures; the Keep / Move decisions in `docs/cleanup-audit-2026-12-13.md` (read-only audit, nothing moved); the Flow-style
-dashboard requirements doc (9 Dec), which is not in the repo or on this Mac: the Flow-style plan and mockups wait for it.
+running the flow with a new ChatGPT story; review of the screenshots in `docs/mockups/` (`fv-*` From video, `flow-*` the
+Flow-style proposal) before any deploy or build; approval of `docs/UX-STANDARD-v2.md` (two-level menu; v1 still rules) and of
+milestone 1 in `docs/dashboard-flow-style-plan.md`; the first real ChatGPT answers for the From video fixtures. Clean-up
+(`docs/cleanup-audit-2026-12-13.md`): groups 1, 3 (docs only), 5 and 6 moved to `_to_delete/` (nothing deleted); still waiting
+on the group 4 list, the agent worktrees, `motion/`, and `api/oddstudio/blender_director/` (still imported, so not moved).
 
 **Next:** Phase 6 publishing (YouTube Private first), the OpenAI API story button (cost shown first), cutout_ai style.
 From video: a later milestone adds price-shown Generate buttons (picture and clip, through the engine layer's spend guard)
