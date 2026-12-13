@@ -161,7 +161,10 @@ AI shots branch holds 0023 to 0026, `push-app` has a second "0022"; options A an
 **Do not start M4a until the owner writes "M4a go".** A paused, uncommitted M4a start is kept in `git stash` ("M4a work in
 progress"), not applied.
 
-**Waiting on the owner:** "M4a go"; the Gate 0 choice (A or B) and the production `alembic_version` check; review of the `m3-*` and `fo-*` screenshots before any deploy;
+**Gate 0 (2026-12-13):** owner chose option B (From video migrations stay 0027 to 0029 on 0022; nothing renumbered).
+Scratch PostgreSQL 16 test PASSED: one head, 0022 → 0027 → 0028 → 0029 and back, schema identical to 0022 after the downgrade.
+**Waiting on the owner:** "M4a go" (after the screenshot review); the production `alembic_version` check (should be 0022;
+`ai_shot_runs` and `ai_shot_steps` present, `publish_packs` and `publish_posts` absent); review of the `m3-*` and `fo-*` screenshots before any deploy;
 the Pixabay licence link for the AtlasAudio "Inspirational" track; the first real ChatGPT answers for the From video
 fixtures (the `sample-*` files are hand-made); the `motion/` decision; the "Yeah." caption decision for the v6 film (stopped
 until then); E-21; the security recovery before any push.

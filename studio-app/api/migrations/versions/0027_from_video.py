@@ -3,8 +3,9 @@
 Revision ID: 0027
 Revises: 0022
 Additive: four new tables. Nothing existing changes.
-Numbered 0027 because the unmerged branch feat/ai-shots-dashboard holds 0023-0026: when that branch merges, set
-down_revision here to "0026" (tests/test_migrations.py fails on two heads).
+Chains on 0022 (owner decision 2026-12-13, Gate 0 option B). The numbers 0023-0026 are left free on purpose: the
+unmerged branch feat/ai-shots-dashboard uses them. If that branch ever merges, its migrations must be renumbered after the
+newest migration at that time (tests/test_migrations.py fails on two heads); this file does not change.
 """
 from alembic import op
 import sqlalchemy as sa

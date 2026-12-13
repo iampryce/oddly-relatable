@@ -329,6 +329,41 @@ The tests and local development use **SQLite**. Both support row triggers that r
 Read-only analysis, 2026-12-13. Nothing was run against any database, no migration was changed, and nothing was marked as
 applied (`alembic stamp`) or skipped.
 
+**Owner decision (2026-12-13): Option B.** The From video migrations stay numbered 0027, 0028 and 0029, chained on 0022.
+Nothing is renumbered. 0027's docstring now says so: it chains on 0022, the numbers 0023 to 0026 are left free on purpose,
+and if feat/ai-shots-dashboard ever merges, its migrations are renumbered after the newest migration at that time. Only that
+docstring changed; no code. The paused M4a work stays in `git stash` as it is.
+
+**Production check, for the owner to run (read-only):**
+- `SELECT version_num FROM alembic_version;` returns exactly one row: `0022`.
+- The tables `ai_shot_runs` and `ai_shot_steps` exist (made by `0022_ai_shots`).
+- The tables `publish_packs` and `publish_posts` do not exist (they belong to `0022_publish_packs` on the `push-app` branch).
+
+**The push-app branch:** it has its own `0022_publish_packs`, revising 0021, with the same revision id "0022" as main's
+`0022_ai_shots`. It can never merge as it is: its migration must first get a new id after the newest migration on main,
+with its down_revision set to that migration.
+
+**Scratch-database test, run 2026-12-13: PASS.** Throwaway PostgreSQL 16.16 (local image `postgres:16-alpine`, nothing
+downloaded), `--network none`, data in memory, reached over a unix socket from the app's CI image (`or-ci-replica:local`,
+also `--network none`). Script and log: kept outside the repo (scratchpad `gate0/`). Results:
+- Migration heads in the code: **1** (`0029`) before, after the upgrade and after the downgrade; branch points: none.
+- `alembic upgrade 0022`: 26 tables (with `alembic_version`). `ai_shot_runs` and `ai_shot_steps` present; `publish_packs`
+  and `publish_posts` absent.
+- One sample row was inserted into each of 24 tables. One table, `character_assets`, refused the plain sample row
+  (IntegrityError: it needs a real parent row), so it was skipped.
+- Upgrade one step at a time: 0022 → 0027 → 0028 → 0029. `alembic_version` had exactly one row after every step. No
+  stamp, no skipped revision.
+- History chain: 0001 → … → 0022 → 0027 → 0028 → 0029 (as expected).
+- At 0029: 30 tables, exactly the 30 in the models; no column differences. Added: `from_video_projects`,
+  `from_video_shots`, `from_video_refs`, `from_video_pastes`, `from_video_texts`. The sample rows were unchanged.
+- Downgrade one step at a time: 0029 → 0028 → 0027 → 0022. The schema was identical to the 0022 schema (tables, columns,
+  types, defaults, primary keys, indexes, unique constraints, foreign keys, sequences, custom types, triggers). Tables
+  left over: none. The sample rows were unchanged.
+- The container was removed afterwards (`docker rm -f -v gate0-pg`); nothing else was removed.
+
+Not covered: production's real data and schema (needs the owner's check and, ideally, a schema-only dump), and 0030 and
+0031 (they are not committed; they will get the same test, triggers included, when M4a is built).
+
 ### a. Every migration, with its parent
 
 | Revision | File | down_revision | local main | origin/main | feat/ai-shots-dashboard |
@@ -372,7 +407,7 @@ What 0023 to 0026 hold on feat/ai-shots-dashboard (all additive, all about "AI s
 The branch is 15 commits ahead of main and 34 behind (merge base 3785539). Its commits include AI shots M1 to M5 (paid
 calls through the engine layer, engines off) and decision documents E-21 to E-24 marked PROPOSED.
 
-### d. Options
+### d. Options (the owner chose B)
 
 **Option A: merge feat/ai-shots-dashboard (0023 to 0026) first, then set 0027's down_revision to "0026".**
 - Chain: 0022 → 0023 → 0024 → 0025 → 0026 → 0027 → 0028 → 0029.
