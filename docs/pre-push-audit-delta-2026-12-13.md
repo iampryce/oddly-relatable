@@ -7,8 +7,9 @@ pushed, pulled, fetched or deployed while writing it. `origin/main` is the local
 - `origin/main`: `3785539` (unchanged since the first audit)
 - `main` before this file and the docs commit that carries it: `637fe6c`
 - **12 commits since `dcd31cd`**, 68 files, +4861 / −82 lines.
-- **53 local commits in all are not on origin/main**, so a push would send all 53: the 40 of the first audit, `dcd31cd`
-  itself, these 12, and the docs commit that adds this file (plan, CLAUDE.md and this audit; Markdown only).
+- **54 local commits in all are not on origin/main**, so a push would send all 54: the 40 of the first audit, `dcd31cd`
+  itself, these 12, and `6cdea52`, the docs commit that adds this file (plan, CLAUDE.md and this audit; Markdown only),
+  plus the one-line commit that corrects this count.
 
 ## Result
 
