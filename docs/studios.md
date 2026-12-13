@@ -73,11 +73,13 @@ studio-work/
     cast/      (empty until the new stickman reference is saved)
     sets/      (the Episode 15 painted sets; do they suit the new style is open)
     kits/cartoon-short-kit/   (pristine engine)    kits/kit-proof/   (dev engine; web/ is canonical, render scripts)
-  _archive/
-    legacy-ep15-style/{masters, episode-15, stick-cast-ep15}
-    episode-14/  kit-proof-output/  stick-cast-experiments/  gemini-tts-test.wav
-  _to_delete/  (staged for deletion, waiting for the owner's OK; local only)
-  poc-*, spike-*, phase0-b1-example/   (tracked, cited by historical docs; deliberately NOT moved)
+  _archive/    (video1-reference/ only; the rest moved to _to_delete/ on 2026-12-13)
+  _to_delete/  (staged for deletion, waiting for the owner's OK; local only; 2026-12-13 clean-up:
+                legacy-ep15-style, episode-14, kit-proof-output, stick-cast-experiments, gemini-tts-test.wav,
+                episode-couples, refs/wavespeed-history, runway-generations, character-lookdev-v2, reference-pilot,
+                _scratch, first-local-proof)
+  poc-*, spike-*, phase0-b1-example/   (moved 2026-12-13 on the owner's instruction, to the repo's _to_delete/studio-work/;
+                                        still cited by historical docs)
 ```
 
 Each top-level folder has a README. Most of `studio-work` is untracked, so only the kit code, the scenes, the READMEs
