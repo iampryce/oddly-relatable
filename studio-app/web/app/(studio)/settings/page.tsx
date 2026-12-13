@@ -12,6 +12,7 @@ import {stagingSummary} from '@/lib/setStaging';
 import {gpuLine, sessionLine, allInPerClip} from '@/lib/gpuView';
 import {usd} from '@/lib/stickPipeline';
 import {ChannelsPanel} from '@/components/ChannelsPanel';
+import {ProvidersPanel} from '@/components/Providers';
 
 // Capabilities come from the server's provider registry (capabilities.py): which providers exist, what they need,
 // whether they are integrated, configured and VERIFIED by a real worker test. Nothing here is assumed.
@@ -454,10 +455,11 @@ export default function Settings() {
   return (
     <>
       <h1>Settings</h1>
-      <p className="sub">Channels, the WaveSpeed key, the music library and costs. Everything from the older pipelines is under Legacy at the bottom.</p>
+      <p className="sub">Channels, providers, the WaveSpeed key, the music library and costs. Everything from the older pipelines is under Legacy at the bottom.</p>
       {notice && <div className="card"><span className="badge">{notice}</span></div>}
       <div className="stack">
         <ChannelsPanel />
+        <ProvidersPanel />
         <WaveSpeedCard set={!!data.credentials?.wavespeed_api_key?.set} source={data.credentials?.wavespeed_api_key?.source} reload={reload} />
         <MusicCard />
         <CostsCard />
