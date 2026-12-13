@@ -223,6 +223,23 @@ Object.assign(SHOT1, {
   approve_problem: '', made_from_limit: LIMIT,
 });
 
+// M4c sample: the reference pack (TEST ONLY, private). Peaks are made up here for the picture of the waveform.
+const PEAKS = Array.from({length: 18 * 50}, (_, i) => Math.round(Math.abs(Math.sin(i / 7) * Math.sin(i / 53)) * 80 + (i % 50 < 4 ? 0 : 6)));
+const SHEET = (n, a, b) => ({id: n, number: n, start_s: a, end_s: b, file: file(`contact-sheet-0${n}.jpg`, pic(`Contact sheet ${n} · 16 frames`, 'set', 760, 440, 60 + n * 40), 'image/jpeg', 182000)});
+const TRANSCRIPT = 'KAY: Who moved my plant?\nROB: It looked thirsty.\nKAY: It\'s plastic, Rob.\n(Sample transcript, pasted.)';
+export const REFERENCE = {
+  label: 'Test only, private', sheet_label: 'Analysis only: for ChatGPT, never for Flow, WaveSpeed or Grok',
+  cuts_label: 'Analysis only: automatic scene detection with ffmpeg. It can miss a cut or find one that is not there.',
+  video: file('reference.mp4', 'sample-reference.mp4', 'video/mp4', 24800000), duration_s: 18.04, fps: 29.97, width: 1080, height: 1920, aspect: '9:16',
+  audio: file('reference-audio.m4a', 'sample-reference-audio.m4a', 'audio/mp4', 290000), peaks: {per_second: 50, values: PEAKS},
+  sheets: [SHEET(1, 0, 16), SHEET(2, 16, 18.04)],
+  cuts: {threshold: 0.3, times: [3.03, 6.07, 11.2], made_at: T, scenes: [], text: 'Shot-cut list (analysis only: automatic scene detection with ffmpeg, threshold 0.3; it can miss a cut or find one that is not there)\n'
+    + 'Reference video: reference.mp4, 0:18.0 long\n1. 0:00.0 – 0:03.0 (3.0 s)\n2. 0:03.0 – 0:06.1 (3.0 s)\n3. 0:06.1 – 0:11.2 (5.1 s)\n4. 0:11.2 – 0:18.0 (6.8 s)'},
+  transcript: {text: TRANSCRIPT, at: T, source: 'pasted', versions: 2}, replaced: 0,
+};
+const EMPTY_REFERENCE = {label: REFERENCE.label, sheet_label: REFERENCE.sheet_label, cuts_label: REFERENCE.cuts_label, video: null, audio: null,
+  sheets: [], cuts: null, peaks: null, transcript: {text: '', at: null, source: '', versions: 0}};
+
 export const API = {
   '/explainer/shorts': [{id: 7, title: 'Sample: savers vs spenders', status: 'story', updated_at: '2026-12-12T20:00:00Z', created_at: '2026-12-12T19:00:00Z'}],
   '/episodes': [],
@@ -233,6 +250,11 @@ export const API = {
   '/from-video/projects/2': NEW_PROJECT,
   '/from-video/projects/1/shots/3': SHOT3,
   '/from-video/projects/1/shots/1': SHOT1,
+  '/from-video/projects/1/reference': REFERENCE,
+  '/from-video/projects/2/reference': EMPTY_REFERENCE,
+  '/from-video/projects/1/reference/transcript/history': [{text: TRANSCRIPT, source: 'pasted', at: T},
+    {text: 'KAY: Who moved my plant?\nROB: It looked thirsty.\n(Sample, first paste.)', source: 'pasted', at: '2026-12-12T18:00:00Z'}],
+  '/from-video/projects/2/reference/transcript/history': [],
   '/from-video/projects/1/pastes?n=2': [{id: 1, at: '2026-12-12T18:05:00Z', chars: 974, sha256: '', added: [1, 2, 3], updated: [], unchanged: [], flags: 2},
     {id: 2, at: T, chars: 661, sha256: '', added: [4], updated: [2], unchanged: [], flags: 1}],
   '/from-video/projects/2/pastes?n=1': [{id: 1, at: T, chars: 646, sha256: '', added: [], updated: [], unchanged: [], flags: 2}],

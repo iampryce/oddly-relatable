@@ -93,4 +93,11 @@ export const PAGES = [
     ['m4b-shot-approved-mobile', 'M4b: an approved shot, snapshots (phone)', 1, 1, 4200, 390],
   ].map(([name, label, id, n, height, width]) => ({...fv(name, label, `${FV}/[id]/shot/[n]/page.tsx`, `/voiced/from-video/${id}/shot/${n}`,
     {id: String(id), n: String(n)}, height, width), layout: `${FV}/[id]/layout.tsx`})),
+  // M4c (2026-12-13): the Reference page (test only, private).
+  ...[
+    ['m4c-reference', 'M4c: Reference: video, player, waveform, contact sheets, shot cuts, transcript', 1, 2700, 1440],
+    ['m4c-reference-empty', 'M4c: Reference, nothing added yet', 2, 1300, 1440],
+    ['m4c-reference-mobile', 'M4c: Reference (phone)', 1, 4300, 390],
+  ].map(([name, label, id, height, width]) => ({...fv(name, label, `${FV}/[id]/reference/page.tsx`, `/voiced/from-video/${id}/reference`,
+    {id: String(id)}, height, width), layout: `${FV}/[id]/layout.tsx`})),
 ];

@@ -3,8 +3,8 @@
 Written 2026-12-13 from the owner's brief (`docs/inbox/chatgpt-dashboard-brief.md`, private, not committed). Updated the same
 day with the owner's decisions and review findings. **Status: M4a is built (2026-12-13, after "M4a go"; local commits, not
 pushed, waiting for the owner's review). P1 (Providers) and P2 (shot card quick actions) are built the same way
-(2026-12-13, after the owner's go; local, not pushed). M4b is built (2026-12-13, after "M4b go"; local, not pushed).
-M4c and M5 to M10 are not built.** The paused M4a stash was checked against this
+(2026-12-13, after the owner's go; local, not pushed). M4b and M4c are built (2026-12-13, after "M4b go", checkpoint 1; local,
+not pushed). M5 to M10 and M10a are not built.** The paused M4a stash was checked against this
 plan first; it lacked the database triggers, the "Step 1 never changes a version" rule and the prefixes, which were added.
 
 **Authority.** `docs/UX-STANDARD-v2.md` and `docs/dashboard-flow-style-plan.md` say what exists and how screens look. This plan
@@ -311,6 +311,29 @@ The tests and local development use **SQLite**. Both support row triggers that r
   clip, a character, set or angle picture, a voice, an export file) or as a generation reference. Each such route checks
   the file's storage key and refuses anything under the reference pack's private folder (tested for every route).
 - Every button says "· Free". The page makes no network call.
+- Added by the owner (2026-12-13, checkpoint 1): a free automatic **shot-cut list** from ffmpeg scene detection on this
+  computer, labelled "analysis only" (it can miss a cut or find one that is not there), with a Copy button.
+- **As built (2026-12-13, local, not pushed):**
+  - Project menu **Reference** after Shot list (a phone tab too: "Ref"). Badge "Test only, private" on the page, the
+    video and the audio. Files under `private/from-video/{id}/reference/`; a new video keeps the old file (files_history),
+    archives the old sheets and clears the audio, waveform and cuts that came from it; the transcript stays.
+  - Read-out by ffprobe: duration, fps (when given; one-frame steps then assume 30 and say so), size, aspect ratio.
+  - Audio: ffmpeg extracts mono AAC (M4A); the waveform peaks (50 a second, 0 to 100) are computed once, at extraction,
+    and stored; the page draws them and a click on the waveform moves the player there.
+  - Contact sheets: one frame a second, 16 to a sheet (4×4), each frame stamped with its time when the DejaVu font is
+    present (it is in the app image); sheet N covers (N−1)×16 s to N×16 s. Made again: the old sheets are archived.
+  - Shot cuts: ffmpeg `select='gt(scene,0.3)'`; stored with the reference (column `cuts` on `from_video_reference`, not in
+    the table of section 6); the copied text is numbered "1. 0:00.0 – 0:09.0 (9.0 s)" under the analysis-only warning.
+  - Transcript: stored word for word; every saved version kept (`transcript_history`); Copy and History.
+  - The guard: every production upload is stored through one function (`from_video_routes._store`), which refuses a file
+    whose sha256 is any reference-pack file (video, audio, sheets, replaced ones) and any destination under `private/`;
+    the references zip leaves out any key under `private/`. Tested for the shot picture and clip, the project character and
+    set picture, the reference picture replace, the voice, and the library picture, angle and voice. Limit: a picture the
+    owner makes by hand from the video (a screenshot) has new bytes and cannot be recognised.
+  - Extra columns beyond section 6: `cuts`, `transcript_source`, `transcript_history`, `files_history`, `updated_at` on the
+    reference; `archived_at` on contact sheets; one pack per project (unique constraint).
+  - Code: `oddstudio/from_video_reference.py`, web `lib/reference.ts`, `components/Reference.tsx`, page
+    `[id]/reference/page.tsx`. Screenshots: `docs/mockups/m4c-*.png`.
 
 ### M5. Acting (new)
 - Picking a shot shows its time range, words and the waveform of that range.
@@ -541,9 +564,10 @@ As built:
 
 ## 9. Not done
 
-- M4a, P1, P2 and M4b are built and committed locally (not pushed, waiting for the owner's review). M4c and M5 to M10 are
-  not built. M10a (Assemble) is planned only; it waits for "assemble go" and the two open questions in its section.
-- Gate 0: option B chosen; the scratch-database tests (0022 → 0029, 0029 → 0031 for M4a, 0031 → 0034 for M4b) passed.
+- M4a, P1, P2, M4b and M4c are built and committed locally (not pushed, waiting for the owner's review). M5 to M10 are
+  not built (M5 waits for "checkpoint 2 go"). M10a (Assemble) is planned only; it waits for "assemble go" and the two open questions in its section.
+- Gate 0: option B chosen; the scratch-database tests (0022 → 0029, 0029 → 0031 for M4a, 0031 → 0034 for M4b, 0034 → 0035
+  for M4c) passed.
   Production is not touched.
 - No speech-to-text model was downloaded or installed.
 - The acceptance criteria are not yet tests. Each milestone turns its criteria into API and web tests.
@@ -716,3 +740,14 @@ log kept outside the repo (scratchpad `gate0/gate0_m4.py`, `gate0_m4b.txt`).
 - Down 0034 → 0033 → 0032 → 0031: schema identical to 0031 (triggers and functions included), no table left, sample rows intact.
 - Reported only: PostgreSQL lists unique-constraint indexes (for example `uq_library_version_number`) as indexes, and
   `music_usage` has an index `ix_music_usage_used_at` that the models do not name (older, not from these migrations).
+
+### h. M4c rerun (2026-12-13), result PASS
+
+Same setup and script as g (`GATE0_BASE=0034`, log `gate0_m4c.txt`), PostgreSQL 16.16.
+- Heads: 1 (0035) before, after the upgrade and after the downgrade; path 0034 → 0035; chain 0001…0022, 0027…0035.
+- At 0035: 39 tables, equal to the models, no column differences, every model index present.
+- Sample rows at 0034 in 36 tables: none changed, lost or added by the upgrade.
+- All eight checks of section 6a behave as before (1 to 6 refused with SQLSTATE 23001, 7 and 8 allowed).
+- `from_video_reference` and `from_video_contact_sheets` take a row each; a second pack for the same project is refused
+  (unique constraint, SQLSTATE 23505).
+- Down 0035 → 0034: schema identical to 0034 (triggers and functions included), no table left, sample rows intact.

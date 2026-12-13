@@ -189,14 +189,22 @@ the prompt changed after the copy). Looks good became **Approve** (`shots/{n}/ap
 clip, it stores one read-only production snapshot with a frozen copy and sha256 of every text; Redo keeps it, a later
 Approve adds another. Migrations 0032 (prompt versions, copies), 0033 (uploads), 0034 (snapshots and their triggers: the
 database refuses UPDATE and DELETE). Code: `oddstudio/from_video_trace.py`, web `lib/trace.ts`, `components/Trace.tsx`.
+**M4c reference pack (2026-12-13, checkpoint 1; local, not pushed):** project menu Reference (test only, private; files under
+`private/`): one reference video with its ffprobe read-out, a player (play and pause, one-frame steps, scrubbing, timecode),
+"Extract the audio · Free" (ffmpeg; waveform peaks computed once), numbered contact sheets and a free automatic shot-cut
+list (ffmpeg scene detection), both "analysis only" with Copy, and the transcript pasted word for word with history.
+Every production upload goes through `from_video_routes._store`, which refuses any reference-pack file (by sha256) and any
+`private/` destination; the references zip skips `private/` keys. Migration 0035. Code: `oddstudio/from_video_reference.py`,
+web `lib/reference.ts`, `components/Reference.tsx`. M5 waits for "checkpoint 2 go".
 
 **Gate 0 (2026-12-13):** owner chose option B (From video migrations stay 0027 to 0029 on 0022; nothing renumbered).
 Scratch PostgreSQL 16 test PASSED: one head, 0022 → 0027 → 0028 → 0029 and back, schema identical to 0022 after the downgrade.
 Rerun for M4a PASSED: one head (0031) before, after the upgrade and after the downgrade; 0029 → 0030 → 0031 and back one step at a
 time; schema (triggers and functions included) identical to 0029 after the downgrade; checks 3 to 8 behave as required.
 Rerun for M4b PASSED: 0031 → 0032 → 0033 → 0034 and back, one head, schema identical to 0031 after the downgrade, all eight
-checks of plan section 6a behave as required (snapshot UPDATE and DELETE refused).
-**Waiting on the owner:** review of M4a, P1, P2 and M4b and their `m4a-*`, `p1-*`, `p2-*` and `m4b-*` screenshots; the production `alembic_version` check (should be 0022;
+checks of plan section 6a behave as required (snapshot UPDATE and DELETE refused). Rerun for M4c PASSED: 0034 → 0035 and
+back, schema identical to 0034, the eight checks unchanged.
+**Waiting on the owner:** review of M4a, P1, P2, M4b and M4c and their `m4a-*`, `p1-*`, `p2-*`, `m4b-*` and `m4c-*` screenshots; the production `alembic_version` check (should be 0022;
 `ai_shot_runs` and `ai_shot_steps` present, `publish_packs` and `publish_posts` absent); review of the `m3-*` and `fo-*` screenshots before any deploy;
 the Pixabay licence link for the AtlasAudio "Inspirational" track; the first real ChatGPT answers for the From video
 fixtures (the `sample-*` files are hand-made); the `motion/` decision; the "Yeah." caption decision for the v6 film (stopped
