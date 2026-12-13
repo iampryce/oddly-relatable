@@ -733,3 +733,42 @@ class FromVideoSnapshot(Base):
 
 
 _immutability.attach_snapshots(FromVideoSnapshot.__table__)
+
+
+# ---------------------------------------------------------------- M4c: the reference pack (TEST ONLY, private)
+class FromVideoReference(Base):
+    """Migration 0035. One per project: the private reference video (stored under private/, test only), its read-out, the
+    extracted audio and its waveform peaks (computed once, locally), the pasted transcript (word for word, with history), and
+    the automatic shot-cut list (ffmpeg scene detection; analysis only). Never a production asset (from_video_reference.py)."""
+    __tablename__ = "from_video_reference"
+    __table_args__ = (UniqueConstraint("project_id", name="uq_from_video_reference_project"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(Integer)
+    video: Mapped[dict | None] = mapped_column(JSON, nullable=True)       # {key, name, size, sha256, type, added_at}
+    audio: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    duration_s: Mapped[float | None] = mapped_column(Float, nullable=True)
+    fps: Mapped[float | None] = mapped_column(Float, nullable=True)
+    width: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    height: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    peaks: Mapped[dict | None] = mapped_column(JSON, nullable=True)       # {per_second, values: [0..100]}
+    cuts: Mapped[dict | None] = mapped_column(JSON, nullable=True)        # {threshold, times: [s], made_at}
+    transcript: Mapped[str] = mapped_column(Text, default="")
+    transcript_source: Mapped[str] = mapped_column(String(30), default="")
+    transcript_history: Mapped[list] = mapped_column(JSON, default=list)  # earlier transcripts [{text, source, at}]
+    files_history: Mapped[list] = mapped_column(JSON, default=list)       # replaced videos and audio (still stored)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FromVideoContactSheet(Base):
+    """Migration 0035. A numbered contact sheet of the reference video (one frame per second, left to right, top to bottom),
+    with its time range. Analysis only: for ChatGPT, never for Flow, WaveSpeed or Grok. Made again = the old ones archived."""
+    __tablename__ = "from_video_contact_sheets"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    reference_id: Mapped[int] = mapped_column(Integer, index=True)
+    number: Mapped[int] = mapped_column(Integer, default=1)
+    start_s: Mapped[float] = mapped_column(Float, default=0.0)
+    end_s: Mapped[float] = mapped_column(Float, default=0.0)
+    file: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

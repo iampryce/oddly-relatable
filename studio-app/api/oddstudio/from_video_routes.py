@@ -235,8 +235,11 @@ def _kind_of(path: Path) -> tuple[str, str] | None:
     return None
 
 
-def _store(tmp: Path, folder: str, stem: str, ext: str, name: str, existing: list) -> dict:
-    """Store under a NEW versioned key (never overwrites)."""
+def _store(tmp: Path, folder: str, stem: str, ext: str, name: str, existing: list, allow_private: bool = False) -> dict:
+    """Store under a NEW versioned key (never overwrites). Every production upload passes here, so this is where a file of
+    the private reference pack (M4c) is refused: by its sha256, and by a destination under private/."""
+    if not allow_private:
+        RF.refuse_reference_file(tmp, folder)
     v = 1 + len([f for f in existing if f])
     key = f"{folder}/{stem}-v{v}.{ext}"
     st = storage()
@@ -682,7 +685,7 @@ def _zip_plan(db: Session, s: FromVideoShot, by_name: dict) -> dict:
         r = by_name.get(name.strip().lower())
         v = L.version_of(db, r) if r is not None else None
         pic = v.picture if v is not None else None
-        if not pic or not pic.get("key"):
+        if not pic or not pic.get("key") or RF.is_private_key(pic.get("key")):     # never a reference-pack file (M4c)
             missing.append(name)
             continue
         ext = Path(pic["key"]).suffix.lower()
@@ -1030,3 +1033,4 @@ def ref_action(pid: int, rid: int, action: str, db: Session = Depends(get_db)):
 
 from . import from_video_library as L  # noqa: E402  (the shared library; imported last: it uses this module's file helpers)
 from . import from_video_trace as T  # noqa: E402  (M4b traceability and snapshots; it uses this module's helpers too)
+from . import from_video_reference as RF  # noqa: E402  (M4c reference pack, test only: its guard refuses its files here)

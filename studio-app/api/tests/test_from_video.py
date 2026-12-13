@@ -908,6 +908,142 @@ class TraceTests(unittest.TestCase):
         self.assertEqual(setters, ["from_video_trace.py"])
 
 
+def make_video(path: Path, sound: bool = True, seconds: float = 9.0) -> bytes:
+    """A small test video made here with ffmpeg (nothing downloaded): red then blue (one cut in the middle), 160x90, 25 fps,
+    with a 440 Hz tone when sound is True."""
+    import subprocess
+    args = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c=red:s=160x90:r=25:d={seconds}",
+            "-f", "lavfi", "-i", f"color=c=blue:s=160x90:r=25:d={seconds}"]
+    if sound:
+        args += ["-f", "lavfi", "-i", f"sine=frequency=440:duration={2 * seconds}"]
+    args += ["-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0[v]", "-map", "[v]"]
+    if sound:
+        args += ["-map", "2:a", "-c:a", "aac"]
+    args += ["-c:v", "mpeg4", "-q:v", "5", "-pix_fmt", "yuv420p", str(path)]
+    subprocess.run(args, check=True, capture_output=True)
+    return path.read_bytes()
+
+
+class ReferenceTests(unittest.TestCase):
+    """M4c: the reference pack. Private and test only; read-out, audio, waveform, contact sheets, shot cuts, transcript; and no
+    route can use any of its files as a production asset."""
+    setUp, tearDown = ApiTests.setUp, ApiTests.tearDown
+    new, paste, put = ApiTests.new, ApiTests.paste, ApiTests.put
+
+    def video(self, sound=True):
+        d = Path(tempfile.mkdtemp(prefix="fv-ref-"))
+        return make_video(d / "ref.mp4", sound=sound)
+
+    def with_pack(self):
+        pid = self.new()
+        r = self.put(f"/projects/{pid}/reference/video?name=reference.mp4", self.video())
+        self.assertEqual(r.status_code, 200, r.text)
+        for what in ("audio", "contact-sheets", "cuts"):
+            r = self.c.post(f"/api/from-video/projects/{pid}/reference/{what}")
+            self.assertEqual(r.status_code, 200, r.text)
+        return pid, r.json()
+
+    def row(self, pid):
+        from oddstudio.db import new_session
+        from oddstudio.models import FromVideoContactSheet, FromVideoReference
+        with new_session() as db:
+            ref = db.query(FromVideoReference).filter_by(project_id=pid).one()
+            sheets = db.query(FromVideoContactSheet).filter_by(reference_id=ref.id).order_by(FromVideoContactSheet.id).all()
+            return ref, sheets
+
+    def test_the_reference_video_is_stored_privately_and_read_out(self):
+        pid = self.new()
+        self.assertIsNone(self.c.get(f"/api/from-video/projects/{pid}/reference").json()["video"])
+        r = self.put(f"/projects/{pid}/reference/video?name=reference.mp4", PNG)
+        self.assertEqual(r.status_code, 400)
+        out = self.put(f"/projects/{pid}/reference/video?name=reference.mp4", self.video()).json()
+        self.assertEqual(out["label"], "Test only, private")
+        self.assertAlmostEqual(out["duration_s"], 18.0, delta=0.1)
+        self.assertEqual((out["fps"], out["width"], out["height"], out["aspect"]), (25.0, 160, 90, "16:9"))
+        ref, _ = self.row(pid)
+        self.assertTrue(ref.video["key"].startswith(f"private/from-video/{pid}/reference/video-v1."), ref.video["key"])
+
+    def test_audio_waveform_contact_sheets_and_the_shot_cut_list(self):
+        pid, out = self.with_pack()
+        ref, sheets = self.row(pid)
+        self.assertTrue(ref.audio["key"].startswith(f"private/from-video/{pid}/reference/audio-v1.m4a"))
+        self.assertEqual(out["audio"]["type"], "audio/mp4")
+        peaks = out["peaks"]
+        self.assertEqual(peaks["per_second"], 50)
+        self.assertAlmostEqual(len(peaks["values"]), 900, delta=10)            # 18 s at 50 a second, computed once
+        self.assertTrue(all(0 <= v <= 100 for v in peaks["values"]) and max(peaks["values"]) > 10)
+        self.assertEqual([(x["number"], x["start_s"], round(x["end_s"])) for x in out["sheets"]], [(1, 0.0, 16), (2, 16.0, 18)])
+        self.assertEqual(out["sheet_label"], "Analysis only: for ChatGPT, never for Flow, WaveSpeed or Grok")
+        self.assertTrue(all(x.file["key"].startswith("private/") for x in sheets))
+        self.assertEqual(len(out["cuts"]["times"]), 1)
+        self.assertAlmostEqual(out["cuts"]["times"][0], 9.0, delta=0.1)
+        self.assertEqual([sc["n"] for sc in out["cuts"]["scenes"]], [1, 2])
+        text = out["cuts"]["text"]
+        self.assertTrue(text.startswith("Shot-cut list (analysis only: automatic scene detection with ffmpeg"), text)
+        self.assertIn("\n1. 0:00.0 – 0:09.0 (9.0 s)\n2. 0:09.0 – 0:18.0 (9.0 s)", text)
+        self.assertIn("Analysis only", out["cuts_label"])
+        # made again: the earlier sheets are archived, never deleted
+        again = self.c.post(f"/api/from-video/projects/{pid}/reference/contact-sheets").json()
+        self.assertEqual(len(again["sheets"]), 2)
+        _, sheets = self.row(pid)
+        self.assertEqual((len(sheets), sum(1 for x in sheets if x.archived_at)), (4, 2))
+        # a video without sound has no audio to extract
+        pid2 = self.new()
+        self.put(f"/projects/{pid2}/reference/video", self.video(sound=False))
+        r = self.c.post(f"/api/from-video/projects/{pid2}/reference/audio")
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("no sound", r.json()["detail"])
+        self.assertEqual(self.c.post(f"/api/from-video/projects/{self.new()}/reference/cuts").status_code, 409)
+
+    def test_the_transcript_is_stored_word_for_word_with_history(self):
+        pid = self.new()
+        t1 = "  KAY: Who moved my plant?\r\nROB:   It looked thirsty…  \n"
+        out = self.c.put(f"/api/from-video/projects/{pid}/reference/transcript", json={"text": t1}).json()
+        self.assertEqual(out["transcript"]["text"].encode("utf-8"), t1.encode("utf-8"))
+        self.c.put(f"/api/from-video/projects/{pid}/reference/transcript", json={"text": t1})      # unchanged: no new version
+        out = self.c.put(f"/api/from-video/projects/{pid}/reference/transcript", json={"text": "KAY: Plastic."}).json()
+        self.assertEqual(out["transcript"]["versions"], 2)
+        hist = self.c.get(f"/api/from-video/projects/{pid}/reference/transcript/history").json()
+        self.assertEqual([h["text"] for h in hist], ["KAY: Plastic.", t1])
+
+    def test_no_route_takes_a_reference_file_as_a_production_asset(self):
+        """The reference video, its audio and a contact sheet are refused by every route that stores a production file
+        (shot picture and clip; project character or set picture; library picture, angle and voice; voice), and the
+        references zip never includes a file under private/."""
+        from oddstudio.storage import storage
+        pid, _ = self.with_pack()
+        ref, sheets = self.row(pid)
+        data = {k: storage().local_path(f["key"]).read_bytes() for k, f in (("video", ref.video), ("audio", ref.audio),
+                                                                             ("sheet", sheets[0].file))}
+        self.paste(pid, sample("sample-table.txt"))
+        kay = self.put(f"/projects/{pid}/refs?name=Kay&kind=character", PNG).json()
+        vid = kay["library"]["version_id"]
+        attempts = [
+            (f"/projects/{pid}/shots/1/clip", "video"), (f"/projects/{pid}/shots/1/image", "sheet"),
+            (f"/projects/{pid}/refs?name=Rob&kind=character", "sheet"), (f"/projects/{pid}/refs?name=Flat&kind=set", "sheet"),
+            (f"/projects/{pid}/refs/{kay['id']}/picture", "sheet"), (f"/projects/{pid}/refs/{kay['id']}/voice", "audio"),
+            (f"/library/versions/{vid}/picture", "sheet"), (f"/library/versions/{vid}/angles?label=side", "sheet"),
+            (f"/library/versions/{vid}/voice", "audio"),
+        ]
+        for path, what in attempts:
+            r = self.put(path, data[what])
+            self.assertEqual(r.status_code, 409, f"{path} took the reference {what}: {r.text}")
+            self.assertIn("reference pack (test only, private)", r.json()["detail"])
+        shot = self.c.get(f"/api/from-video/projects/{pid}/shots/1").json()
+        self.assertEqual((shot["image"], shot["clip"], shot["uploads"]), (None, None, []))
+        self.assertEqual([r["name"] for r in self.c.get(f"/api/from-video/projects/{pid}/refs").json()], ["Kay"])
+        # the zip: a library picture pointing into private/ (only possible by a bug or raw SQL) is left out, never sent
+        from oddstudio.db import new_session
+        from oddstudio.models import LibraryVersion
+        with new_session() as db:
+            v = db.get(LibraryVersion, vid)
+            v.picture = dict(sheets[0].file)
+            db.commit()
+        z = self.c.get(f"/api/from-video/projects/{pid}/shots/1").json()["references_zip"]
+        self.assertEqual((z["files"], z["missing"]), ([], ["Kay", "Flat living room"]))
+        self.assertEqual(self.c.get(f"/api/from-video/projects/{pid}/shots/1/references.zip").status_code, 404)
+
+
 class ImmutabilityTests(unittest.TestCase):
     """Section 6a: all eight checks on SQLite, in raw SQL (3 to 8 from M4a; 1 and 2, the snapshots, from M4b)."""
     setUp, tearDown = ApiTests.setUp, ApiTests.tearDown
@@ -986,7 +1122,7 @@ def _unsigned(x):
 
 
 class MigrationTest(unittest.TestCase):
-    def test_0027_to_0034_are_additive_and_reversible(self):
+    def test_0027_to_0035_are_additive_and_reversible(self):
         from alembic import command
         from alembic.config import Config
         from sqlalchemy import create_engine, inspect
@@ -1071,6 +1207,10 @@ class MigrationTest(unittest.TestCase):
                 with self.assertRaises(DatabaseError):
                     with eng.begin() as c:
                         c.execute(sql(bad))
+            command.upgrade(cfg, "0035")                                # M4c: the reference pack, then its contact sheets
+            self.assertTrue({"from_video_reference", "from_video_contact_sheets"} <= set(inspect(eng).get_table_names()))
+            command.downgrade(cfg, "0034")
+            self.assertFalse({"from_video_reference", "from_video_contact_sheets"} & set(inspect(eng).get_table_names()))
             command.downgrade(cfg, "0033")
             self.assertNotIn("from_video_snapshots", inspect(eng).get_table_names())
             command.downgrade(cfg, "0032")

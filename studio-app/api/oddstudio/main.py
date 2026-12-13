@@ -130,6 +130,8 @@ from . import from_video_routes  # noqa: E402  (Voiced Skit "From video": ChatGP
 app.include_router(from_video_routes.router)
 from . import from_video_library  # noqa: E402  (the shared library of characters, sets and the acting bible; free)
 app.include_router(from_video_library.router)
+from . import from_video_reference  # noqa: E402  (M4c reference pack: test only, private; ffmpeg on this computer, free)
+app.include_router(from_video_reference.router)
 from .blender_director import routes as blender_routes  # noqa: E402  (Blender director stage)
 app.include_router(blender_routes.router)
 from . import kit_video  # noqa: E402  (kit video pipeline)

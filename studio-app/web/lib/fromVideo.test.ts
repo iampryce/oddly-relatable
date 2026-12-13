@@ -65,7 +65,7 @@ const MP: any = {id: 4, counts: {shots: 2, approved: 0, images: 1, clips: 1}, ar
 test('the project menu lists only parts that exist, with counts', () => {
   const m = projectMenu(MP, 3);
   assert.deepEqual(m.map(i => [i.id, i.label, i.href, i.count, i.tab]), [
-    ['shots', 'Shot list', '/voiced/from-video/4', 2, true], ['media', 'All media', '/voiced/from-video/4/media', 3, true],
+    ['shots', 'Shot list', '/voiced/from-video/4', 2, true], ['reference', 'Reference', '/voiced/from-video/4/reference', null, true], ['media', 'All media', '/voiced/from-video/4/media', 3, true],
     ['images', 'Images', '/voiced/from-video/4/images', 2, false], ['clips', 'Clips', '/voiced/from-video/4/clips', 1, false],
     ['refs', 'Characters', '/voiced/from-video/4/refs', 2, true], ['rules', 'Style and rules', '/voiced/from-video/4/rules', null, true], ['uploads', 'Uploads', '/voiced/from-video/4/uploads', 3, false],
     ['archived', 'Archived', '/voiced/from-video/4/archived', 4, true]]);
@@ -76,6 +76,7 @@ test('the menu highlights the part the page belongs to', () => {
   assert.equal(menuActive('/voiced/from-video/4'), 'shots');
   assert.equal(menuActive('/voiced/from-video/4/shot/3'), 'shots');
   assert.equal(menuActive('/voiced/from-video/4/refs'), 'refs');
+  assert.equal(menuActive('/voiced/from-video/4/reference'), 'reference');
   assert.equal(menuActive('/voiced/from-video/4/archived'), 'archived');
   assert.equal(menuActive('/voiced/from-video/4/clips'), 'clips');
   assert.equal(menuActive('/voiced/from-video/4/uploads'), 'uploads');

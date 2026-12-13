@@ -51,18 +51,20 @@ export const shotHref = (id: number, n: number) => `${BASE}/${id}/shot/${n}`;
 export const refsHref = (id: number) => `${BASE}/${id}/refs`;
 export const archivedHref = (id: number) => `${BASE}/${id}/archived`;
 export const rulesHref = (id: number) => `${BASE}/${id}/rules`;
+export const referenceHref = (id: number) => `${BASE}/${id}/reference`;   // M4c: the reference pack (test only, private)
 export type MediaKind = 'media' | 'images' | 'clips' | 'uploads';
 export const mediaHref = (id: number, kind: MediaKind) => `${BASE}/${id}/${kind}`;
 
 // The project frame (docs/UX-STANDARD-v2.md rule 7, milestone 1 of docs/dashboard-flow-style-plan.md): the project menu.
 // Only parts that exist are listed; Characters and Scenes come in later milestones. `tab`: also on the phone's bottom bar
 // (the four media views share one tab there and switch with the row of buttons at the top of the page).
-export type MenuId = 'shots' | MediaKind | 'refs' | 'rules' | 'archived';
+export type MenuId = 'shots' | 'reference' | MediaKind | 'refs' | 'rules' | 'archived';
 export type MenuItem = {id: MenuId; label: string; short: string; href: string; count: number | null; tab: boolean};
 export function projectMenu(p: Pick<Project, 'id' | 'counts' | 'references' | 'archived_shots' | 'shots'>, archivedRefs: number): MenuItem[] {
   const m = mediaCounts(p);
   return [
     {id: 'shots', label: 'Shot list', short: 'Shots', href: projectHref(p.id), count: p.counts.shots, tab: true},
+    {id: 'reference', label: 'Reference', short: 'Ref', href: referenceHref(p.id), count: null, tab: true},
     {id: 'media', label: 'All media', short: 'Media', href: mediaHref(p.id, 'media'), count: m.media, tab: true},
     {id: 'images', label: 'Images', short: 'Images', href: mediaHref(p.id, 'images'), count: m.images, tab: false},
     {id: 'clips', label: 'Clips', short: 'Clips', href: mediaHref(p.id, 'clips'), count: m.clips, tab: false},
@@ -73,7 +75,7 @@ export function projectMenu(p: Pick<Project, 'id' | 'counts' | 'references' | 'a
   ];
 }
 export function menuActive(path: string): MenuId {
-  const m = path.match(/^\/voiced\/from-video\/[^/]+\/(refs|rules|archived|media|images|clips|uploads)(\/|$)/);
+  const m = path.match(/^\/voiced\/from-video\/[^/]+\/(reference|refs|rules|archived|media|images|clips|uploads)(\/|$)/);
   return m ? m[1] as MenuId : 'shots';
 }
 // the phone's bottom bar highlights "All media" for any of the four media views
