@@ -28,6 +28,13 @@ Object.assign(REFS[1], {role: 'Listener', headwear: 'Grey beanie', accessories: 
 Object.assign(REFS[2], {role: '', headwear: '', accessories: '', torso_colour: '',
   sheet_prompt: 'Wide master shot of a small flat living room: grey sofa, low table, window on the left, warm evening light. (Sample text.)'});
 
+// M4a sample: each reference points at a version in the shared Library.
+const refLib = (gid, item_id, version_id, number, status, versions, newer_locked = [], newer_drafts = []) =>
+  ({gid, item_id, version_id, number, status, versions, newer_locked, newer_drafts});
+REFS[0].library = refLib('chr_3f9a21c0', 1, 11, 1, 'locked', 2, [], [2]);
+REFS[1].library = refLib('chr_8b04d7e2', 2, 21, 1, 'draft', 1);
+REFS[2].library = refLib('set_51c0aa93', 4, 41, 1, 'locked', 1);
+
 const shot = (n, o) => ({
   number: n, start_s: (n - 1) * 3, end_s: n * 3, seconds: 3, speaker: 'Kay', line: '', image_prompt: '', video_prompt: '', refs: [],
   extra: {}, status: 'todo', status_label: 'To do', status_text: 'To do: add the picture', image: null, clip: null, notes: '', flags: [],
@@ -75,6 +82,9 @@ export const NEW_PROJECT = {
 
 export const SHOT3 = {
   ...SHOTS[2], prev: 2, next: 4, of: 4,
+  // M4a: the image prompt does not begin with the locked image prefix (a warning only; the prompt is not changed)
+  prefix_warnings: ['Image prompt does not start with the image prefix: “One single still frame, one picture only, no panels, no borders, no storyboard.”',
+    "Video prompt does not start with the video prefix: “Animate the supplied start frame exactly as drawn, keeping every character's design, face, colours and the room unchanged.”"],
   references: [{name: 'Kay', ref: REFS[0]}, {name: 'Rob', ref: REFS[1]}, {name: 'Flat living room', ref: REFS[2]}],
   history: [{paste_id: 2, at: '2026-12-13T09:10:00Z', old: {line: '"It is plastic."'}}], files_history: [],
   audio_moment: '0:06 to 0:09, Rob\'s line "It is plastic."',
@@ -85,6 +95,15 @@ export const SHOT3 = {
   acting_table: '| Time | Who | Face | Body |\n|---|---|---|---|\n| 0:06 | Rob | flat | taps the pot |\n| 0:08 | Kay | smile drops | can tilts down |\n(Sample text.)',
 };
 
+// M4a sample: the shared acting bible (Library), approved versions pinned per project.
+const BIBLE_1 = 'ACTING BIBLE v1 (sample text)\n1. One clear expression per beat.\n2. The listener always reacts.';
+const BIBLE_2 = 'ACTING BIBLE v2 (sample text)\n1. One clear expression per beat; change it on the word that causes it.\n2. The listener always reacts, smaller than the speaker.\n3. Hold the last expression for half a second before the cut.';
+const BIBLE_3 = BIBLE_2.replace('v2', 'v3') + '\n4. Blink before a big reaction, never during the line.';
+export const BIBLE = [
+  {id: 31, number: 1, text: BIBLE_1, at: '2026-12-10T10:00:00Z', approved_at: '2026-12-10T10:05:00Z', source: 'pasted', used_by: [{id: 9, title: 'Sample: An old test list'}]},
+  {id: 32, number: 2, text: BIBLE_2, at: '2026-12-12T17:00:00Z', approved_at: '2026-12-12T17:02:00Z', source: 'pasted', used_by: [{id: 1, title: 'Sample: The plastic plant'}]},
+  {id: 33, number: 3, text: BIBLE_3, at: T, approved_at: null, source: 'pasted', used_by: []},
+];
 const text = (t, versions, source = 'typed', studio = false) => ({text: t, at: t ? T : null, source: t ? source : '', versions, studio_wide: studio});
 export const TEXTS = {
   style_lock: text('Bare round heads. Identity comes from headwear, torso colour and accessories. No hair, ears or nose. Flat colours, thick black outline. (Sample text: this project\'s own lock.)', 2),
@@ -92,8 +111,57 @@ export const TEXTS = {
   rules: text('Keep every shot under 4 seconds.\nNever show text on screen.\nKay always holds the watering can in her right hand.', 1),
   speakers: text('| Shot | Speaks | Listens |\n|---|---|---|\n| 1 | Kay | Rob |\n| 2 | Rob | Kay |\n| 3 | Rob | Kay |', 1, 'step1 paste'),
   opening_template: text('Hi. We are making a short stickman skit from a reference video. I will send the style lock next; keep it in every prompt. (Sample text.)', 1, 'typed', true),
+  image_prefix: text('One single still frame, one picture only, no panels, no borders, no storyboard.', 1, 'owner 2026-12-13', true),
+  video_prefix: text("Animate the supplied start frame exactly as drawn, keeping every character's design, face, colours and the room unchanged.", 1, 'owner 2026-12-13', true),
 };
+TEXTS.acting_bible = {...TEXTS.acting_bible, pinned: BIBLE[1], approved: [{id: 31, number: 1}, {id: 32, number: 2}]};
 const EMPTY_TEXTS = Object.fromEntries(Object.entries(TEXTS).map(([k, v]) => [k, {...text('', 0), studio_wide: v.studio_wide}]));
+EMPTY_TEXTS.image_prefix = TEXTS.image_prefix; EMPTY_TEXTS.video_prefix = TEXTS.video_prefix;   // shared, never empty
+EMPTY_TEXTS.acting_bible = {...EMPTY_TEXTS.acting_bible, pinned: null, approved: [{id: 31, number: 1}, {id: 32, number: 2}]};
+
+// M4a sample library: versions of characters and sets shared by every project.
+const ver = (id, number, status, o = {}) => ({id, number, status, locked: status === 'locked', locked_at: status === 'locked' ? '2026-12-12T18:30:00Z' : null,
+  created_at: '2026-12-12T18:20:00Z', source: 'moved from project', picture: null, replaced: 0, voice: null, angles: [], edits: 0,
+  description: '', headwear: '', accessories: '', torso_colour: '', sheet_prompt: '', set_notes: '', ...o});
+const used = (pid, title, rid, name, version, project_archived = false) => ({project_id: pid, title, ref_id: rid, name, version, project_archived});
+const KAY_V1 = ver(11, 1, 'locked', {picture: REFS[0].picture, voice: REFS[0].voice, description: REFS[0].description, headwear: 'Red cap',
+  accessories: 'Small backpack', torso_colour: 'Green', angles: [{id: 1, label: 'Side view', archived: false, picture: file('kay-side.png', pic('Kay side', 'figure', 540, 540, 20))},
+    {id: 2, label: 'Back view', archived: false, picture: file('kay-back.png', pic('Kay back', 'figure', 540, 540, 25))}]});
+const KAY_V2 = ver(12, 2, 'draft', {...KAY_V1, id: 12, number: 2, status: 'draft', locked: false, locked_at: null, source: 'step1 paste',
+  created_at: T, accessories: 'Small backpack, yellow scarf', edits: 1});
+const ROB_V1 = ver(21, 1, 'draft', {picture: REFS[1].picture, voice: REFS[1].voice, description: REFS[1].description, headwear: 'Grey beanie',
+  accessories: 'None', torso_colour: 'Blue', sheet_prompt: REFS[1].sheet_prompt});
+const ADA_V1 = ver(31, 1, 'locked', {picture: file('ada.png', pic('Ada', 'figure', 540, 540, 300)), headwear: 'Purple headband', accessories: 'Lanyard',
+  torso_colour: 'Orange', source: 'typed'});
+const FLAT_V1 = ver(41, 1, 'locked', {picture: REFS[2].picture, set_notes: 'Grey sofa, low table, window on the left. (Sample text.)'});
+const KITCHEN_V1 = ver(51, 1, 'draft', {source: 'step1 paste', sheet_prompt: 'Small kitchen, white fridge on the right, note on the door. (Sample text.)'});
+const item = (id, gid, kind, name, all, used_by, o = {}) => {
+  const locked = all.filter(v => v.locked).map(v => v.number);
+  const newest = all[all.length - 1];
+  return {id, gid, kind, name, archived: false, versions: all.length, newest_locked: locked.length ? Math.max(...locked) : null,
+    newest: newest.number, drafts: all.filter(v => !v.locked).map(v => v.number), picture: newest.picture, used_by, ...o};
+};
+export const ITEMS = [
+  item(1, 'chr_3f9a21c0', 'character', 'Kay', [KAY_V1, KAY_V2], [used(1, 'Sample: The plastic plant', 1, 'Kay', 1)]),
+  item(2, 'chr_8b04d7e2', 'character', 'Rob', [ROB_V1], [used(1, 'Sample: The plastic plant', 2, 'Rob', 1)]),
+  item(3, 'chr_c2e6f019', 'character', 'Ada', [ADA_V1], [used(2, 'Sample: The gym card', 7, 'Ada', 1)]),
+  item(4, 'set_51c0aa93', 'set', 'Flat living room', [FLAT_V1], [used(1, 'Sample: The plastic plant', 3, 'Flat living room', 1)]),
+  item(5, 'set_0d7e4b26', 'set', 'Kitchen', [KITCHEN_V1], []),
+];
+// versions oldest first here; the item page gets them newest first, as the API sends them
+const ITEM_VERSIONS = {1: [KAY_V1, KAY_V2], 2: [ROB_V1], 3: [ADA_V1], 4: [FLAT_V1], 5: [KITCHEN_V1]};
+
+// M4a sample: a new project after its Step 1 paste. "Kay" is already in the library, so the chat asks; nothing is linked by guess.
+export const STEP1_PROJECT = {
+  ...NEW_PROJECT, id: 3, title: 'Sample: The lift button', notes: 'Two neighbours, one lift, a button pressed twice. (Sample notes.)', step: 'shots',
+  status: {tone: 'warn', text: 'Waiting for you: one name is already in the library'},
+  references: [{...ref(5, 'Mo', 'character', 260), picture: null, description: '', locked: false, locked_at: null, voice: null, role: 'Listener',
+    headwear: 'Green bucket hat', accessories: 'Shopping bag', torso_colour: 'Brown', sheet_prompt: '', library: refLib('chr_6a1e93bd', 6, 61, 1, 'draft', 1)}],
+  last_paste: {id: 3, at: T, added: [], updated: [], unchanged: [], found: 0, refs_drafts: [],
+    flags: [{kind: 'library_match', name: 'Kay', ref_kind: 'character', raw: 'Kay — Speaker. Headwear: red cap. Torso: green. Accessories: small backpack.',
+      message: 'Kay is already in the library. Use the library one, or make a new character with the same name? Nothing was linked by guess.',
+      options: [{gid: 'chr_3f9a21c0', name: 'Kay', used_by: 1}]}]},
+};
 
 export const API = {
   '/explainer/shorts': [{id: 7, title: 'Sample: savers vs spenders', status: 'story', updated_at: '2026-12-12T20:00:00Z', created_at: '2026-12-12T19:00:00Z'}],
@@ -114,4 +182,20 @@ export const API = {
     {id: 'b1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6', label: 'Bright quick female (sample)', gender: 'her', description: 'Warm, fast'}],
   '/from-video/projects/1/refs?archived=true': [{...ref(4, 'Old sofa', 'set', 90), archived: true}],
   '/from-video/projects/2/refs?archived=true': [],
+  // M4a
+  '/from-video/projects/3': STEP1_PROJECT,
+  '/from-video/projects/3/refs?archived=true': [],
+  '/from-video/projects/3/texts': EMPTY_TEXTS,
+  '/from-video/projects/3/pastes?n=1': [{id: 3, at: T, chars: 812, sha256: '', added: [], updated: [], unchanged: [], flags: 1}],
+  '/from-video/library/items': ITEMS,
+  '/from-video/library/items?kind=character': ITEMS.filter(i => i.kind === 'character'),
+  '/from-video/library/items?kind=character&archived=true': [{...item(7, 'chr_77f0e2aa', 'character', 'Old Kay test', [ver(71, 1, 'draft')], []), archived: true}],
+  '/from-video/library/items?kind=set': ITEMS.filter(i => i.kind === 'set'),
+  '/from-video/library/items?kind=set&archived=true': [],
+  ...Object.fromEntries(ITEMS.map(i => [`/from-video/library/items/${i.gid}`, {...i, all: [...ITEM_VERSIONS[i.id]].reverse()}])),
+  '/from-video/library/acting-bible': BIBLE,
+  '/from-video/projects/1/texts/acting_bible/history?v=3': [
+    {id: 3, text: 'ACTING BIBLE v3 (sample text, this project\'s own copy before the Library)', source: 'typed', at: '2026-12-11T12:00:00Z'},
+    {id: 2, text: 'ACTING BIBLE v2 (sample text)', source: 'typed', at: '2026-12-10T12:00:00Z'},
+    {id: 1, text: 'ACTING BIBLE v1 (sample text)', source: 'typed', at: '2026-12-09T12:00:00Z'}],
 };

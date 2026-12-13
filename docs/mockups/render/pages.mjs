@@ -58,4 +58,23 @@ export const PAGES = [
     ['fo-shot-acting-mobile', 'Follow-on: shot card, Acting opened (phone)', `${FV}/[id]/shot/[n]/page.tsx`, '/voiced/from-video/1/shot/3', 1, 4200, 390, true],
   ].map(([name, label, page, path, id, height, width, openActing]) => ({...fv(name, label, page, path, {id: String(id), n: '3'}, height, width),
     layout: `${FV}/[id]/layout.tsx`, openActing: !!openActing})),
+  // M4a (2026-12-13): the shared Library (Characters, Sets, Acting bible), an item's versions, and the changed project pages.
+  ...[
+    ['m4a-library-characters', 'M4a: Library › Characters', `${W}/voiced/library/page.tsx`, '/voiced/library', {}, 1100, 1440],
+    ['m4a-library-sets', 'M4a: Library › Sets', `${W}/voiced/library/sets/page.tsx`, '/voiced/library/sets', {}, 900, 1440],
+    ['m4a-library-item', 'M4a: a character with a locked version and a draft', `${W}/voiced/library/item/[gid]/page.tsx`, '/voiced/library/item/chr_3f9a21c0', {gid: 'chr_3f9a21c0'}, 1900, 1440],
+    ['m4a-acting-bible', 'M4a: Library › Acting bible', `${W}/voiced/library/acting-bible/page.tsx`, '/voiced/library/acting-bible', {}, 1500, 1440],
+    ['m4a-library-characters-mobile', 'M4a: Library › Characters (phone)', `${W}/voiced/library/page.tsx`, '/voiced/library', {}, 1700, 390],
+    ['m4a-library-item-mobile', 'M4a: a character\'s versions (phone)', `${W}/voiced/library/item/[gid]/page.tsx`, '/voiced/library/item/chr_3f9a21c0', {gid: 'chr_3f9a21c0'}, 2400, 390],
+  ].map(([name, label, page, path, params, height, width]) => fv(name, label, page, path, params, height, width)),
+  ...[
+    ['m4a-characters', 'M4a: project Characters with library versions', `${FV}/[id]/refs/page.tsx`, '/voiced/from-video/1/refs', 1, 2500, 1440],
+    ['m4a-rules', 'M4a: Style and rules (pinned acting bible, locked prefixes)', `${FV}/[id]/rules/page.tsx`, '/voiced/from-video/1/rules', 1, 2700, 1440],
+    ['m4a-shot-prefix', 'M4a: shot card with prefix warnings', `${FV}/[id]/shot/[n]/page.tsx`, '/voiced/from-video/1/shot/3', 1, 1400, 1440],
+    ['m4a-step1-library-match', 'M4a: chat after a Step 1 paste, a name already in the library', `${FV}/[id]/page.tsx`, '/voiced/from-video/3', 3, 900, 1440],
+    ['m4a-characters-mobile', 'M4a: project Characters (phone)', `${FV}/[id]/refs/page.tsx`, '/voiced/from-video/1/refs', 1, 4200, 390],
+    ['m4a-rules-mobile', 'M4a: Style and rules (phone)', `${FV}/[id]/rules/page.tsx`, '/voiced/from-video/1/rules', 1, 4200, 390],
+    ['m4a-step1-library-match-mobile', 'M4a: Step 1 library question (phone)', `${FV}/[id]/page.tsx`, '/voiced/from-video/3', 3, 1300, 390],
+  ].map(([name, label, page, path, id, height, width]) => ({...fv(name, label, page, path, {id: String(id), n: '3'}, height, width),
+    layout: `${FV}/[id]/layout.tsx`})),
 ];
