@@ -1,0 +1,105 @@
+// Voiced Skit "From video" (docs/voiced-from-video-plan-v2.md): pure helpers for the shot-list screens, tested in
+// fromVideo.test.ts. The prompt texts are never changed here: Copy buttons copy the stored text as it is.
+export type Tone = '' | 'good' | 'warn' | 'bad' | 'busy';
+export type FileInfo = {name: string; size: number; type: string; added_at: string | null; url: string} | null;
+export type Flag = {kind: string; message: string; name?: string};
+export type Ref = {id: number; name: string; kind: 'character' | 'set'; position: number; picture: FileInfo; archived: boolean; replaced: number};
+export type Shot = {
+  number: number; start_s: number | null; end_s: number | null; seconds: number | null; speaker: string; line: string;
+  image_prompt: string; video_prompt: string; refs: string[]; extra: Record<string, string>;
+  status: 'todo' | 'image_ready' | 'clip_ready' | 'approved' | 'redo'; status_label: string; status_text: string;
+  image: FileInfo; clip: FileInfo; notes: string; flags: Flag[]; archived: boolean; approved_at: string | null;
+  references?: {name: string; ref: Ref | null}[]; history?: any[]; files_history?: any[];
+  prev?: number | null; next?: number | null; of?: number;
+};
+export type ParseFlag = {kind: string; message: string; raw: string};
+export type Project = {
+  id: number; title: string; notes: string; step: 'setup' | 'paste' | 'shots'; archived: boolean; created_at: string | null;
+  updated_at: string | null; status: {tone: Tone; text: string};
+  counts: {shots: number; approved: number; images: number; clips: number; flagged?: number};
+  shots?: Shot[]; archived_shots?: {number: number; line: string}[]; references?: Ref[]; missing_references?: string[];
+  pastes?: number; last_paste?: {id: number; at: string | null; added: number[]; updated: number[]; unchanged: number[];
+    archived_updated?: number[]; flags: ParseFlag[]; found: number} | null;
+};
+
+export const BASE = '/voiced/from-video';
+export const projectHref = (id: number) => `${BASE}/${id}`;
+export const shotHref = (id: number, n: number) => `${BASE}/${id}/shot/${n}`;
+export const refsHref = (id: number) => `${BASE}/${id}/refs`;
+
+export const pad2 = (n: number) => String(n).padStart(2, '0');
+
+// 65.5 -> "1:05.5"; 3 -> "0:03"
+export function clock(s: number): string {
+  const m = Math.floor(s / 60);
+  const rest = s - m * 60;
+  const whole = Math.floor(rest + 1e-9);
+  const frac = Math.round((rest - whole) * 10);
+  return `${m}:${pad2(whole)}${frac ? `.${frac}` : ''}`;
+}
+
+export function timeText(shot: Pick<Shot, 'start_s' | 'end_s' | 'seconds'>): string {
+  if (shot.start_s != null && shot.end_s != null) return `${clock(shot.start_s)}–${clock(shot.end_s)} · ${+(shot.seconds ?? shot.end_s - shot.start_s).toFixed(2)} s`;
+  if (shot.seconds != null) return `${+shot.seconds.toFixed(2)} s`;
+  return 'no time';
+}
+
+export function statusTone(status: Shot['status']): Tone {
+  return status === 'approved' ? 'good' : status === 'redo' ? 'bad' : 'warn';
+}
+
+// One plain line for the list: "4 shots · 1 approved · pictures 3 · clips 2"
+export function progressText(c: Project['counts']): string {
+  if (!c.shots) return 'No shots yet';
+  return `${c.shots} shot${c.shots === 1 ? '' : 's'} · ${c.approved} approved · pictures ${c.images} of ${c.shots} · clips ${c.clips} of ${c.shots}`;
+}
+
+// What the last paste did, in plain words.
+export function pasteSummary(r: {added: number[]; updated: number[]; unchanged: number[]; found: number; flags: ParseFlag[]}): string {
+  const list = (ns: number[]) => ns.map(pad2).join(', ');
+  const parts: string[] = [];
+  if (r.added.length) parts.push(`Added shot${r.added.length === 1 ? '' : 's'} ${list(r.added)}`);
+  if (r.updated.length) parts.push(`updated shot${r.updated.length === 1 ? '' : 's'} ${list(r.updated)} (their pictures and clips are kept; the old text is in each shot's history)`);
+  if (r.unchanged.length) parts.push(`shot${r.unchanged.length === 1 ? '' : 's'} ${list(r.unchanged)} unchanged`);
+  if (!parts.length) parts.push('No shots were found in this paste');
+  const text = parts.join('; ');
+  return text.charAt(0).toUpperCase() + text.slice(1) + '.';
+}
+
+// The message the owner pastes into ChatGPT when a shot is wrong. ChatGPT rewrites the prompts; the owner never edits them.
+export function correctionMessage(shot: Pick<Shot, 'number'>, problem: string): string {
+  const what = problem.trim();
+  return [
+    `Please rewrite shot ${pad2(shot.number)} only.`,
+    '',
+    `What is wrong: ${what || '(describe the problem here)'}`,
+    '',
+    `Reply with shot ${pad2(shot.number)} in the same format as before: a "Shot ${pad2(shot.number)}" heading with the time, then the lines`,
+    'Who speaks, Spoken line, Image prompt, Video prompt, Characters and Set. Keep everything that was right; change only what fixes the problem.',
+  ].join('\n');
+}
+
+// The shot card's one main button: what the owner does next.
+export function nextAction(shot: Pick<Shot, 'status' | 'image' | 'clip'>): 'image' | 'clip' | 'review' | 'next' {
+  if (shot.status === 'approved') return 'next';
+  if (shot.status === 'redo') return shot.image ? 'clip' : 'image';
+  if (!shot.image) return 'image';
+  if (!shot.clip || shot.status === 'image_ready') return 'clip';
+  return 'review';
+}
+
+export const FIELD_LABEL: Record<string, string> = {
+  start_s: 'Start', end_s: 'End', seconds: 'Length', speaker: 'Who speaks', line: 'Spoken line', image_prompt: 'Image prompt',
+  video_prompt: 'Video prompt', refs: 'References', extra: 'Other details',
+};
+
+export function historyValue(v: unknown): string {
+  if (v == null) return '(empty)';
+  if (Array.isArray(v)) return v.join(', ') || '(none)';
+  if (typeof v === 'object') return Object.entries(v as Record<string, string>).map(([k, x]) => `${k}: ${x}`).join('\n') || '(none)';
+  return String(v) || '(empty)';
+}
+
+export function megabytes(bytes: number): string {
+  return bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}

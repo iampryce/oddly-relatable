@@ -1,5 +1,5 @@
 'use client';
-// The studio frame (owner's UX standard, 2026-12-01): a simple menu: Home, Library, Settings. Studios are switched from the
+// The studio frame (owner's UX standard, 2026-12-01): a simple menu: Home, Library, Archive, Settings. Studios are switched from the
 // top. Characters (the old house cast) sit inside Library and Chat inside Settings. Everything else (Overview, Ideas, Scripts, Storyboards,
 // Production, Lab, Video Library, Publishing, Bin) is still at its own address and listed under Settings › Advanced; nothing was removed.
 import Link from 'next/link';
@@ -7,7 +7,7 @@ import {usePathname, useRouter} from 'next/navigation';
 import {api} from '@/lib/api';
 import StudioSwitcher from '@/components/StudioSwitcher';
 
-const NAV = [['/', 'Home'], ['/explainer/library', 'Library'], ['/settings', 'Settings']] as const;
+const NAV = [['/', 'Home'], ['/explainer/library', 'Library'], ['/archive', 'Archive'], ['/settings', 'Settings']] as const;
 
 // the pages reached from Settings › Advanced keep Settings highlighted
 export const ADVANCED = [
@@ -20,7 +20,7 @@ export const ADVANCED = [
 ] as const;
 
 function active(path: string, href: string): boolean {
-  if (href === '/') return path === '/' || path.startsWith('/episodes') || path.startsWith('/kit') ||
+  if (href === '/') return path === '/' || path.startsWith('/episodes') || path.startsWith('/kit') || path.startsWith('/voiced') ||
     (path.startsWith('/explainer') && !path.startsWith('/explainer/library'));
   if (href === '/explainer/library') return path.startsWith('/explainer/library') || path.startsWith('/characters');
   if (href === '/settings') return path.startsWith('/settings') || ADVANCED.some(([h]) => path.startsWith(h));

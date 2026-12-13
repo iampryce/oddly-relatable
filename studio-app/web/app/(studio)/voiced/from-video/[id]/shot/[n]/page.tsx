@@ -1,0 +1,125 @@
+'use client';
+// One shot of a "From video" shot list: copy ChatGPT's texts exactly, see the references in order, add the picture and the
+// clip, then Looks good (the owner's approval: the only way a shot becomes Approved) or Redo with a correction for ChatGPT.
+import Link from 'next/link';
+import {useParams} from 'next/navigation';
+import {useState} from 'react';
+import {api, uploadFile} from '@/lib/api';
+import {useAction, useApi} from '@/lib/hooks';
+import {ErrorBox} from '@/components/ui';
+import {CopyButton, Crumbs, FileSlot, FlagList, Text} from '@/components/FromVideo';
+import {FIELD_LABEL, Project, Shot, correctionMessage, historyValue, nextAction, pad2, projectHref, refsHref, shotHref, statusTone, timeText} from '@/lib/fromVideo';
+
+export default function FromVideoShot() {
+  const {id, n} = useParams<{id: string; n: string}>();
+  const project = useApi<Project>(`/from-video/projects/${id}`);
+  const {data: s, error, reload, setData} = useApi<Shot>(`/from-video/projects/${id}/shots/${n}`);
+  const act = useAction();
+  const [problem, setProblem] = useState('');
+  const [notes, setNotes] = useState<string | null>(null);
+  const base = `/from-video/projects/${id}/shots/${n}`;
+  const p = project.data ? {id: project.data.id, title: project.data.title} : undefined;
+  if (!s) return <><Crumbs project={p} /><ErrorBox error={error} />
+    {error ? <p className="muted">This shot could not be opened. <Link href={projectHref(Number(id))}>Go back to the shot list</Link>.</p> : <p className="muted">Loading…</p>}</>;
+
+  const next = nextAction(s);
+  const upload = (what: 'image' | 'clip') => (f: File) => act.run(what, async () => setData(await uploadFile<Shot>(`${base}/${what}`, f, {name: f.name})));
+  const post = (what: string) => act.run(what, async () => setData(await api<Shot>(`${base}/${what}`, {method: 'POST'})));
+  const saveNotes = () => act.run('notes', async () => { await api(`${base}/notes`, {method: 'PUT', body: {notes: notes ?? ''}}); await reload(); setNotes(null); });
+  const missing = (s.references || []).filter(r => !r.ref?.picture);
+
+  return <>
+    <Crumbs project={p} />
+    <div className="spread"><h1 style={{margin: 0}}>Shot {pad2(s.number)} <span className="muted" style={{fontWeight: 400, fontSize: 18}}>of {s.of}</span></h1>
+      <span className="row">
+        {s.prev ? <Link className="btn sm" href={shotHref(Number(id), s.prev)}>← Shot {pad2(s.prev)}</Link> : null}
+        {s.next ? <Link className="btn sm" href={shotHref(Number(id), s.next)}>Shot {pad2(s.next)} →</Link> : null}
+      </span></div>
+    <p className="sub">{timeText(s)} · <span className={`ep-status ${statusTone(s.status)}`}>{s.status_text}</span></p>
+    <ErrorBox error={act.error} />
+    {s.flags.length ? <div className="alert warn small" role="status"><b>To check:</b><FlagList flags={s.flags} /></div> : null}
+    <div className="stack">
+      <section className="card stack" aria-label="What ChatGPT wrote">
+        <h2 style={{margin: 0}}>What ChatGPT wrote</h2>
+        <div className="small"><b>Who speaks:</b> {s.speaker || <span className="muted">not given</span>}</div>
+        <div className="stack"><div className="spread"><b>Spoken line</b><CopyButton text={s.line} label="Copy line" /></div><Text text={s.line} /></div>
+        <div className="stack"><div className="spread"><b>Image prompt</b><CopyButton text={s.image_prompt} label="Copy image prompt" primary={next === 'image'} /></div><Text text={s.image_prompt} /></div>
+        <div className="stack"><div className="spread"><b>Video prompt</b><CopyButton text={s.video_prompt} label="Copy video prompt" primary={next === 'clip'} /></div><Text text={s.video_prompt} /></div>
+        {Object.keys(s.extra || {}).length ? <div className="small stack"><b>Other details</b>
+          {Object.entries(s.extra).map(([k, v]) => <div key={k} style={{overflowWrap: 'anywhere', whiteSpace: 'pre-wrap'}}><span className="muted">{k}:</span> {v}</div>)}</div> : null}
+      </section>
+
+      <section className="card stack" aria-label="References">
+        <div className="spread"><h2 style={{margin: 0}}>References <span className="muted small" style={{fontWeight: 400}}>in order</span></h2>
+          <Link className="btn sm" href={refsHref(Number(id))}>{missing.length ? 'Add pictures' : 'All references'}</Link></div>
+        {!(s.references || []).length ? <p className="small muted" style={{margin: 0}}>ChatGPT named no references for this shot.</p> : null}
+        <div className="grid" style={{gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 12}}>
+          {(s.references || []).map((r, i) => <div key={`${r.name}-${i}`} className="stack small" style={{border: '1px solid var(--line)', borderRadius: 8, padding: 8}}>
+            <b>{i + 1}. {r.name}</b>
+            {r.ref?.picture ? <>
+              <img src={r.ref.picture.url} alt={r.name} style={{width: '100%', aspectRatio: '1', objectFit: 'contain', background: 'var(--panel-2)', borderRadius: 6}} />
+              <span className="row"><a className="btn sm" href={r.ref.picture.url} target="_blank" rel="noreferrer">Open</a>
+                <a className="btn sm" href={r.ref.picture.url} download={r.ref.picture.name || `${r.name}.png`}>Download</a></span>
+            </> : <span style={{color: 'var(--warn)'}}>No picture yet. <Link href={`${refsHref(Number(id))}?name=${encodeURIComponent(r.name)}`}>Add it</Link></span>}
+          </div>)}
+        </div>
+      </section>
+
+      <div className="grid cols-2" style={{alignItems: 'start'}}>
+        <section className="card stack" aria-label="Picture">
+          <h2 style={{margin: 0}}>Picture</h2>
+          <FileSlot kind="image" file={s.image} busy={act.busy === 'image'} onFile={upload('image')} emptyText="Add the picture you made in ChatGPT" />
+        </section>
+        <section className="card stack" aria-label="Clip">
+          <h2 style={{margin: 0}}>Clip</h2>
+          <FileSlot kind="clip" file={s.clip} busy={act.busy === 'clip'} onFile={upload('clip')} emptyText={s.image ? 'Add the clip' : 'Add the picture first, then the clip'} />
+        </section>
+      </div>
+
+      <section className="card stack" aria-label="Check the shot">
+        <h2 style={{margin: 0}}>Check the shot</h2>
+        <div className="row">
+          <button className={`btn${next === 'review' ? ' primary' : ''}`} disabled={!s.clip || s.status === 'approved' || !!act.busy} onClick={() => post('looks-good')}>
+            {s.status === 'approved' ? '✓ Approved' : 'Looks good'}</button>
+          <button className="btn" disabled={s.status === 'redo' || !!act.busy} onClick={() => post('redo')}>Redo</button>
+          {next === 'next' && s.next ? <Link className="btn primary" href={shotHref(Number(id), s.next)}>Continue to shot {pad2(s.next)}</Link> : null}
+          {next === 'next' && !s.next ? <Link className="btn primary" href={projectHref(Number(id))}>Continue to the shot list</Link> : null}
+        </div>
+        <p className="small muted" style={{margin: 0}}>{s.clip ? 'Looks good approves this shot. Only your click does that.' : 'Looks good is available once the clip is added.'}</p>
+      </section>
+
+      <section className="card stack" aria-label="Copy a correction for ChatGPT">
+        <h2 style={{margin: 0}}>Copy a correction for ChatGPT</h2>
+        <label className="field" style={{margin: 0}}><span className="small">What is wrong with this shot?</span>
+          <textarea value={problem} onChange={e => setProblem(e.target.value)} rows={3} style={{width: '100%'}}
+            placeholder="e.g. Kay should hold the plant, and the line is too long for 3 seconds." /></label>
+        <div className="row"><CopyButton text={problem.trim() ? correctionMessage(s, problem) : ''} label="Copy the message for ChatGPT" />
+          <span className="small muted">Paste it into ChatGPT, then paste ChatGPT&apos;s new shot into the shot list (Paste the next batch).</span></div>
+        {problem.trim() ? <Text text={correctionMessage(s, problem)} /> : null}
+      </section>
+
+      <section className="card stack" aria-label="Your notes">
+        <h2 style={{margin: 0}}>Your notes</h2>
+        <textarea value={notes ?? s.notes} onChange={e => setNotes(e.target.value)} rows={3} style={{width: '100%'}} placeholder="Only for you." />
+        <div><button className="btn sm" disabled={notes === null || notes === s.notes || !!act.busy} onClick={saveNotes}>Save notes</button></div>
+      </section>
+
+      <details className="card small">
+        <summary>Details</summary>
+        <div className="stack" style={{marginTop: 10}}>
+          <b>Earlier text of this shot</b>
+          {!(s.history || []).length ? <span className="muted">Nothing changed yet.</span> : (s.history || []).slice().reverse().map((h: any, i: number) => (
+            <div key={i} className="stack" style={{borderLeft: '3px solid var(--line)', paddingLeft: 10}}>
+              <span className="muted">{h.at ? new Date(h.at).toLocaleString() : ''}{h.note ? ` · ${h.note}` : ''}</span>
+              {Object.entries(h.old || {}).map(([k, v]) => <div key={k}><span className="muted">{FIELD_LABEL[k] || k} before:</span>
+                <pre className="mono" style={{whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: 0}}>{historyValue(v)}</pre></div>)}
+            </div>))}
+          {(s.files_history || []).length ? <><b>Replaced files (kept)</b>{(s.files_history || []).map((f: any, i: number) => (
+            <span key={i}><a href={f.url} target="_blank" rel="noreferrer">{f.name}</a> <span className="muted">({f.was === 'clip' ? 'clip' : 'picture'})</span></span>))}</> : null}
+          <div><button className="btn sm" disabled={!!act.busy} onClick={() => { if (s.archived || confirm('Archive this shot? It is hidden from the list; nothing is deleted.')) post(s.archived ? 'unarchive' : 'archive'); }}>
+            {s.archived ? 'Unarchive this shot' : 'Archive this shot'}</button></div>
+        </div>
+      </details>
+    </div>
+  </>;
+}

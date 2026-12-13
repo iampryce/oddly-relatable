@@ -2,13 +2,13 @@
 // old and empty items are hidden (never deleted). Pure helpers, tested in home.test.ts.
 export type Tone = '' | 'good' | 'warn' | 'bad' | 'busy';
 export type HomeItem = {
-  key: string; kind: 'explainer' | 'remake'; id: number; title: string; href: string;
+  key: string; kind: 'explainer' | 'remake' | 'fromvideo'; id: number; title: string; href: string;
   status: {tone: Tone; text: string}; updated: string | null; hidden: boolean;
 };
 
 const DAY = 86400000;
 export const RECENT = 6;
-export const KIND_LABEL: Record<HomeItem['kind'], string> = {explainer: 'Explainer', remake: 'Voiced Skit'};
+export const KIND_LABEL: Record<HomeItem['kind'], string> = {explainer: 'Explainer', remake: 'Voiced Skit', fromvideo: 'Voiced Skit · From video'};
 
 // An Explainer's plain status (the list API gives its status word).
 export function explainerStatus(status: string): {tone: Tone; text: string} {
@@ -61,6 +61,16 @@ export function itemFromEpisode(e: {id: number; title: string; stage: string; ne
   return {key: `e${e.id}`, kind: 'remake', id: e.id, title: e.title || `Episode ${e.id}`, href: `/episodes/${e.id}`,
     status: episodeStatus(e.stage, e.next_step || ''), updated: e.updated_at || null,
     hidden: isHidden('remake', '', e.stage, e.created_at || e.updated_at || null, now, e.kind === 'narrated_short')};
+}
+
+// A Voiced Skit "From video" shot list: the API already gives one plain status. Hidden (never deleted) when nobody
+// started it more than a day ago, like the others.
+export function itemFromFromVideo(p: {id: number; title: string; step: string; status: {tone: Tone; text: string};
+    counts?: {shots: number}; updated_at?: string | null; created_at?: string | null}, now = Date.now()): HomeItem {
+  const created = p.created_at || p.updated_at || null;
+  const old = created ? now - Date.parse(created) > DAY : false;
+  return {key: `v${p.id}`, kind: 'fromvideo', id: p.id, title: p.title || `Shot list ${p.id}`, href: `/voiced/from-video/${p.id}`,
+    status: p.status, updated: p.updated_at || null, hidden: old && !(p.counts?.shots) && p.step === 'setup'};
 }
 
 export function recentItems(items: HomeItem[]): HomeItem[] {

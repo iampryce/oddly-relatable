@@ -8,7 +8,7 @@ import {useRouter} from 'next/navigation';
 import {api, isVideoFile, uploadAudio} from '@/lib/api';
 import {useAction, useApi} from '@/lib/hooks';
 import {ErrorBox} from '@/components/ui';
-import {HomeItem, KIND_LABEL, itemFromEpisode, itemFromShort, recentItems} from '@/lib/home';
+import {HomeItem, KIND_LABEL, itemFromEpisode, itemFromFromVideo, itemFromShort, recentItems} from '@/lib/home';
 import {KEEP_VIDEO_TEXT, videoSeconds} from '@/components/VideoNotesOptions';
 import {SHORT_MAX, SOURCE_LIMIT} from '@/lib/remake';
 import {copyText} from '@/lib/clipboard';
@@ -20,14 +20,16 @@ import {money} from '@/lib/dashboard';
 export default function Home() {
   const shorts = useApi<any[]>('/explainer/shorts', 15000);
   const eps = useApi<any[]>('/episodes', 15000);
-  const items: HomeItem[] = [...(shorts.data || []).map(s => itemFromShort(s)), ...(eps.data || []).map(e => itemFromEpisode(e))];
+  const lists = useApi<any[]>('/from-video/projects', 15000);
+  const items: HomeItem[] = [...(shorts.data || []).map(s => itemFromShort(s)), ...(eps.data || []).map(e => itemFromEpisode(e)),
+    ...(lists.data || []).map(p => itemFromFromVideo(p))];
   const recent = recentItems(items);
   const loading = !shorts.data || !eps.data;
   return (
     <>
       <Make />
       <p className="small muted" style={{textAlign: 'center', marginTop: 8}}><Link href="/kit">Kit studio</Link>: two characters side by side, free to preview.</p>
-      <ErrorBox error={shorts.error || eps.error} />
+      <ErrorBox error={shorts.error || eps.error || lists.error} />
       <section aria-label="Recent videos" className="stack" style={{marginTop: 24}}>
         <h2 style={{margin: 0}}>Your videos</h2>
         {loading ? <p className="muted">Loading…</p> : !recent.length ? <p className="muted">Nothing in progress. Type an idea above to start.</p>
@@ -96,6 +98,11 @@ function Make() {
     } catch { setIdeasMsg('Could not get the ideas prompt.'); }
     setTimeout(() => setIdeasMsg(''), 4000);
   };
+  // Voiced Skit › From video: ChatGPT writes the shot table for a reference video; the owner pastes it into a new shot list.
+  const startList = () => run('list', async () => {
+    const p = await api('/from-video/projects', {body: {}});
+    router.push(`/voiced/from-video/${p.id}`);
+  });
   const make = () => run('make', async () => {
     if (path === 'explainer') {
       const s = await api('/explainer/shorts', {body: {idea: titleFor(idea, intake)}});
@@ -120,7 +127,9 @@ function Make() {
             <div className="muted">Voiced Skit · input: <b>Remake from video</b>. A Voiced Skit is a voiced video with lip-sync; starting it from a story idea is planned after the Explainer is finished.</div>
             {file ? <div className="spread"><span><b>{file.name}</b> <span className="muted">{(file.size / 1048576).toFixed(1)} MB</span></span>
               <button className="btn sm" onClick={() => { setFile(null); setRights(false); }}>Remove</button></div>
-              : <button className="btn" onClick={() => pick.current?.click()}>Choose a video or audio file</button>}
+              : <div className="stack"><button className="btn" onClick={() => pick.current?.click()}>Choose a video or audio file</button>
+                <div className="spread"><span>Or: ChatGPT is breaking down a reference video into shots for you.</span>
+                  <button className="btn sm" disabled={!!busy} onClick={startList}>{busy === 'list' ? 'Starting…' : 'Start a shot list from video · Free'}</button></div></div>}
             {file ? <label className="check"><input type="checkbox" checked={rights} onChange={e => setRights(e.target.checked)} />I have the right to use this recording</label> : null}
             {file && video ? <>
               <label className="check"><input type="checkbox" checked={keep} onChange={e => setKeep(e.target.checked)} />{KEEP_VIDEO_TEXT}. <b>Free</b></label>
