@@ -1,7 +1,9 @@
 # Production dashboard plan (step 1: plan only)
 
 Written 2026-12-13 from the owner's brief (`docs/inbox/chatgpt-dashboard-brief.md`, private, not committed). Updated the same
-day with the owner's decisions. **Nothing in this plan is built. Milestone 4 starts only when the owner writes "M4 go".**
+day with the owner's decisions and review findings. **Nothing in this plan is built. M4a starts only when the owner writes
+"M4a go".** (A first start of M4a on 2026-12-13 was paused by the owner before anything was committed; that unreviewed work is
+kept in `git stash` "M4a work in progress", not applied. It will be checked against this plan, and Gate 0, before it is used.)
 
 **Authority.** `docs/UX-STANDARD-v2.md` and `docs/dashboard-flow-style-plan.md` say what exists and how screens look. This plan
 extends them and replaces neither.
@@ -100,6 +102,10 @@ its own screenshots and the owner's go:
 | M9 Batches | Batch size (default 8) and "Release batch N" | 0039 |
 | M10 Export | Export files and a zip of approved clips | 0040 |
 
+**Dependencies:** M4b starts only after M4a is complete and approved by the owner. M5's waveform and timeline need the
+reference audio and waveform peaks from M4c, so M5 starts after M4c. Before any push or production migration, Gate 0
+(section 10) must be settled.
+
 The old plan's milestone 4 (local render) is deferred (decision 3). Its milestone 5 (paid provider buttons) stays a
 separate, later go.
 
@@ -110,12 +116,12 @@ down. Existing data is copied, never moved out of its old place, so a down-migra
 
 | Migration | Change |
 |---|---|
-| 0030 | `library_items`: global id (a stable text id such as `chr_7f3a`), kind (character or set), name, created_at, archived. `library_versions`: item id, version number, status (draft or locked), description, headwear, accessories, torso colour, sheet prompt, picture, voice, set notes (furniture, layout, lighting, continuity; sets only), source (typed, or Step 1 paste with its paste id), created_at, locked_at, draft text history. `library_angles`: version id, label, picture, position, archived. `from_video_refs` gains `library_version_id`; `role` stays on the project reference (a role belongs to one project). Data: each existing reference becomes one library item with version 1 (locked if the reference was locked). Two references with the same name in different projects become two items: nothing is merged by guess. |
+| 0030 | `library_items`: global id (a stable text id such as `chr_7f3a`), kind (character or set), name, created_at, archived. `library_versions`: item id, version number, status (draft or locked), description, headwear, accessories, torso colour, sheet prompt, picture, voice, set notes (furniture, layout, lighting, continuity; sets only), source (typed, or Step 1 paste with its paste id: an id in `from_video_pastes`), created_at, locked_at, draft text history. `library_angles`: version id, label, picture, position, archived. `from_video_refs` gains `library_version_id`; `role` stays on the project reference (a role belongs to one project). Data: each existing reference becomes one library item with version 1 (locked if the reference was locked). Two references with the same name in different projects become two items: nothing is merged by guess. The database rejects UPDATE and DELETE of a locked version and of the angle pictures of a locked version (section 6a). |
 | 0031 | `from_video_texts` gains `approved_at` (set only by the owner's click) and the studio-wide kinds `acting_bible`, `image_prefix` and `video_prefix`. The two prefixes are seeded as version 1 with the owner's exact sentences. `from_video_projects` gains `acting_bible_text_id` (the pinned version). Existing per-project acting-bible rows stay and are shown read-only in History. |
-| 0032 | `from_video_prompt_versions`: shot id, kind (image or video), number, text, sha256, paste id, created_at. Backfilled from each shot's current prompts and its history. `from_video_copies`: shot id, prompt version id, copied_at (one row per Copy press). |
+| 0032 | `from_video_prompt_versions`: shot id, kind (image or video), number, text, sha256, paste id (an id in `from_video_pastes`), created_at. Backfilled from each shot's current prompts and its history. `from_video_copies`: shot id, prompt version id, copied_at (one row per Copy press). |
 | 0033 | `from_video_uploads`: shot id, kind (picture or clip), attempt number, file, added_at, archived, and what it was made from: prompt version id, the picture upload id (clips), character version ids, set version ids, style lock text id, prefix text id. Existing pictures and clips are copied in with "made from: not recorded (uploaded before 2026-12-13)": nothing is guessed. |
-| 0034 | `from_video_snapshots`: shot id, created_at, and the ids of the style lock, acting bible and rules texts, character versions, set versions, image and video prompt versions, the approved picture and clip, plus a frozen copy of every text with its sha256. There is no update or delete route for it. |
-| 0035 | `from_video_reference` (one per project: private video, audio, duration, fps, size, waveform peaks, pasted transcript, its source) and `from_video_contact_sheets` (reference id, number, start and end time, file). |
+| 0034 | `from_video_snapshots`: shot id, created_at, and the ids of the style lock, acting bible and rules texts, character versions, set versions, image and video prompt versions, the approved picture upload and clip upload (both required: a snapshot is only made when the shot has both, from the owner's Approve click), plus a frozen copy of every text with its sha256. There is no update or delete route for it, and the database rejects UPDATE and DELETE on it (section 6a). |
+| 0035 | Created in this order: first `from_video_reference` (one per project: private video, audio, duration, fps, size, waveform peaks, pasted transcript, its source) then `from_video_contact_sheets` (reference id, number, start and end time, file), which points to it. |
 | 0036 | `from_video_beats`: shot id, position, start_s, end_s, speaker, listener, words, intention, start expression, eyes, eyebrows, mouth, head, hands, primary movement, secondary movement, hold, ending expression, intensity (1 to 3), history. |
 | 0037 | On `from_video_shots`: `visible` (names, left to right), `listeners`, `camera`, `framing`, `angle_choice` (reference name to angle id). |
 | 0038 | `from_video_reviews`: upload id (a clip), checklist, status, notes, decided_at (owner's click only). The shot status gains the six review values. Old values map: todo → Pending; image_ready and clip_ready → Generated; redo → Needs correction; approved → Approved. |
@@ -146,10 +152,39 @@ down. Existing data is copied, never moved out of its old place, so a down-migra
 - Shot has many ActingBeats.
 - Clip Upload has many Reviews.
 - Project has one Reference pack.
-- Reference pack has many ContactSheets.
-- Project has many Pastes.
+- Reference pack has many ContactSheets (the reference pack row is created first; each sheet points to it).
+- Project has many Pastes (table `from_video_pastes`, created by migration 0027; every paste stored verbatim).
+- LibraryVersion made by a Step 1 paste points to one Paste in `from_video_pastes` (0030, `source_paste_id`).
+- PromptVersion points to the Paste in `from_video_pastes` it came from (0032, `paste id`).
 - Project has many Exports.
 - Export points to the Snapshots it was made from.
+
+## 6a. Immutability in the database
+
+Having no edit route is not enough: a bug or a later route could still write. So the two immutable things are also
+protected by the database itself.
+
+**Which database:** production runs **PostgreSQL 16** (`studio-app/deploy/docker-compose.yml`, image `postgres:16-alpine`).
+The tests and local development use **SQLite**. Both support row triggers that reject a write, so this can be done.
+
+| Protected | Rule (both engines) |
+|---|---|
+| `from_video_snapshots` (0034) | A BEFORE UPDATE trigger and a BEFORE DELETE trigger that always reject: "A production snapshot never changes." |
+| `library_versions` (0030) | A BEFORE UPDATE trigger that rejects when the old row's status is `locked` (locking a draft is allowed: that update starts from `draft`), and a BEFORE DELETE trigger that rejects a locked row. |
+| `library_angles` (0030) | BEFORE UPDATE and BEFORE DELETE triggers that reject when the angle's version is locked. |
+
+- PostgreSQL: a PL/pgSQL trigger function that runs `RAISE EXCEPTION`, attached `BEFORE UPDATE OR DELETE ... FOR EACH ROW`.
+- SQLite: `CREATE TRIGGER ... BEFORE UPDATE ON ... WHEN OLD.status = 'locked' BEGIN SELECT RAISE(ABORT, '...'); END`.
+- The migration creates the triggers with `op.execute`, choosing the SQL by dialect. The downgrade drops the triggers
+  before it drops anything else.
+- Tests: on SQLite in every test run, and on PostgreSQL in the Gate 0 scratch database, an UPDATE and a DELETE written in
+  raw SQL against a snapshot and a locked version must both fail, and the row must be unchanged after.
+- **The limit, stated plainly:** triggers stop the app and any ordinary SQL. They do not stop a database administrator,
+  who can drop or disable a trigger (`ALTER TABLE ... DISABLE TRIGGER`), or a downgrade that drops the table. They protect
+  against mistakes, not against someone with full access to the database. The sha256 kept in every snapshot lets a later
+  check show that a frozen text was changed.
+- Revoking UPDATE and DELETE from the app's database role is a stronger PostgreSQL option, but the app connects as the
+  role that owns the tables, and an owner keeps those rights. It would need a separate role; that is not planned.
 
 ## 7. Screens and acceptance criteria
 
@@ -173,8 +208,10 @@ down. Existing data is copied, never moved out of its old place, so a down-migra
 - Lock, Unlock and Archive from milestone 3 become: Lock (locks the draft), Make a new version, Archive.
 
 ### M4a. Chat paste, Step 1 (changed)
-- A Step 1 paste never changes a locked version. When it differs, it makes a new draft version marked "not yet locked" and the chat says so by name.
-- A Step 1 paste may change a draft only when nothing has been uploaded from it; otherwise it makes a new draft.
+- A Step 1 paste never changes any existing version, locked or draft. A paste whose text differs from the version the
+  project uses always makes a new draft version marked "not yet locked", and the chat says so by name and version number.
+- A paste identical to an existing version makes nothing new (so pasting the same answer twice adds no versions).
+- Typed edits by the owner to a draft stay allowed, and each saved edit is kept in that draft's history.
 - A name that matches a library item used by no project in this paste is not linked by guess. The chat offers "Use the library's Kay (chr_7f3a)" or "Make a new Kay".
 - Unplaced text is flagged with its raw text, as today.
 
@@ -190,6 +227,8 @@ down. Existing data is copied, never moved out of its old place, so a down-migra
 - The project's old per-project acting-bible versions stay in History, read-only.
 - Image prefix and Video prefix boxes show the current version, read-only, with Copy and History.
 - "Change the prefix" asks for confirmation and saves a new version. The old version stays.
+- A newly pasted prefix is stored exactly as pasted, byte for byte (no trimming, no change of quotes or spaces; tested by
+  comparing the bytes saved with the bytes sent and with what Copy returns).
 - The Rules box holds project-specific rules (family framing, solicitor framing and other staging rules), stored as pasted.
 
 ### M4a. Shot card: prefix warnings (changed)
@@ -206,6 +245,9 @@ down. Existing data is copied, never moved out of its old place, so a down-migra
 - When the prompt changed after the last Copy, the upload shows "made from an older prompt (version N)".
 - Each picture and clip has "Made from" with the version numbers and links.
 - A shot's "Looks good" becomes **Approve**. Pressing it stores one snapshot. No other route makes a snapshot or sets Approved.
+- Approve is enabled only when the shot has a picture upload and a clip upload. If one is missing, the button is disabled
+  and says which: "Approve (add the picture first)", "Approve (add the clip first)" or "Approve (add the picture and the
+  clip first)". The route refuses the same way (409), so a snapshot always has both.
 - The snapshot is shown read-only under the shot ("Approved 13 Dec, 14:02: style lock v2, bible v3, rules v1, Kay v2, …"), with Copy of each frozen text.
 - Changing a character, the bible or a prompt later never changes an existing snapshot (tested by comparing sha256 values).
 - Redo after approval keeps the old snapshot. A later Approve adds a new one.
@@ -219,6 +261,10 @@ down. Existing data is copied, never moved out of its old place, so a down-migra
 - The waveform is drawn from peaks computed once, locally.
 - The player has play and pause, one-frame steps, scrubbing and the current timecode.
 - The transcript box stores a pasted transcript word for word, with Copy and History.
+- The extracted reference audio is labelled **"Test only, private"** wherever it appears.
+- No route can use the reference video, its audio, a frame or a contact sheet as a production asset (a shot picture or
+  clip, a character, set or angle picture, a voice, an export file) or as a generation reference. Each such route checks
+  the file's storage key and refuses anything under the reference pack's private folder (tested for every route).
 - Every button says "· Free". The page makes no network call.
 
 ### M5. Acting (new)
@@ -273,6 +319,107 @@ down. Existing data is copied, never moved out of its old place, so a down-migra
 
 ## 9. Not done
 
-- No code, migrations or screens for this plan. M4 waits for "M4 go".
+- No code, migrations or screens for this plan are committed. M4a waits for "M4a go"; the paused M4a work is in `git stash`.
+- Gate 0 is analysis only: no database was built, no migration changed.
 - No speech-to-text model was downloaded or installed.
 - The acceptance criteria are not yet tests. Each milestone turns its criteria into API and web tests.
+
+## 10. Gate 0: migration baseline (before any push or production migration)
+
+Read-only analysis, 2026-12-13. Nothing was run against any database, no migration was changed, and nothing was marked as
+applied (`alembic stamp`) or skipped.
+
+### a. Every migration, with its parent
+
+| Revision | File | down_revision | local main | origin/main | feat/ai-shots-dashboard |
+|---|---|---|---|---|---|
+| 0001 | 0001_initial_studio_schema | (none) | yes | yes | yes |
+| 0002 to 0021 | one each, 0002_character_voice … 0021_kit_projects | the number before (0002 → 0001, …, 0021 → 0020) | yes | yes | yes |
+| 0022 | 0022_ai_shots | 0021 | yes | yes | yes |
+| 0023 | 0023_ai_shot_projects | 0022 | no | no | yes |
+| 0024 | 0024_ai_shot_layout | 0023 | no | no | yes |
+| 0025 | 0025_ai_shot_sound | 0024 | no | no | yes |
+| 0026 | 0026_ai_shot_assemble | 0025 | no | no | yes |
+| 0027 | 0027_from_video | **0022** | yes | no | no |
+| 0028 | 0028_from_video_characters | 0027 | yes | no | no |
+| 0029 | 0029_from_video_acting_texts | 0028 | yes | no | no |
+
+(0002 to 0021 were each read: every one revises the number just before it, on all three branches.) There is no remote
+copy of feat/ai-shots-dashboard. A third branch, `push-app` (11 commits ahead of main, 41 behind), has its own
+`0022_publish_packs` revising 0021: the **same revision id "0022"** as main's `0022_ai_shots`. Alembic cannot hold two
+revisions with one id, so that branch can never merge as it is; its 0024 note already says so.
+
+### b. Production and origin/main
+
+- Production is at **0022** (the owner's statement; not checked from here, because this Mac has no access to it).
+- origin/main ends at **0022_ai_shots** (0001 to 0022, one head). So origin/main and production agree, provided
+  production's 0022 is `0022_ai_shots` and not `0022_publish_packs` (see the test plan, step 1).
+- Local main adds 0027, 0028 and 0029 on top of 0022 (not pushed).
+
+### c. Does 0027 point at 0026?
+
+**No. On every branch that has it, 0027's down_revision is "0022", not "0026".** Its docstring explains the number:
+"Numbered 0027 because the unmerged branch feat/ai-shots-dashboard holds 0023-0026: when that branch merges, set
+down_revision here to '0026'". So 0027 skips the numbers 0023 to 0026 to leave room for that branch, but chains directly
+on 0022 today. Alembic orders by the down_revision chain, not by the number, so the gap is harmless.
+
+What 0023 to 0026 hold on feat/ai-shots-dashboard (all additive, all about "AI shots"; nothing touches From video):
+- 0023: new table `ai_shot_projects` (idea chat, beats, cast, part pictures, imports).
+- 0024: column `layout` on `ai_shot_projects` (default "stack2").
+- 0025: new tables `ai_sounds` and `ai_music`; column `sound` (JSON, default "{}") on `ai_shot_projects`.
+- 0026: column `assemble` (JSON, default "{}") on `ai_shot_projects`.
+
+The branch is 15 commits ahead of main and 34 behind (merge base 3785539). Its commits include AI shots M1 to M5 (paid
+calls through the engine layer, engines off) and decision documents E-21 to E-24 marked PROPOSED.
+
+### d. Options
+
+**Option A: merge feat/ai-shots-dashboard (0023 to 0026) first, then set 0027's down_revision to "0026".**
+- Chain: 0022 → 0023 → 0024 → 0025 → 0026 → 0027 → 0028 → 0029.
+- Risks:
+  - It brings 15 commits of AI shots code, including paid-call features and screens, that the owner has not reviewed
+    for production. With this repo's deploy rule, a push of main would ship that code.
+  - Its decision documents (E-21 to E-24, PROPOSED) collide with the pending "approve E-21" (the lit night sets).
+  - It is 34 commits behind main, including the clean-up that removed `_to_delete/`, so expect merge conflicts.
+  - It changes one line in an existing migration (0027's down_revision).
+  - Production would then run four more migrations (two new tables, three new columns) in the same deploy.
+
+**Option B: keep the From video migrations on 0022.** As the owner wrote it, "renumber 0027 and later so they chain on
+0022". They already chain on 0022, so **no renumbering is needed**: 0027's down_revision is "0022" today. Option B
+therefore means: leave the files as they are, and change only the docstring note in 0027 that says to re-point it at
+0026 later. A renumber to 0023 to 0025 would gain nothing, and it would collide with the AI shots numbers if that branch
+ever merges.
+- Chain: 0022 → 0027 → 0028 → 0029 (→ 0030, 0031 for M4a).
+- Risks:
+  - If feat/ai-shots-dashboard merges later, its 0023 to 0026 must be given new ids after the head at that time
+    (for example 0032 to 0035), with 0023's down_revision set to that head. Its own migration tests must be updated.
+  - Any database that ever ran that branch's migrations (a developer's copy at 0026) would hold revision ids unknown to
+    main. It would need its own careful repair. Production never did, per the owner.
+  - The numbers stay out of order on disk (0022, then 0027). That is cosmetic only.
+
+### e. Test plan (not run yet)
+
+All inside Docker with `--network none`, on a scratch database that is thrown away after:
+1. **Production check (owner, read-only):** the owner runs `SELECT version_num FROM alembic_version;` on production and
+   confirms it says `0022`, and that the tables `ai_shot_runs` and `ai_shot_steps` (made by `0022_ai_shots`) exist
+   and `publish_packs` / `publish_posts` (made by `0022_publish_packs`) do not.
+   Optionally a schema-only dump (`pg_dump --schema-only`, no data, no passwords) so the scratch database can be compared.
+2. **Scratch PostgreSQL 16 at 0022:** start `postgres:16-alpine` with `--network none` and its socket folder on a shared
+   Docker volume. Run the app image (`or-ci-replica:local`, which has psycopg 3 and alembic), also with `--network none`,
+   with the same volume, connecting over the socket. `alembic upgrade 0022`, then insert a few rows in every table that
+   has data in production (episodes, characters, ai shots) so the upgrade runs over real-looking rows.
+3. **Apply the chosen chain:** `alembic upgrade head` one revision at a time (`alembic upgrade +1`), recording each step.
+   No `stamp`, no skipped revision.
+4. **Verify:**
+   - `alembic heads` shows one head.
+   - `alembic current` equals the head.
+   - `alembic_version` has exactly one row.
+   - `alembic history` lists every revision from 0001 to the head with no gaps in the chain.
+   - Every expected table and column exists (compared with SQLAlchemy's `inspect` against the models, and with the
+     production schema dump when the owner provides one).
+   - The rows inserted at 0022 are all still there and unchanged.
+   - The triggers from section 6a reject a raw UPDATE and DELETE.
+5. **Reverse and repeat:** `alembic downgrade 0022` one step at a time, then check that the schema equals the 0022 schema
+   from step 2, and the step-2 rows are intact. Then upgrade to head again.
+6. Run the same steps on SQLite, which the existing `test_migrations.py` and `test_from_video.py` already partly cover.
+7. Report the full log to the owner. Nothing touches production until the owner reads it and gives a separate go.

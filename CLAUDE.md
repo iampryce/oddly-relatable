@@ -153,9 +153,15 @@ versioned acting bible in the Library pinned per project; exports only; a shared
 versions never change, edits and re-pastes make drafts); contact sheets "analysis only"; two locked, versioned prompt prefixes
 used only for warnings; every picture and clip records what it was made from; Approve stores an immutable production
 snapshot; ChatGPT writes every prompt. M4 is split: M4a library and locked texts (0030, 0031), M4b traceability and snapshot
-(0032 to 0034), M4c reference pack (0035), then M5 to M10 (0036 to 0040). **Do not start M4 until the owner writes "M4 go".**
+(0032 to 0034), M4c reference pack (0035), then M5 to M10 (0036 to 0040). M4b needs M4a approved; M5 needs M4c.
+Review findings added: Step 1 never changes any existing version; prefixes stored byte for byte; Approve needs a picture
+and a clip; reference audio and contact sheets never usable as assets; database triggers make snapshots and locked versions
+immutable (PostgreSQL 16 in production, SQLite in tests); **Gate 0** (section 10): 0027 chains on 0022 (not 0026), the
+AI shots branch holds 0023 to 0026, `push-app` has a second "0022"; options A and B and a scratch-database test plan.
+**Do not start M4a until the owner writes "M4a go".** A paused, uncommitted M4a start is kept in `git stash` ("M4a work in
+progress"), not applied.
 
-**Waiting on the owner:** "M4 go"; review of the `m3-*` and `fo-*` screenshots before any deploy;
+**Waiting on the owner:** "M4a go"; the Gate 0 choice (A or B) and the production `alembic_version` check; review of the `m3-*` and `fo-*` screenshots before any deploy;
 the Pixabay licence link for the AtlasAudio "Inspirational" track; the first real ChatGPT answers for the From video
 fixtures (the `sample-*` files are hand-made); the `motion/` decision; the "Yeah." caption decision for the v6 film (stopped
 until then); E-21; the security recovery before any push.
