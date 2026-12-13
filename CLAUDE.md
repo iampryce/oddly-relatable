@@ -94,13 +94,41 @@ BEFORE deploying any new or changed screen). Not yet applied: the new Home page 
 stays in `code_engine/stories/` with `"style_lock": null`). The first video is a brand-new story made through the dashboard once the
 cap-stickman style is approved.
 
+**Voiced Skit › From video (local commits 2026-12-13, NOT pushed, NOT deployed, screens not yet reviewed by the owner):**
+ChatGPT (the owner's Go plan, copy and paste only) writes a shot table, image prompts and video prompts for a reference
+video. The owner pastes the whole answer once per batch, and the dashboard does the rest. Plan:
+`docs/voiced-from-video-plan-v2.md`.
+- **API:** migration **0027** (`from_video_projects`, `_shots`, `_refs`, `_pastes`; `down_revision` 0022). When
+  `feat/ai-shots-dashboard` (0023–0026) merges, set it to 0026.
+- **Code:** `from_video.py` (plain-code parser: tables, `Shot 01` headings, labelled lines, fenced prompts; text is stored
+  verbatim; what cannot be placed is flagged with its raw text, never guessed) and `from_video_routes.py`
+  (`/api/from-video`).
+- **Batches:** every paste is kept verbatim. A later batch adds shots or updates them by number, keeps attached files,
+  and moves the old text to the shot's history.
+- **Status and approval:** each shot is To do, Image ready, Clip ready, Approved or Redo. Approved comes only from the
+  owner's Looks good click; a new file or changed text removes it.
+- **Flags:** more than 2.5 words per second, the same line twice, a missing prompt, a reference with no picture.
+- **Screens:** `/voiced/from-video` (list), `/[id]` (name and notes → paste → shots), `/[id]/shot/[n]` (Copy buttons, references,
+  picture and clip slots, Looks good, Redo, correction message), `/[id]/refs`, `/archive`. The menu gains Archive, and Home
+  lists the shot lists.
+- **Tests:** `tests/test_from_video.py` on HAND-MADE `tests/fixtures/voiced/sample-*.txt`, and `web/lib/fromVideo.test.ts`.
+  On the Mac, offline in Docker (`or-ci-replica:local`, about 6.5 min), the full fast API suite passes except
+  `test_video1_pixels`, `test_blender_director` and `test_episode_sets`. Those three also fail on untouched main 92d6242 in
+  that image. All 160 web tests and the typecheck pass. `next build` and screenshots cannot run offline: this Intel Mac has
+  only the macOS Next compiler (`swc-darwin-x64`), and the Linux one would need a download.
+  The owner's first real ChatGPT answers (the fresh will-reading analysis) go in `tests/fixtures/voiced/` when he has them.
+- **Note:** a `references/` folder is git-ignored repo-wide (`.gitignore` line 13), hence the `/refs` path.
+
 **Waiting on the owner:** the Pixabay licence link for the AtlasAudio "Inspirational" track (upload it in Music);
-running the flow with a new ChatGPT story.
+running the flow with a new ChatGPT story; review of the From video screenshots before any deploy; the first real ChatGPT
+answers for the From video fixtures.
 
 **Next:** Phase 6 publishing (YouTube Private first), the OpenAI API story button (cost shown first), cutout_ai style.
+From video: a later milestone adds price-shown Generate buttons (picture and clip, through the engine layer's spend guard)
+and branding (logo, intro and outro, captions), then the assembled export.
 
 **Known risks:** main deploys only when the NEWEST pushed commit touches `studio-app/` (Deploy diffs HEAD~1): push app commits
-last or alone; the Mac cannot run the API suite (CI only); Homebrew does not work on this Mac.
+last or alone; the Mac runs the fast API suite only in Docker with the `or-ci-replica:local` image (slow tests are CI only); Homebrew does not work on this Mac.
 
 ## 5. Pointers
 - `docs/studios.md`: studios, gates, target folder tree, migration list, open decisions.
