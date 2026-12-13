@@ -185,6 +185,12 @@ def a_shrug(tl,t0,d,tgt,em,A):
 def a_nod(tl,t0,d,tgt,em,A):
     tl.P(t0,t0+0.1,yaw=0); tl.yaw=0
     tl.osc('np',t0,t0+d,6,10*A,2.0)
+@action('talk',2.0,0.6,'camera')
+def a_talk(tl,t0,d,tgt,em,A):
+    """silent talking (an Explainer has no voice): the Blender stage has no mouth channel, so the head carries it - a small nod about every 0.8 s and a slight turn"""
+    tl.P(t0,t0+0.25,yaw=0); tl.yaw=0
+    tl.osc('np',t0+0.25,t0+d,2,4*A,1.25)
+    tl.osc('ny',t0+0.25,t0+d,0,3*A,0.6)
 @action('proud_pose',2.0,1.0,'camera')
 def a_proud(tl,t0,d,tgt,em,A):
     tl.P(t0,t0+0.25,yaw=0); tl.yaw=0
