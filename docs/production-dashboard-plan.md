@@ -661,7 +661,7 @@ versioned in the Library, the prefixes are versioned, and project rules are stor
   seven animation rules word for word (which prompt kind each rule applies to is set per rule). A miss is a flag on the shot
   card naming the rule; the prompt is never changed.
 
-### Shot card (P2 and M4b, extended; goes with M7)
+### M7, continued: the shot card (extends P2 and M4b)
 **(d) Shot card.** Covered: the image prompt, the video prompt, the spoken line and the six acting fields (audio moment,
 acting table, start expression, primary action, secondary action, listener reaction), each with Copy; the big Copy prompt;
 provider links (P1: ChatGPT, Google Flow, Grok); a clip upload slot. **New:**
@@ -684,6 +684,44 @@ own sound), refusal of a short clip, provenance per piece. **New:**
 - an **end report** stored with each build: the shot map (shot, start and end in the video, which clip, hold and region
   used), short or long clips, and sync (each spoken line's time against the voice track and the trigger times).
 - Holds are only a start hold until a trigger time chosen by the owner; the "never hold the last frame" answer stays.
+
+## 7b. Gap list from ChatGPT spec (2026-12-13; plan only, not built)
+
+ChatGPT wrote a 27-section "Production Dashboard Specification". **The studio is not rebuilt from it.** Kept as they are:
+PostgreSQL 16 in production (the spec's SQLite or local-first direction is not adopted; SQLite stays for tests only), the
+UX standard top menu Home · Library · Archive · Settings (not the spec's 10-item menu), and the Library with versions,
+which already exists (the spec's Phase 1 is not done again). Only the six items below are taken from it, each under its
+milestone, with what is covered and what is missing.
+
+| # | Item | Milestone | Already covered | Missing (new) |
+|---|---|---|---|---|
+| a | Story-specific rules per story, shown separately from global rules | M7 (with the rule set of 7a c) | Project Rules box on Style and rules (M4a): per project, versioned, stored as pasted, separate from the Library acting bible and the global prefixes. | Style and rules shows two labelled groups, **"This story's rules"** (editable, versioned) and **"Global rules"** (style lock, rule set, acting bible, prefixes; read-only, with the version pinned). M7 flags name which group a missed rule belongs to. |
+| b | Dialogue and voice records per shot: speaker, exact line, start and end time, audio file, one voice per character, missing-voice list | M6 (with the voice step of 7a f) | Speaker, exact line (word for word) and the shot's start and end time on every shot; one voice per character (character and library voice, replaced voices kept); the project's voice track (M4d). | A **dialogue record** per spoken line in a shot (a shot can hold more than one): speaker, exact line, start and end time inside the voice track, and an optional audio file for that line (stored with a new key; refused if it is reference audio). The missing-voice list of 7a f. |
+| c | Version comparison of an old and a new clip for the same shot | M8 | M8 already plans "clip attempts can be compared; the owner picks the one to approve". M4b keeps every attempt with Made from, and the snapshot keeps the approved one. | Not new. Detail added: the comparison plays two attempts side by side, in sync, with their Made from and lengths, including the approved (snapshot) clip against a newer attempt. |
+| d | Export package: ordered clips, target durations, audio notes, assembly notes | M10 | M10 plans a zip of approved clips named in order, shot order and timing (CSV, so target durations), dialogue and audio information, and editing instructions. | Not new. Detail added: the package includes the newest M10a build's end report (7a e) as the assembly notes, and the dialogue records (b) as the audio notes. |
+| e | Prompt check: a close-up prompt mentions the blinking of visible neighbouring characters | M7 (needs M6's visible characters and framing) | Nothing. | **New flag:** when a shot's framing is a close-up and M6 lists other visible characters, the video prompt must mention blinking for each of them (by name); otherwise "Close-up: Kay is visible and her blinking is not described". A flag only; the prompt is never changed. |
+| f | A Home card per story: status, shot count, approved shots, shots awaiting review | M8 (awaiting review is M8's status) | Home lists each story with its status; the API already counts shots and approved shots, and the project list page shows them. | The Home card shows "12 shots · 4 approved · 3 awaiting review" (awaiting review: a clip is in and the owner has not approved it). |
+
+**Notes.**
+- **Optional gates for short stories:** for a story under 60 seconds, the outline and script approval gates are optional:
+  the owner may skip them, and the studio never blocks shot work on them. Longer stories keep them. Skipping is the owner's
+  choice, never automatic approval.
+- **Reference analysis is optional:** a story can start from an original idea with no reference video. M4c (Reference) is
+  then simply empty; no step, button or check needs a reference video, and Build full video does not need one.
+
+**Rule: Story 01 records stay proposed.** Story 01's records (the room, the four-seated-four-standing layout, FRAME_01 to
+FRAME_05 and the cast) are stored as **"proposed"** until the owner approves them. In the studio, "proposed" is the draft
+state: draft frames (M4d), draft library versions ("not yet locked") and unapproved shots. Nothing from Story 01 is marked
+approved, locked or snapshotted by any import, migration or paste; only the owner's click does that.
+
+**Proposed build order for Story 02 (none of it started):**
+1. M4d Frames and M10a Assemble: built (`637fe6c`), waiting for the owner's review.
+2. Checkpoint 2, after the owner writes "checkpoint 2 go": M5 acting beats and reaction triggers (with the story idea);
+   M6 who is on screen (with the dialogue records and the voice step); M7 prompt checks (with the versioned rule set,
+   story rules shown apart from global rules, the close-up blinking check and the shot card's clip check).
+3. Export: M10, then the M10a extensions of 7a e (start hold, frozen region, step reaction, music track, end report).
+
+M8 Review and M9 Batches are not in this order; they keep their place in section 5 until the owner places them.
 
 ## 8. Flags still open
 
