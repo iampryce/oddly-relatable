@@ -36,10 +36,10 @@ test('Copy changes nothing: the clipboard gets exactly the stored prompt, and th
   assert.equal(JSON.stringify(shot), frozen);
 });
 
-test('one main button: Copy prompt before the picture and the clip, Looks good when checking, Next shot when approved', () => {
+test('one main button: Copy prompt before the picture and the clip, Approve when checking, Next shot when approved', () => {
   assert.equal(mainQuickAction({status: 'todo', image: null, clip: null}), 'copy');
   assert.equal(mainQuickAction({status: 'image_ready', image: PIC, clip: null}), 'copy');
-  assert.equal(mainQuickAction({status: 'clip_ready', image: PIC, clip: PIC}), null);     // Looks good is the main button
+  assert.equal(mainQuickAction({status: 'clip_ready', image: PIC, clip: PIC}), null);     // Approve is the main button
   assert.equal(mainQuickAction({status: 'approved', image: PIC, clip: PIC}), 'next');
   assert.equal(mainQuickAction({status: 'redo', image: PIC, clip: PIC}), 'copy');
 });

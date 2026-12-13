@@ -3,6 +3,7 @@
 for byte, approval only by the owner's click, re-pasting keeping attached files and history, archive only, and the
 0027 migration."""
 import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -206,10 +207,10 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.shot(pid, 1)["status"], "clip_ready")
         statuses = {s["status"] for s in self.c.get(f"/api/from-video/projects/{pid}").json()["shots"]}
         self.assertNotIn("approved", statuses)
-        r = self.c.post(f"/api/from-video/projects/{pid}/shots/2/looks-good")
-        self.assertEqual(r.status_code, 400)
-        self.assertIn("Add the clip first", r.json()["detail"])
-        s = self.c.post(f"/api/from-video/projects/{pid}/shots/1/looks-good").json()
+        r = self.c.post(f"/api/from-video/projects/{pid}/shots/2/approve")
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("Add the picture and the clip first", r.json()["detail"])
+        s = self.c.post(f"/api/from-video/projects/{pid}/shots/1/approve").json()
         self.assertEqual((s["status"], s["status_label"]), ("approved", "Approved"))
         from oddstudio.db import new_session
         from oddstudio.models import FromVideoShot
@@ -218,7 +219,7 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(row.approved_by, "owner@example.com")
         # a new clip removes the approval; so does a re-paste that changes the shot's text
         self.assertEqual(self.put(f"/projects/{pid}/shots/1/clip?name=b.mp4", MP4_2).json()["status"], "clip_ready")
-        self.c.post(f"/api/from-video/projects/{pid}/shots/1/looks-good")
+        self.c.post(f"/api/from-video/projects/{pid}/shots/1/approve")
         self.paste(pid, sample("sample-table.txt").replace("hands on hips", "arms folded"))
         s = self.shot(pid, 1)
         self.assertEqual(s["status"], "clip_ready")
@@ -738,8 +739,177 @@ class ProvidersTests(unittest.TestCase):
         self.assertEqual(hits, [])
 
 
+class TraceTests(unittest.TestCase):
+    """M4b: prompt versions, the Copy log, what each picture and clip was made from, Approve and the production snapshot."""
+    setUp, tearDown = ApiTests.setUp, ApiTests.tearDown
+    new, paste, shot, put = ApiTests.new, ApiTests.paste, ApiTests.shot, ApiTests.put
+
+    def copy(self, pid, n, kind):
+        s = self.shot(pid, n)
+        r = self.c.post(f"/api/from-video/projects/{pid}/shots/{n}/copies", json={"version_id": s["prompt_now"][kind]["id"]})
+        self.assertEqual(r.status_code, 200, r.text)
+        return s["prompt_now"][kind]["number"]
+
+    def project_with_refs(self):
+        pid = self.new()
+        self.paste(pid, sample("sample-table.txt"))
+        for name, kind in (("Kay", "character"), ("Rob", "character"), ("Flat living room", "set")):
+            r = self.put(f"/projects/{pid}/refs?name={name.replace(' ', '%20')}&kind={kind}", PNG)
+            self.assertEqual(r.status_code, 200, r.text)
+        return pid
+
+    def test_prompt_versions_come_from_pastes_and_each_copy_press_is_logged_without_changing_the_shot(self):
+        pid = self.new()
+        first = self.paste(pid, sample("sample-table.txt"))
+        s = self.shot(pid, 1)
+        self.assertEqual([v["number"] for v in s["prompt_versions"]["image"]], [1])
+        self.assertEqual(s["prompt_now"]["image"]["number"], 1)
+        from oddstudio.db import new_session
+        from oddstudio.models import FromVideoPromptVersion
+        import hashlib
+        with new_session() as db:
+            v1 = db.get(FromVideoPromptVersion, s["prompt_now"]["image"]["id"])
+            self.assertEqual((v1.text, v1.paste_id), (s["image_prompt"], first["paste_id"]))
+            self.assertEqual(v1.sha256, hashlib.sha256(s["image_prompt"].encode("utf-8")).hexdigest())
+        self.paste(pid, sample("sample-table.txt"))                     # the same answer: no new version
+        self.assertEqual(len(self.shot(pid, 1)["prompt_versions"]["image"]), 1)
+        second = self.paste(pid, sample("sample-table.txt").replace("hands on hips", "arms folded"))
+        s2 = self.shot(pid, 1)
+        self.assertEqual([v["number"] for v in s2["prompt_versions"]["image"]], [2, 1])
+        self.assertEqual(s2["prompt_versions"]["image"][0]["paste_id"], second["paste_id"])
+        self.assertEqual(len(s2["prompt_versions"]["video"]), 1)        # the video prompt did not change
+        # Copy: one row per press, of the version shown; the shot itself never changes
+        keep = {k: s2[k] for k in ("image_prompt", "video_prompt", "status", "history", "image", "clip", "approved_at")}
+        self.assertEqual(self.copy(pid, 1, "image"), 2)
+        self.copy(pid, 1, "image")
+        self.copy(pid, 1, "video")
+        s3 = self.shot(pid, 1)
+        self.assertEqual({k: s3[k] for k in keep}, keep)
+        self.assertEqual([v["copies"] for v in s3["prompt_versions"]["image"]], [2, 0])
+        self.assertEqual(s3["prompt_now"]["image"]["last_copied"], 2)
+        other = self.shot(pid, 2)["prompt_now"]["image"]["id"]           # a version of another shot is refused
+        r = self.c.post(f"/api/from-video/projects/{pid}/shots/1/copies", json={"version_id": other})
+        self.assertEqual(r.status_code, 404)
+
+    def test_uploads_record_what_they_were_made_from(self):
+        pid = self.project_with_refs()
+        r = self.put(f"/projects/{pid}/shots/3/image?name=first.png", PNG)  # nothing copied yet: said plainly, not guessed
+        up = r.json()["uploads"][0]
+        self.assertEqual((up["kind"], up["attempt"], up["recorded"]), ("picture", 1, True))
+        self.assertIsNone(up["made_from"]["prompt"])
+        self.assertIn("No prompt was copied", up["note"])
+        self.assertEqual(self.copy(pid, 3, "image"), 1)
+        s = self.put(f"/projects/{pid}/shots/3/image?name=second.png", PNG2).json()
+        pic = s["uploads"][0]
+        mf = pic["made_from"]
+        self.assertEqual((pic["attempt"], pic["current"], mf["prompt"]["kind"], mf["prompt"]["number"]), (2, True, "image", 1))
+        self.assertFalse(mf["older_prompt"])
+        self.assertEqual([(c["name"], c["number"], c["locked"]) for c in mf["characters"]], [("Kay", 1, False), ("Rob", 1, False)])
+        self.assertEqual([x["name"] for x in mf["sets"]], ["Flat living room"])
+        self.assertTrue(all(x["gid"] for x in mf["characters"] + mf["sets"]))
+        self.assertEqual(mf["prefix"], {"kind": "image_prefix", "number": 1})
+        self.assertEqual(mf["style_lock"], {"studio": True})
+        self.c.put(f"/api/from-video/projects/{pid}/texts/style_lock", json={"text": "Bare round heads."})
+        # the clip: the video prompt copied, plus the picture it was animated from
+        self.copy(pid, 3, "video")
+        s = self.put(f"/projects/{pid}/shots/3/clip?name=c.mp4", MP4).json()
+        clip = s["uploads"][0]
+        self.assertEqual((clip["kind"], clip["made_from"]["prompt"]["kind"], clip["made_from"]["picture"]["attempt"]), ("clip", "video", 2))
+        self.assertEqual(clip["made_from"]["prefix"]["kind"], "video_prefix")
+        self.assertEqual(clip["made_from"]["style_lock"], {"number": 1})
+        # the prompt changes after the last Copy: the next upload says it was made from the older version
+        self.paste(pid, sample("sample-table.txt").replace("dripping plastic plant", "dripping fake plant"))
+        s = self.put(f"/projects/{pid}/shots/3/image?name=third.png", PNG).json()
+        third = s["uploads"][0]["made_from"]
+        self.assertEqual((third["prompt"]["number"], third["newest_prompt"], third["older_prompt"]), (1, 2, True))
+        self.assertEqual([u["attempt"] for u in s["uploads"] if u["kind"] == "picture"], [3, 2, 1])
+        self.assertEqual(sum(u["current"] for u in s["uploads"]), 2)       # one current picture, one current clip
+        self.assertIn("cannot see what you actually typed into Flow or Grok", s["made_from_limit"])
+
+    def test_approve_needs_the_picture_and_the_clip_and_stores_one_frozen_snapshot(self):
+        pid = self.project_with_refs()
+        approve = lambda: self.c.post(f"/api/from-video/projects/{pid}/shots/3/approve")
+        self.assertEqual(self.shot(pid, 3)["approve_problem"], "Approve (add the picture and the clip first)")
+        r = approve()
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("Add the picture and the clip first", r.json()["detail"])
+        self.put(f"/projects/{pid}/shots/3/image", PNG)
+        self.assertEqual(self.shot(pid, 3)["approve_problem"], "Approve (add the clip first)")
+        self.assertEqual(approve().status_code, 409)
+        pid2 = self.project_with_refs()                                   # a clip but no picture
+        self.put(f"/projects/{pid2}/shots/3/clip", MP4)
+        self.assertEqual(self.shot(pid2, 3)["approve_problem"], "Approve (add the picture first)")
+        self.assertEqual(self.c.post(f"/api/from-video/projects/{pid2}/shots/3/approve").status_code, 409)
+        from oddstudio.db import new_session
+        from oddstudio.models import FromVideoSnapshot
+        with new_session() as db:
+            self.assertEqual(db.query(FromVideoSnapshot).count(), 0)       # a refused Approve stores nothing
+        # a bible and rules to freeze
+        b = self.c.post("/api/from-video/library/acting-bible", json={"text": "Bible one."}).json()[0]
+        self.c.post(f"/api/from-video/library/acting-bible/{b['id']}/approve")
+        self.c.put(f"/api/from-video/projects/{pid}/acting-bible", json={"text_id": b["id"]})
+        self.c.put(f"/api/from-video/projects/{pid}/texts/rules", json={"text": "Family framing."})
+        self.c.put(f"/api/from-video/projects/{pid}/texts/style_lock", json={"text": "Bare round heads."})
+        kay = next(r for r in self.c.get(f"/api/from-video/projects/{pid}/refs").json() if r["name"] == "Kay")
+        self.c.put(f"/api/from-video/projects/{pid}/refs/{kay['id']}/description", json={"description": "red cap"})
+        self.put(f"/projects/{pid}/shots/3/clip", MP4)
+        s = approve().json()
+        self.assertEqual((s["status"], s["approve_problem"]), ("approved", ""))
+        self.assertEqual(len(s["snapshots"]), 1)
+        snap = s["snapshots"][0]
+        self.assertEqual((snap["number"], snap["created_by"]), (1, "owner@example.com"))
+        self.assertEqual((snap["style_lock"], snap["acting_bible"], snap["rules"]), ({"number": 1}, {"number": 1}, {"number": 1}))
+        self.assertEqual([(c["name"], c["number"]) for c in snap["characters"]], [("Kay", 1), ("Rob", 1)])
+        self.assertEqual((snap["image_prompt"], snap["video_prompt"]), ({"number": 1}, {"number": 1}))
+        self.assertEqual((snap["picture"]["attempt"], snap["clip"]["attempt"]), (1, 1))
+        import hashlib
+        whats = {f["what"] for f in snap["frozen"]}
+        self.assertTrue({"style_lock", "acting_bible", "rules", "character", "set", "image_prompt", "video_prompt"} >= whats >=
+                        {"style_lock", "acting_bible", "rules", "character", "image_prompt", "video_prompt"})
+        for f in snap["frozen"]:
+            self.assertEqual(f["sha256"], hashlib.sha256(f["text"].encode("utf-8")).hexdigest(), f["label"])
+        self.assertIn({"what": "character", "label": "Kay v1 · description", "name": "Kay", "version": 1, "field": "description",
+                       "text": "red cap", "sha256": hashlib.sha256(b"red cap").hexdigest()}, snap["frozen"])
+        self.assertEqual(approve().status_code, 409)                      # already approved: no second snapshot
+        before = [(f["label"], f["sha256"]) for f in snap["frozen"]]
+        # later changes never reach an existing snapshot: a new Kay version, a new bible, new rules, a new prompt
+        self.c.post(f"/api/from-video/projects/{pid}/refs/{kay['id']}/new-version")
+        self.c.put(f"/api/from-video/projects/{pid}/refs/{kay['id']}/description", json={"description": "blue cap"})
+        b2 = self.c.post("/api/from-video/library/acting-bible", json={"text": "Bible two."}).json()[0]
+        self.c.post(f"/api/from-video/library/acting-bible/{b2['id']}/approve")
+        self.c.put(f"/api/from-video/projects/{pid}/acting-bible", json={"text_id": b2["id"]})
+        self.c.put(f"/api/from-video/projects/{pid}/texts/rules", json={"text": "Solicitor framing."})
+        self.paste(pid, sample("sample-table.txt").replace("dripping plastic plant", "dripping fake plant"))
+        s = self.shot(pid, 3)
+        self.assertEqual(s["status"], "clip_ready")                       # the text changed: the approval was removed ...
+        self.assertEqual(len(s["snapshots"]), 1)                          # ... and the snapshot was kept, unchanged
+        self.assertEqual([(f["label"], f["sha256"]) for f in s["snapshots"][0]["frozen"]], before)
+        # Redo keeps the old snapshot; a later Approve adds a new one with the new versions
+        self.c.post(f"/api/from-video/projects/{pid}/shots/3/redo")
+        s = approve().json()
+        self.assertEqual([x["number"] for x in s["snapshots"]], [2, 1])
+        new = s["snapshots"][0]
+        self.assertEqual((new["acting_bible"], new["rules"], new["image_prompt"]), ({"number": 2}, {"number": 2}, {"number": 2}))
+        self.assertEqual([(c["name"], c["number"]) for c in new["characters"]], [("Kay", 2), ("Rob", 1)])
+        self.assertEqual([(f["label"], f["sha256"]) for f in s["snapshots"][1]["frozen"]], before)
+        with new_session() as db:
+            self.assertEqual(db.query(FromVideoSnapshot).count(), 2)
+
+    def test_only_the_approve_route_makes_a_snapshot(self):
+        """No other route in the app writes from_video_snapshots, and none but approve sets the status to approved."""
+        root = Path(__file__).resolve().parents[1] / "oddstudio"
+        writers = [p.name for p in root.glob("*.py") if re.search(r"FromVideoSnapshot\(\s*shot_id", p.read_text())]
+        self.assertEqual(writers, ["from_video_trace.py"])
+        trace = (root / "from_video_trace.py").read_text()
+        self.assertEqual(trace.count("FromVideoSnapshot(shot_id"), 1)
+        routes = (root / "from_video_routes.py").read_text()
+        self.assertEqual(routes.count("T.make_snapshot("), 1)
+        setters = [p.name for p in root.glob("from_video*.py") if 'status = "approved"' in p.read_text()]
+        self.assertEqual(setters, ["from_video_trace.py"])
+
+
 class ImmutabilityTests(unittest.TestCase):
-    """Section 6a checks 3 to 8 on SQLite, in raw SQL (checks 1 and 2 arrive with the snapshots table in M4b)."""
+    """Section 6a: all eight checks on SQLite, in raw SQL (3 to 8 from M4a; 1 and 2, the snapshots, from M4b)."""
     setUp, tearDown = ApiTests.setUp, ApiTests.tearDown
 
     def test_locked_versions_and_their_angles_are_refused_by_the_database(self):
@@ -778,6 +948,27 @@ class ImmutabilityTests(unittest.TestCase):
             c.execute(text("DELETE FROM library_versions WHERE id = :v"), {"v": v2})
         self.assertEqual(self._one("SELECT COUNT(*) FROM library_versions WHERE item_id = (SELECT id FROM library_items WHERE gid = 'chr_test0001')"), 1)
 
+    def test_a_snapshot_is_refused_any_update_or_delete_by_the_database(self):
+        """Section 6a checks 1 and 2 (M4b), in raw SQL; the row is unchanged after each refused write."""
+        from sqlalchemy import text
+        from sqlalchemy.exc import DatabaseError
+        from oddstudio.db import engine
+        with engine().begin() as c:
+            c.execute(text("INSERT INTO from_video_snapshots (shot_id, created_at, created_by, character_version_ids, set_version_ids, "
+                           "picture_upload_id, clip_upload_id, frozen) VALUES (1, CURRENT_TIMESTAMP, 'owner', '[]', '[]', 1, 2, "
+                           "'[{\"text\": \"frozen\"}]')"))
+        sid = self._one("SELECT id FROM from_video_snapshots")
+        row = lambda: self._one("SELECT created_by || '|' || frozen || '|' || clip_upload_id FROM from_video_snapshots WHERE id = :i", i=sid)
+        before = row()
+        for sql in ("UPDATE from_video_snapshots SET frozen = '[]' WHERE id = :i",           # 1
+                    "UPDATE from_video_snapshots SET clip_upload_id = 9 WHERE id = :i",      # 1
+                    "DELETE FROM from_video_snapshots WHERE id = :i"):                       # 2
+            with self.assertRaises(DatabaseError, msg=sql):
+                with engine().begin() as c:
+                    c.execute(text(sql), {"i": sid})
+            self.assertEqual(row(), before)
+        self.assertEqual(self._one("SELECT COUNT(*) FROM from_video_snapshots"), 1)
+
     def _one(self, sql, **kw):
         from sqlalchemy import text
         from oddstudio.db import engine
@@ -795,7 +986,7 @@ def _unsigned(x):
 
 
 class MigrationTest(unittest.TestCase):
-    def test_0027_to_0031_are_additive_and_reversible(self):
+    def test_0027_to_0034_are_additive_and_reversible(self):
         from alembic import command
         from alembic.config import Config
         from sqlalchemy import create_engine, inspect
@@ -843,6 +1034,50 @@ class MigrationTest(unittest.TestCase):
             with self.assertRaises(DatabaseError):                     # the trigger came with 0030
                 with eng.begin() as c:
                     c.execute(sql("UPDATE library_versions SET headwear = 'blue cap'"))
+            # M4b: 0032 copies each prompt and its history in as versions; 0033 copies the files in as "not recorded" attempts;
+            # 0034 adds the snapshots and their triggers. The shot row itself is never changed.
+            import json as _j
+            hist = [{"paste_id": 7, "at": "2026-12-01T10:00:00+00:00", "old": {"image_prompt": "Kay waves."}},
+                    {"paste_id": 8, "at": "2026-12-02T10:00:00+00:00", "old": {"line": "Hi."}}]
+            pic1 = {"key": "from-video/1/shot-01/image-v1.png", "name": "a.png", "size": 3, "sha256": "x", "type": "image/png",
+                    "added_at": "2026-12-01T09:00:00+00:00"}
+            pic2 = {**pic1, "key": "from-video/1/shot-01/image-v2.png", "added_at": "2026-12-02T09:00:00+00:00"}
+            clip1 = {**pic1, "key": "from-video/1/shot-01/clip-v1.mp4", "type": "video/mp4", "added_at": "2026-12-03T09:00:00+00:00"}
+            with eng.begin() as c:
+                c.execute(sql("INSERT INTO from_video_shots (project_id, number, speaker, line, image_prompt, video_prompt, refs, extra, "
+                              "status, image, clip, files_history, notes, history, paste_id, approved_by, audio_moment, acting_table, "
+                              "start_expression, primary_action, secondary_action, listener_reaction) VALUES (1, 1, 'Kay', 'Hello.', "
+                              "'Kay waves twice.', 'Kay says hello.', '[]', '{}', 'clip_ready', :img, :clip, :fh, '', :h, 8, '', '', '', '', "
+                              "'', '', '')"), {"img": _j.dumps(pic2), "clip": _j.dumps(clip1), "h": _j.dumps(hist),
+                                               "fh": _j.dumps([{**pic1, "was": "image", "replaced_at": "2026-12-02T09:00:00+00:00"}])})
+                shot_before = c.execute(sql("SELECT * FROM from_video_shots")).one()
+            command.upgrade(cfg, "0032")
+            with eng.connect() as c:
+                pv = c.execute(sql("SELECT kind, number, text, paste_id FROM from_video_prompt_versions ORDER BY kind, number")).all()
+            self.assertEqual([tuple(r) for r in pv], [("image", 1, "Kay waves.", None), ("image", 2, "Kay waves twice.", 7),
+                                                      ("video", 1, "Kay says hello.", None)])
+            command.upgrade(cfg, "0033")
+            with eng.connect() as c:
+                ups = c.execute(sql("SELECT kind, attempt, file, recorded, note, prompt_version_id FROM from_video_uploads ORDER BY kind, attempt")).all()
+            self.assertEqual([(u[0], u[1], _j.loads(u[2])["key"] if isinstance(u[2], str) else u[2]["key"]) for u in ups],
+                             [("clip", 1, clip1["key"]), ("picture", 1, pic1["key"]), ("picture", 2, pic2["key"])])
+            self.assertTrue(all(not u[3] and u[4] == "made from: not recorded (uploaded before 2026-12-13)" and u[5] is None for u in ups))
+            command.upgrade(cfg, "0034")
+            self.assertIn("from_video_snapshots", inspect(eng).get_table_names())
+            with eng.begin() as c:
+                c.execute(sql("INSERT INTO from_video_snapshots (shot_id, created_at, created_by, character_version_ids, set_version_ids, "
+                              "picture_upload_id, clip_upload_id, frozen) VALUES (1, CURRENT_TIMESTAMP, 'o', '[]', '[]', 1, 2, '[]')"))
+            for bad in ("UPDATE from_video_snapshots SET created_by = 'x'", "DELETE FROM from_video_snapshots"):
+                with self.assertRaises(DatabaseError):
+                    with eng.begin() as c:
+                        c.execute(sql(bad))
+            command.downgrade(cfg, "0033")
+            self.assertNotIn("from_video_snapshots", inspect(eng).get_table_names())
+            command.downgrade(cfg, "0032")
+            command.downgrade(cfg, "0031")
+            self.assertFalse({"from_video_prompt_versions", "from_video_copies", "from_video_uploads"} & set(inspect(eng).get_table_names()))
+            with eng.connect() as c:
+                self.assertEqual(c.execute(sql("SELECT * FROM from_video_shots")).one(), shot_before)
             command.downgrade(cfg, "0030")
             with eng.connect() as c:
                 self.assertEqual(c.execute(sql("SELECT COUNT(*) FROM from_video_texts WHERE kind IN ('image_prefix', 'video_prefix')")).scalar(), 0)

@@ -15,10 +15,13 @@ export function Crumbs({project}: {project?: {id: number; title: string}}) {
 }
 
 // Copies the stored text exactly (character for character). When the browser blocks copying, the text is shown to copy by hand.
-export function CopyButton({text, label, primary, big}: {text: string; label: string; primary?: boolean; big?: boolean}) {
+// onCopied (M4b): called once per press, to record which prompt version was copied; it never changes the text.
+export function CopyButton({text, label, primary, big, onCopied}: {text: string; label: string; primary?: boolean; big?: boolean;
+    onCopied?: () => unknown}) {
   const [done, setDone] = useState(false);
   const [manual, setManual] = useState(false);
   const copy = async () => {
+    onCopied?.();
     if (await copyText(text)) { setDone(true); setManual(false); setTimeout(() => setDone(false), 2000); }
     else setManual(true);
   };

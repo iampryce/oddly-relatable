@@ -1,6 +1,8 @@
 'use client';
 // One shot of a "From video" shot list: copy ChatGPT's texts exactly, see the references in order, add the picture and the
-// clip, then Looks good (the owner's approval: the only way a shot becomes Approved) or Redo with a correction for ChatGPT.
+// clip, then Approve (the owner's click: the only way a shot becomes Approved, and the only way a production snapshot is
+// made; M4b) or Redo with a correction for ChatGPT. Each Copy of a prompt is recorded with its version; each picture and
+// clip shows what it was made from.
 import Link from 'next/link';
 import {useParams} from 'next/navigation';
 import {useEffect, useRef, useState} from 'react';
@@ -10,6 +12,8 @@ import {useProject} from '@/components/ProjectFrame';
 import {ErrorBox} from '@/components/ui';
 import {CopyButton, Crumbs, FileSlot, FlagList, Text} from '@/components/FromVideo';
 import {ProviderLinks} from '@/components/Providers';
+import {MadeFrom, PromptVersions, SnapshotList, UploadList} from '@/components/Trace';
+import {approveButton, copyLogBody, promptVersionText} from '@/lib/trace';
 import {FIELD_LABEL, Shot, Texts, actingFields, correctionMessage, shotLockText, styleLockFor, historyValue, mainPrompt, mainQuickAction, nextAction, nextShotLink, pad2, projectHref, referencesZipHref, referencesZipNote, refsHref, shotHref, statusTone, timeText} from '@/lib/fromVideo';
 
 export default function FromVideoShot() {
@@ -24,6 +28,7 @@ export default function FromVideoShot() {
   const act = useAction();
   const [problem, setProblem] = useState('');
   const [notes, setNotes] = useState<string | null>(null);
+  const [copyProblem, setCopyProblem] = useState('');
   const base = `/from-video/projects/${id}/shots/${n}`;
   const p = project.p ? {id: project.p.id, title: project.p.title} : undefined;
   if (!s) return <><Crumbs project={p} /><ErrorBox error={error} />
@@ -39,6 +44,13 @@ export default function FromVideoShot() {
   // P2 quick actions: one big Copy prompt (the stored text, unchanged), Download references (one zip), Next shot
   const prompt = mainPrompt(s), main = mainQuickAction(s), nextShot = nextShotLink(Number(id), s);
   const zip = s.references_zip, zipNote = referencesZipNote(zip);
+  // M4b: a Copy press of a prompt records the version shown. A failed record is said plainly; the copy itself still happens.
+  const logCopy = (kind: 'image' | 'video') => () => {
+    const body = copyLogBody(s, kind);
+    if (body) api(`${base}/copies`, {body}).then(() => reload(), () => setCopyProblem('Copied, but the studio could not record which version you copied. Copy once more.'));
+  };
+  const approve = approveButton(s);
+  const nowUpload = (kind: 'picture' | 'clip') => (s.uploads || []).find(u => u.kind === kind && u.current);
 
   return <>
     <Crumbs project={p} />
@@ -48,6 +60,7 @@ export default function FromVideoShot() {
       </span></div>
     <p className="sub">{timeText(s)} · <span className={`ep-status ${statusTone(s.status)}`}>{s.status_text}</span></p>
     <ErrorBox error={act.error} />
+    {copyProblem ? <div className="alert warn small" role="alert">{copyProblem}</div> : null}
     {s.flags.length ? <div className="alert warn small" role="status"><b>To check:</b><FlagList flags={s.flags} /></div> : null}
     {s.prefix_warnings?.length ? <div className="alert warn small" role="status"><b>Prompt prefix:</b>
       <ul style={{margin: '4px 0 0', paddingLeft: 18}}>{s.prefix_warnings.map(w => <li key={w}>{w}</li>)}</ul>
@@ -55,7 +68,7 @@ export default function FromVideoShot() {
     <div className="stack">
       <section className="card stack" aria-label="This shot in one click">
         <div className="quick-row">
-          <CopyButton text={prompt.text} label={prompt.label} primary={main === 'copy'} big />
+          <CopyButton text={prompt.text} label={prompt.label} primary={main === 'copy'} big onCopied={logCopy(prompt.which)} />
           {!s.archived && zip?.files.length
             ? <a className="btn" href={referencesZipHref(Number(id), s.number)} download>Download references · Free</a>
             : <button className="btn" disabled>No reference pictures yet</button>}
@@ -70,8 +83,10 @@ export default function FromVideoShot() {
         <h2 style={{margin: 0}}>What ChatGPT wrote</h2>
         <div className="small"><b>Who speaks:</b> {s.speaker || <span className="muted">not given</span>}</div>
         <div className="stack"><div className="spread"><b>Spoken line</b><CopyButton text={s.line} label="Copy line" /></div><Text text={s.line} /></div>
-        <div className="stack"><div className="spread"><b>Image prompt</b><CopyButton text={s.image_prompt} label="Copy image prompt" /></div><Text text={s.image_prompt} /></div>
-        <div className="stack"><div className="spread"><b>Video prompt</b><CopyButton text={s.video_prompt} label="Copy video prompt" /></div><Text text={s.video_prompt} /></div>
+        <div className="stack"><div className="spread"><b>Image prompt <span className="small muted" style={{fontWeight: 400}}>{promptVersionText(s, 'image')}</span></b>
+          <CopyButton text={s.image_prompt} label="Copy image prompt" onCopied={logCopy('image')} /></div><Text text={s.image_prompt} /></div>
+        <div className="stack"><div className="spread"><b>Video prompt <span className="small muted" style={{fontWeight: 400}}>{promptVersionText(s, 'video')}</span></b>
+          <CopyButton text={s.video_prompt} label="Copy video prompt" onCopied={logCopy('video')} /></div><Text text={s.video_prompt} /></div>
         {Object.keys(s.extra || {}).length ? <div className="small stack"><b>Other details</b>
           {Object.entries(s.extra).map(([k, v]) => <div key={k} style={{overflowWrap: 'anywhere', whiteSpace: 'pre-wrap'}}><span className="muted">{k}:</span> {v}</div>)}</div> : null}
         <details className="acting" aria-label="Acting">
@@ -104,21 +119,27 @@ export default function FromVideoShot() {
         <section className="card stack" aria-label="Picture">
           <h2 style={{margin: 0}}>Picture</h2>
           <FileSlot kind="image" file={s.image} busy={act.busy === 'image'} onFile={upload('image')} emptyText="Add the picture you made in ChatGPT" />
+          <MadeFrom u={nowUpload('picture')} />
         </section>
         <section className="card stack" aria-label="Clip">
           <h2 style={{margin: 0}}>Clip</h2>
           <FileSlot kind="clip" file={s.clip} busy={act.busy === 'clip'} onFile={upload('clip')} emptyText={s.image ? 'Add the clip' : 'Add the picture first, then the clip'} />
+          <MadeFrom u={nowUpload('clip')} />
         </section>
       </div>
 
       <section className="card stack" aria-label="Check the shot">
         <h2 style={{margin: 0}}>Check the shot</h2>
         <div className="row">
-          <button className={`btn${next === 'review' ? ' primary' : ''}`} disabled={!s.clip || s.status === 'approved' || !!act.busy} onClick={() => post('looks-good')}>
-            {s.status === 'approved' ? '✓ Approved' : 'Looks good'}</button>
-          <button className="btn" disabled={s.status === 'redo' || !!act.busy} onClick={() => post('redo')}>Redo</button>
+          <button className={`btn${next === 'review' && approve.enabled ? ' primary' : ''}`} disabled={!approve.enabled || !!act.busy} onClick={() => post('approve')}>
+            {act.busy === 'approve' ? 'Approving…' : approve.label}</button>
+          <button className="btn" disabled={s.status === 'redo' || !!act.busy} onClick={() => post('redo')}>Redo · Free</button>
         </div>
-        <p className="small muted" style={{margin: 0}}>{s.clip ? 'Looks good approves this shot. Only your click does that.' : 'Looks good is available once the clip is added.'}</p>
+        <p className="small muted" style={{margin: 0}}>{approve.enabled
+          ? 'Approve stores a production snapshot: the exact style lock, bible, rules, character and set versions, prompts, picture and clip. Only your click does that.'
+          : s.status === 'approved' ? 'Approved by your click. Redo keeps this snapshot; a later Approve adds a new one.'
+          : 'Approve needs the picture and the clip, so every snapshot has both.'}</p>
+        <SnapshotList snapshots={s.snapshots || []} />
       </section>
 
       <section className="card stack" aria-label="Copy a correction for ChatGPT">
@@ -147,6 +168,12 @@ export default function FromVideoShot() {
               {Object.entries(h.old || {}).map(([k, v]) => <div key={k}><span className="muted">{FIELD_LABEL[k] || k} before:</span>
                 <pre className="mono" style={{whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: 0}}>{historyValue(v)}</pre></div>)}
             </div>))}
+          <b>Every picture and clip (newest first)</b>
+          <UploadList uploads={s.uploads || []} />
+          {s.made_from_limit ? <span className="muted">{s.made_from_limit}</span> : null}
+          <b>Prompt versions</b>
+          <PromptVersions kind="image" rows={s.prompt_versions?.image || []} />
+          <PromptVersions kind="video" rows={s.prompt_versions?.video || []} />
           {(s.files_history || []).length ? <><b>Replaced files (kept)</b>{(s.files_history || []).map((f: any, i: number) => (
             <span key={i}><a href={f.url} target="_blank" rel="noreferrer">{f.name}</a> <span className="muted">({f.was === 'clip' ? 'clip' : 'picture'})</span></span>))}</> : null}
           <div><button className="btn sm" disabled={!!act.busy} onClick={() => { if (s.archived || confirm('Archive this shot? It is hidden from the list; nothing is deleted.')) post(s.archived ? 'unarchive' : 'archive'); }}>

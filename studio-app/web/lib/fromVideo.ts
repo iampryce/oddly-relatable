@@ -18,7 +18,7 @@ export type Shot = {
   prev?: number | null; next?: number | null; of?: number;
   references_zip?: RefZip;     // P2: what Download references gives for this shot (from the server, never guessed here)
   prefix_warnings?: string[];   // M4a: the prompt is missing the locked prefix as a line of its own (a warning only; the prompt is never changed)
-} & Partial<Record<ActingField, string>>;
+} & Partial<Record<ActingField, string>> & import('./trace.ts').Trace;   // M4b: prompt versions, uploads, snapshots
 // The acting breakdown ChatGPT writes per shot (all optional, all verbatim).
 export type ActingField = 'audio_moment' | 'acting_table' | 'start_expression' | 'primary_action' | 'secondary_action' | 'listener_reaction';
 export const ACTING_LABEL: [ActingField, string][] = [
@@ -198,7 +198,7 @@ export function mainPrompt(s: Pick<Shot, 'image' | 'image_prompt' | 'video_promp
 }
 
 // Which of the three quick-action buttons is the main one (UX standard: one main button). Before the picture or the clip:
-// Copy prompt. When the clip is in and waits for your check, the main button is Looks good, further down. When the shot is
+// Copy prompt. When the clip is in and waits for your check, the main button is Approve, further down. When the shot is
 // approved: Next shot.
 export function mainQuickAction(s: Pick<Shot, 'status' | 'image' | 'clip'>): 'copy' | 'next' | null {
   const n = nextAction(s);

@@ -518,7 +518,7 @@ class FromVideoProject(Timestamps, Base):
 
 class FromVideoShot(Timestamps, Base):
     """One shot. The prompt texts are ChatGPT's, stored exactly as pasted; a later paste replaces them and the old text
-    goes to `history`. `status` becomes "approved" ONLY through the owner's Looks good click."""
+    goes to `history`. `status` becomes "approved" ONLY through the owner's Approve click (M4b), which also stores a snapshot."""
     __tablename__ = "from_video_shots"
     __table_args__ = (UniqueConstraint("project_id", "number", name="uq_from_video_shot_number"),)
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -663,3 +663,73 @@ class FromVideoPaste(Base):
     sha256: Mapped[str] = mapped_column(String(64), default="")
     result: Mapped[dict] = mapped_column(JSON, default=dict)          # {added, updated, unchanged, flags}
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+# ---------------------------------------------------------------- M4b: traceability and the production snapshot
+class FromVideoPromptVersion(Base):
+    """Migration 0032. Every text a shot's image or video prompt has had, numbered per shot and kind (1, 2, …), exactly as
+    pasted, with its sha256 and the paste it came from (NULL when that is not known, e.g. version 1 before a later change)."""
+    __tablename__ = "from_video_prompt_versions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shot_id: Mapped[int] = mapped_column(Integer, index=True)
+    kind: Mapped[str] = mapped_column(String(10))                       # image | video
+    number: Mapped[int] = mapped_column(Integer, default=1)
+    text: Mapped[str] = mapped_column(Text, default="")
+    sha256: Mapped[str] = mapped_column(String(64), default="")
+    paste_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FromVideoCopy(Base):
+    """Migration 0032. One row per Copy press of a prompt: which version was copied, and when."""
+    __tablename__ = "from_video_copies"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shot_id: Mapped[int] = mapped_column(Integer, index=True)
+    prompt_version_id: Mapped[int] = mapped_column(Integer)
+    copied_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FromVideoUpload(Base):
+    """Migration 0033. Each picture or clip added to a shot (an attempt), and what it was made from at upload time: the
+    newest copied prompt version, the picture a clip was animated from, the character and set versions the shot pointed to,
+    the style lock and prefix versions. Files uploaded before M4b are copied in with recorded = False ("not recorded")."""
+    __tablename__ = "from_video_uploads"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shot_id: Mapped[int] = mapped_column(Integer, index=True)
+    kind: Mapped[str] = mapped_column(String(10))                       # picture | clip
+    attempt: Mapped[int] = mapped_column(Integer, default=1)
+    file: Mapped[dict] = mapped_column(JSON, default=dict)              # {key, name, size, sha256, type, added_at}
+    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    recorded: Mapped[bool] = mapped_column(Boolean, default=True)
+    prompt_version_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    picture_upload_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    character_version_ids: Mapped[list] = mapped_column(JSON, default=list)
+    set_version_ids: Mapped[list] = mapped_column(JSON, default=list)
+    style_lock_text_id: Mapped[int | None] = mapped_column(Integer, nullable=True)   # NULL: the studio style lock setting
+    prefix_text_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+
+
+class FromVideoSnapshot(Base):
+    """Migration 0034. The production snapshot, made only by the owner's Approve click when the shot has a picture and a
+    clip. It never changes: there is no route to change it, and the database refuses UPDATE and DELETE (immutability.py).
+    `frozen` keeps a copy of every text with its sha256: [{what, label, name, version, field, text, sha256}]."""
+    __tablename__ = "from_video_snapshots"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shot_id: Mapped[int] = mapped_column(Integer, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    created_by: Mapped[str] = mapped_column(String(200), default="")
+    style_lock_text_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    acting_bible_text_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rules_text_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    character_version_ids: Mapped[list] = mapped_column(JSON, default=list)
+    set_version_ids: Mapped[list] = mapped_column(JSON, default=list)
+    image_prompt_version_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    video_prompt_version_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    picture_upload_id: Mapped[int] = mapped_column(Integer)
+    clip_upload_id: Mapped[int] = mapped_column(Integer)
+    frozen: Mapped[list] = mapped_column(JSON, default=list)
+
+
+_immutability.attach_snapshots(FromVideoSnapshot.__table__)

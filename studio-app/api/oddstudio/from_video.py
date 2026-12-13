@@ -680,7 +680,7 @@ def shot_flags(shots: list[dict], ref_names_with_picture: set[str]) -> dict[int,
 STATUS_TEXT = {
     "todo": "To do: add the picture",
     "image_ready": "Image ready: add the clip",
-    "clip_ready": "Clip ready: check it, then Looks good or Redo",
+    "clip_ready": "Clip ready: check it, then Approve or Redo",
     "approved": "Approved",
     "redo": "Redo: send the correction to ChatGPT, then add the new file",
 }

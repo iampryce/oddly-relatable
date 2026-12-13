@@ -11,7 +11,9 @@
   PUT    /api/from-video/projects/{id}/shots/{n}/image  the picture as the request body (PNG, JPEG, WebP)
   PUT    /api/from-video/projects/{id}/shots/{n}/clip   the clip as the request body (MP4, MOV, WebM)
   PUT    /api/from-video/projects/{id}/shots/{n}/notes  {notes}: the owner's own notes
-  POST   /api/from-video/projects/{id}/shots/{n}/looks-good   the owner's approval click (the ONLY way to Approved)
+  POST   /api/from-video/projects/{id}/shots/{n}/approve      the owner's Approve click: the ONLY way to Approved, and the
+                                                              ONLY way a production snapshot is made (M4b; needs picture and clip)
+  POST   /api/from-video/projects/{id}/shots/{n}/copies       {version_id}: a Copy press of a prompt version (M4b)
   POST   /api/from-video/projects/{id}/shots/{n}/redo | archive | unarchive
   PUT    /api/from-video/projects/{id}/refs?name=&kind=  a new reference picture (body); refs/{rid}/picture replaces it
   POST   /api/from-video/projects/{id}/refs/{rid}/archive | unarchive
@@ -321,7 +323,7 @@ def apply_paste(db: Session, p: FromVideoProject, text: str) -> FromVideoPaste:
         step1 = F.parse_step1(text)
         if step1.found:
             return _apply_step1(db, p, paste, step1)
-    added, updated, unchanged, archived_touched = [], [], [], []
+    added, updated, unchanged, archived_touched, touched = [], [], [], [], []
     for ps in parsed.shots:
         s = db.query(FromVideoShot).filter_by(project_id=p.id, number=ps.number).one_or_none()
         if s is None:
@@ -333,6 +335,7 @@ def apply_paste(db: Session, p: FromVideoProject, text: str) -> FromVideoPaste:
             s.extra = dict(ps.extra)
             db.add(s)
             added.append(ps.number)
+            touched.append(s)
             continue
         old = {}
         for k in MERGE_FIELDS:
@@ -355,8 +358,11 @@ def apply_paste(db: Session, p: FromVideoProject, text: str) -> FromVideoPaste:
         s.paste_id = paste.id
         s.updated_at = now()
         updated.append(ps.number)
+        touched.append(s)
         if s.archived_at is not None:
             archived_touched.append(ps.number)
+    for s in touched:                                   # M4b: a changed prompt becomes a new prompt version
+        T.sync_prompts(db, s, paste.id)
     paste.result = {"added": added, "updated": updated, "unchanged": unchanged, "archived_updated": archived_touched,
                     "flags": parsed.flags, "found": len(parsed.shots)}
     if p.step != "shots" and db.query(FromVideoShot).filter_by(project_id=p.id).count():
@@ -657,6 +663,7 @@ def get_shot(pid: int, n: int, db: Session = Depends(get_db)):
                                                prefix_rows(db, "video_prefix")[0].text)
     plan = _zip_plan(db, s, by_name)
     out["references_zip"] = {**plan, "files": [{k: v for k, v in f.items() if k != "key"} for f in plan["files"]]}
+    out.update(T.shot_trace(db, s))
     return out
 
 
@@ -739,8 +746,10 @@ async def attach(pid: int, n: int, what: str, request: Request, name: str = "", 
     finally:
         tmp.unlink(missing_ok=True)
     if current:
+        T.current_upload(db, s, T.UPLOAD_KIND[what], create=True)     # the replaced file keeps (or gets) its upload row
         s.files_history = [*(s.files_history or []), {**current, "was": what, "replaced_at": now().isoformat()}]
     setattr(s, what, info)
+    T.add_upload(db, s, what, info)                                    # M4b: what this picture or clip was made from
     if s.status == "approved":
         s.history = [*(s.history or []), {"at": now().isoformat(), "note": f"A new {label} was added, so the approval was removed."}]
     s.approved_at = None
@@ -750,18 +759,28 @@ async def attach(pid: int, n: int, what: str, request: Request, name: str = "", 
     return get_shot(pid, n, db)
 
 
-@router.post("/projects/{pid}/shots/{n}/looks-good")
-def looks_good(pid: int, n: int, db: Session = Depends(get_db), user: str = Depends(current_user)):
-    """The owner's click. The only code path that sets Approved."""
+@router.post("/projects/{pid}/shots/{n}/approve")
+def approve(pid: int, n: int, db: Session = Depends(get_db), user: str = Depends(current_user)):
+    """The owner's Approve click (M4b; it replaces Looks good). The only code path that sets Approved and the only one that
+    makes a production snapshot. Refused (409) unless the shot has both a picture and a clip."""
+    p = _project(db, pid)
     s = _shot(db, pid, n)
-    if not s.clip:
-        raise HTTPException(400, "Add the clip first: Looks good approves the finished clip.")
-    s.status = "approved"
-    s.approved_at = now()
-    s.approved_by = user
-    s.history = [*(s.history or []), {"at": s.approved_at.isoformat(), "note": "Looks good (the owner's click)."}]
+    T.make_snapshot(db, p, s, user)
     db.commit()
     return get_shot(pid, n, db)
+
+
+class CopyIn(BaseModel):
+    version_id: int
+
+
+@router.post("/projects/{pid}/shots/{n}/copies")
+def log_copy(pid: int, n: int, body: CopyIn, db: Session = Depends(get_db)):
+    """A Copy press of a prompt (M4b): records which version was copied. The shot itself does not change."""
+    _project(db, pid)
+    s = _shot(db, pid, n)
+    c = T.record_copy(db, s, body.version_id)
+    return {"id": c.id, "prompt_version_id": c.prompt_version_id, "copied_at": c.copied_at.isoformat() if c.copied_at else None}
 
 
 @router.post("/projects/{pid}/shots/{n}/{action}")
@@ -1010,3 +1029,4 @@ def ref_action(pid: int, rid: int, action: str, db: Session = Depends(get_db)):
 
 
 from . import from_video_library as L  # noqa: E402  (the shared library; imported last: it uses this module's file helpers)
+from . import from_video_trace as T  # noqa: E402  (M4b traceability and snapshots; it uses this module's helpers too)
