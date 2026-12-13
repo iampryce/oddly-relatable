@@ -86,6 +86,11 @@ export const PAGES = [
     ['p2-shot-card', 'P2: shot card, Copy prompt (video), Download references, Next shot', 1, 3, 1500, 1440],
     ['p2-shot-card-approved', 'P2: an approved shot: Next shot is the main button', 1, 1, 900, 1440],
     ['p2-shot-card-mobile', 'P2: shot card quick actions (phone)', 1, 3, 1500, 390],
+    // M4b (2026-12-13): prompt versions, Made from, Approve and the production snapshot.
+    ['m4b-shot-made-from', 'M4b: shot card, Made from (an older prompt), Approve waits for the clip', 1, 3, 2300, 1440],
+    ['m4b-shot-approved', 'M4b: an approved shot with its read-only snapshots', 1, 1, 2700, 1440],
+    ['m4b-shot-made-from-mobile', 'M4b: shot card, Made from (phone)', 1, 3, 3400, 390],
+    ['m4b-shot-approved-mobile', 'M4b: an approved shot, snapshots (phone)', 1, 1, 4200, 390],
   ].map(([name, label, id, n, height, width]) => ({...fv(name, label, `${FV}/[id]/shot/[n]/page.tsx`, `/voiced/from-video/${id}/shot/${n}`,
     {id: String(id), n: String(n)}, height, width), layout: `${FV}/[id]/layout.tsx`})),
 ];

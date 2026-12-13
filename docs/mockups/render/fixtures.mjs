@@ -46,7 +46,7 @@ export const SHOTS = [
     image_prompt: 'Stickman Kay stands by an empty window sill, hands on hips, medium shot, 9:16.',
     video_prompt: '0–3 s: Kay turns to the camera, eyebrows up. Static camera. Kay says: "Who moved my plant?"',
     refs: ['Kay', 'Flat living room'], image: file('shot01.png', pic('Shot 01', 'figure', 540, 960, 20), 'image/png', 812000, '2026-12-12T19:02:00Z'), clip: file('shot01.mp4', 'sample-shot01.mp4', 'video/mp4', 4200000, '2026-12-12T21:40:00Z'), approved_at: T}),
-  shot(2, {speaker: 'Rob', line: '"It looked thirsty."', status: 'clip_ready', status_label: 'Clip ready', status_text: 'Clip ready: check it, then Looks good or Redo',
+  shot(2, {speaker: 'Rob', line: '"It looked thirsty."', status: 'clip_ready', status_label: 'Clip ready', status_text: 'Clip ready: check it, then Approve or Redo',
     image_prompt: 'Stickman Rob on the sofa holding a watering can, close-up, 9:16.',
     video_prompt: '0–3 s: Rob shrugs and lifts the can. Slow push-in. Rob says: "It looked thirsty."',
     refs: ['Rob', 'Flat living room'], image: file('shot02.png', pic('Shot 02', 'figure', 540, 960, 200), 'image/png', 812000, '2026-12-12T19:10:00Z'), clip: file('shot02.mp4', 'sample-shot02.mp4', 'video/mp4', 3900000, '2026-12-13T08:55:00Z')}),
@@ -178,6 +178,50 @@ export const STEP1_PROJECT = {
       message: 'Kay is already in the library. Use the library one, or make a new character with the same name? Nothing was linked by guess.',
       options: [{gid: 'chr_3f9a21c0', name: 'Kay', used_by: 1}]}]},
 };
+
+// M4b sample: prompt versions, the Copy log, what each picture and clip was made from, and the production snapshots.
+const sha = c => c.repeat(64).slice(0, 64);
+const vref = (version_id, gid, name, kind, number, locked) => ({version_id, gid, name, kind, number, locked});
+const KAYV = vref(11, 'chr_3f9a21c0', 'Kay', 'character', 1, true), ROBV = vref(21, 'chr_8b04d7e2', 'Rob', 'character', 1, false);
+const FLATV = vref(41, 'set_51c0aa93', 'Flat living room', 'set', 1, true);
+const LIMIT = 'Made from records what you copied here and what the shot pointed to when you uploaded. The studio cannot see what you actually typed into Flow or Grok.';
+Object.assign(SHOT3, {
+  prompt_versions: {
+    image: [{id: 7, number: 2, sha256: sha('b'), paste_id: 2, at: '2026-12-13T09:10:00Z', copies: 0},
+            {id: 5, number: 1, sha256: sha('a'), paste_id: 1, at: '2026-12-12T18:05:00Z', copies: 2}],
+    video: [{id: 6, number: 1, sha256: sha('c'), paste_id: 1, at: '2026-12-12T18:05:00Z', copies: 0}]},
+  prompt_now: {image: {id: 7, number: 2, last_copied: 1}, video: {id: 6, number: 1, last_copied: null}},
+  uploads: [
+    {id: 3, kind: 'picture', attempt: 2, file: SHOT3.image, added_at: '2026-12-13T09:20:00Z', recorded: true, note: '', current: true,
+     made_from: {prompt: {kind: 'image', id: 5, number: 1, sha256: sha('a')}, newest_prompt: 2, older_prompt: true, picture: null,
+       characters: [KAYV, ROBV], sets: [FLATV], style_lock: {number: 2}, prefix: {kind: 'image_prefix', number: 1}}},
+    {id: 2, kind: 'picture', attempt: 1, file: file('shot03-first.png', pic('Shot 03 first try', 'figure', 540, 960, 140)), added_at: '2026-12-12T19:30:00Z',
+     recorded: false, note: 'made from: not recorded (uploaded before 2026-12-13)', current: false, made_from: null}],
+  snapshots: [], approve_problem: 'Approve (add the clip first)', made_from_limit: LIMIT,
+});
+const FROZEN = (label, what, text, o = {}) => ({what, label, name: '', version: 1, field: '', text, sha256: sha('f'), ...o});
+const SNAP = (id, number, at, o) => ({id, number, created_at: at, created_by: 'owner',
+  style_lock: {number: 2}, acting_bible: {number: 2}, rules: {number: 1}, characters: [KAYV], sets: [FLATV],
+  image_prompt: {number: 1}, video_prompt: {number: 1}, picture: {attempt: 1, file: SHOTS[0].image}, clip: {attempt: 1, file: SHOTS[0].clip},
+  frozen: [FROZEN('Style lock v2', 'style_lock', TEXTS.style_lock.text, {version: 2}), FROZEN('Acting bible v2', 'acting_bible', BIBLE_2, {version: 2}),
+    FROZEN('Rules v1', 'rules', TEXTS.rules.text), FROZEN('Kay v1 · headwear', 'character', 'Red cap', {name: 'Kay', field: 'headwear'}),
+    FROZEN('Kay v1 · torso colour', 'character', 'Green', {name: 'Kay', field: 'torso_colour'}),
+    FROZEN('Flat living room v1 · set notes', 'set', 'Grey sofa, low table, window on the left. (Sample text.)', {name: 'Flat living room', field: 'set_notes'}),
+    FROZEN('Image prompt v1', 'image_prompt', SHOTS[0].image_prompt), FROZEN('Video prompt v1', 'video_prompt', SHOTS[0].video_prompt)], ...o});
+Object.assign(SHOT1, {
+  prompt_versions: {image: [{id: 1, number: 1, sha256: sha('d'), paste_id: 1, at: '2026-12-12T18:05:00Z', copies: 3}],
+                    video: [{id: 2, number: 1, sha256: sha('e'), paste_id: 1, at: '2026-12-12T18:05:00Z', copies: 2}]},
+  prompt_now: {image: {id: 1, number: 1, last_copied: 1}, video: {id: 2, number: 1, last_copied: 1}},
+  uploads: [
+    {id: 11, kind: 'clip', attempt: 2, file: SHOTS[0].clip, added_at: '2026-12-13T09:00:00Z', recorded: true, note: '', current: true,
+     made_from: {prompt: {kind: 'video', id: 2, number: 1, sha256: sha('e')}, newest_prompt: 1, older_prompt: false, picture: {id: 10, attempt: 1, recorded: true},
+       characters: [KAYV], sets: [FLATV], style_lock: {number: 2}, prefix: {kind: 'video_prefix', number: 1}}},
+    {id: 10, kind: 'picture', attempt: 1, file: SHOTS[0].image, added_at: '2026-12-12T19:02:00Z', recorded: true, note: '', current: true,
+     made_from: {prompt: {kind: 'image', id: 1, number: 1, sha256: sha('d')}, newest_prompt: 1, older_prompt: false, picture: null,
+       characters: [KAYV], sets: [FLATV], style_lock: {number: 2}, prefix: {kind: 'image_prefix', number: 1}}}],
+  snapshots: [SNAP(2, 2, '2026-12-13T13:02:00Z', {clip: {attempt: 2, file: SHOTS[0].clip}}), SNAP(1, 1, '2026-12-12T21:45:00Z', {acting_bible: {number: 1}})],
+  approve_problem: '', made_from_limit: LIMIT,
+});
 
 export const API = {
   '/explainer/shorts': [{id: 7, title: 'Sample: savers vs spenders', status: 'story', updated_at: '2026-12-12T20:00:00Z', created_at: '2026-12-12T19:00:00Z'}],

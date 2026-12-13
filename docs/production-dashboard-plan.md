@@ -3,7 +3,8 @@
 Written 2026-12-13 from the owner's brief (`docs/inbox/chatgpt-dashboard-brief.md`, private, not committed). Updated the same
 day with the owner's decisions and review findings. **Status: M4a is built (2026-12-13, after "M4a go"; local commits, not
 pushed, waiting for the owner's review). P1 (Providers) and P2 (shot card quick actions) are built the same way
-(2026-12-13, after the owner's go; local, not pushed). M4b, M4c and M5 to M10 are not built.** The paused M4a stash was checked against this
+(2026-12-13, after the owner's go; local, not pushed). M4b is built (2026-12-13, after "M4b go"; local, not pushed).
+M4c and M5 to M10 are not built.** The paused M4a stash was checked against this
 plan first; it lacked the database triggers, the "Step 1 never changes a version" rule and the prefixes, which were added.
 
 **Authority.** `docs/UX-STANDARD-v2.md` and `docs/dashboard-flow-style-plan.md` say what exists and how screens look. This plan
@@ -276,6 +277,23 @@ The tests and local development use **SQLite**. Both support row triggers that r
 - Redo after approval keeps the old snapshot. A later Approve adds a new one.
 - Database protection (section 6a), tested on SQLite in every run and on PostgreSQL in the Gate 0 scratch database: all
   eight checks pass, including 1 and 2 (UPDATE and DELETE of a snapshot rejected).
+- **As built (2026-12-13, local, not pushed):**
+  - Prompt versions: a paste that adds a shot or changes its image or video prompt adds a version (1, 2, …) with its
+    sha256 and paste id; an unchanged paste adds none. 0032 copies the existing prompts in from each shot's history; the paste
+    id is filled only where the history says it (version 1 of a changed prompt has none).
+  - Copy: the big Copy prompt (P2), Copy image prompt and Copy video prompt each POST `shots/{n}/copies` with the version
+    shown. The shot itself never changes (tested). The prompt heading shows "version 2 · you last copied version 1".
+  - Upload: each picture and clip becomes an attempt with "Made from" under it: the newest COPIED prompt version of its
+    kind (when nothing was copied: "No prompt was copied from this card before this upload", nothing guessed), the picture
+    attempt a clip was animated from, the character and set versions (links to the Library), the style lock version (or
+    "studio style lock" when the project has none of its own) and the prefix version. Flag 1's limit is shown in Details.
+    Extra columns beyond the table in section 6: `recorded` and `note` on uploads (0033), `created_by` on snapshots (0034).
+  - Approve replaces Looks good (route `shots/{n}/approve`; `looks-good` is gone). Refused (409) on an already approved
+    shot: Redo first. Frozen texts: style lock, pinned acting bible, rules, each non-empty identity or set text of every
+    character and set version, image and video prompt. The approval is still removed by a new file or a changed text, as
+    before; the snapshot stays.
+  - Code: `oddstudio/from_video_trace.py`, triggers in `oddstudio/immutability.py` (0034 keeps its own copy), web
+    `lib/trace.ts` and `components/Trace.tsx`. Screenshots: `docs/mockups/m4b-*.png`.
 
 ### M4c. Reference (new)
 - One reference video per project, stored under `private/` and labelled "Test only, private".
@@ -478,10 +496,10 @@ As built:
 
 ## 9. Not done
 
-- M4a is built and committed locally (not pushed, waiting for the owner's review). M4b, M4c, M5 to M10 and P1 are not
-  built, except P1 and P2 (built locally after the owner's go). M4b waits for "M4b go".
-- Gate 0: option B chosen; the scratch-database tests (0022 → 0029, and 0029 → 0031 for M4a) passed. Production is not
-  touched.
+- M4a, P1, P2 and M4b are built and committed locally (not pushed, waiting for the owner's review). M4c and M5 to M10 are
+  not built.
+- Gate 0: option B chosen; the scratch-database tests (0022 → 0029, 0029 → 0031 for M4a, 0031 → 0034 for M4b) passed.
+  Production is not touched.
 - No speech-to-text model was downloaded or installed.
 - The acceptance criteria are not yet tests. Each milestone turns its criteria into API and web tests.
 
@@ -636,3 +654,20 @@ the macOS folder mount. Removed after.
   only new rows are the two seeded prefixes. A locked character became a locked version 1, an unlocked set a draft version 1.
 - Checks 3 to 6 refused (SQLSTATE 23001), a just-locked draft refused too; checks 7 and 8 allowed.
 - Down 0031 → 0030 → 0029: schema identical to 0029 (triggers and functions included), no table left, sample rows intact.
+
+### g. M4b rerun (2026-12-13), result PASS
+
+Same setup as f (throwaway `postgres:16-alpine`, data in tmpfs, `--network none`, loopback only; removed after). Script and
+log kept outside the repo (scratchpad `gate0/gate0_m4.py`, `gate0_m4b.txt`).
+- Heads: 1 (0034) before, after the upgrade and after the downgrade; no branch points.
+- Path 0031 → 0032 → 0033 → 0034, one row in `alembic_version` at each step; chain 0001…0022, 0027…0034.
+- At 0034: 37 tables, equal to the models, no column differences, every model index present. Triggers
+  `from_video_snapshots_guard`, `library_angles_guard`, `library_versions_guard`.
+- Sample rows at 0031 in 32 tables (`character_assets` refused a row of plain values, as before): none changed or lost, none
+  added. A shot with a changed image prompt, a replaced picture and a clip became image prompt versions 1 and 2 (2 from paste
+  7), video prompt version 1, and three "not recorded" uploads (picture attempts 1 and 2, clip attempt 1).
+- All eight checks of section 6a: 1 and 2 (UPDATE and DELETE of a snapshot) and 3 to 6 refused (SQLSTATE 23001), the snapshot
+  unchanged after; 7 and 8 allowed; a just-locked draft refused too.
+- Down 0034 → 0033 → 0032 → 0031: schema identical to 0031 (triggers and functions included), no table left, sample rows intact.
+- Reported only: PostgreSQL lists unique-constraint indexes (for example `uq_library_version_number`) as indexes, and
+  `music_usage` has an index `ix_music_usage_used_at` that the models do not name (older, not from these migrations).
