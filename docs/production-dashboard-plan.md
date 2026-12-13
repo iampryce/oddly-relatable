@@ -103,6 +103,7 @@ its own screenshots and the owner's go:
 | M7 Prompt checks | More flags: style lock word for word in image prompts, identity text present, no style lock in video prompts, words match the transcript | none |
 | M8 Review | Six statuses, checklist, compare clip attempts | 0038 |
 | M9 Batches | Batch size (default 8) and "Release batch N" | 0039 |
+| M10a Assemble (planned 2026-12-13; build waits for "assemble go") | "Build full video · Free" on the project page: one 9:16 MP4 from the approved clips in shot order, each trimmed to its shot's length, hard cuts, optional one audio track; stored as a new asset with provenance | one (the next free number when built) |
 | M10 Export | Export files and a zip of approved clips | 0040 |
 | P2 Shot card quick actions (small, free) | One big Copy prompt button, Download references (one zip per shot) and Next shot | none |
 | P1 Providers panel (small, free) | Three plain Open buttons (ChatGPT, Google Flow, Grok) in Settings and on the shot card; each opens the site in a new browser tab | none |
@@ -136,6 +137,7 @@ down. Existing data is copied, never moved out of its old place, so a down-migra
 | 0038 | `from_video_reviews`: upload id (a clip), checklist, status, notes, decided_at (owner's click only). The shot status gains the six review values. Old values map: todo → Pending; image_ready and clip_ready → Generated; redo → Needs correction; approved → Approved. |
 | 0039 | `from_video_projects.batch_size` (default 8); `from_video_shots.batch_released_at` (owner's click only). |
 | 0040 | `from_video_exports`: project id, kind, file, created_at, and the snapshot ids it was made from. |
+| M10a (number when built: 0040 if it comes before M10, which then takes 0041) | `from_video_assemblies`: project id, job id, status, file (a new key every time; never overwritten), duration, created_at, and the provenance: for each shot in order its number, snapshot id, clip upload id, clip sha256, the shot length used and the clip's own length; the audio track's upload (file, name, sha256, length) or none. Additive; the downgrade drops the table only. |
 
 **Relationships (one per line):**
 - LibraryItem has many LibraryVersions.
@@ -343,6 +345,49 @@ The tests and local development use **SQLite**. Both support row triggers that r
 - Shots are grouped in batches of 8 by default; the size can be changed per project.
 - A batch opens only on the owner's "Release batch N" click.
 
+### M10a. Assemble (new; planned 2026-12-13, not built: waits for "assemble go")
+Added by the owner on 2026-12-13, after M9. It renders one video; M10's export files and zip of approved clips stay as they
+are (M10's "no video is rendered" is about the export files only).
+- The project page (Shot list) gets one button, **"Build full video · Free"**. It is the main button only when every shot
+  is approved; otherwise it is disabled and says what is missing, for example "Build full video (shots 03 and 05 have no
+  approved clip)". The same list is shown plainly under it, one line per shot: "Shot 03: not approved yet", "Shot 05: no
+  clip", "Shot 06: no length in the timing list". The route refuses the same way (409), so nothing is built with a gap.
+- It queues one job in the existing worker, the same pattern as `explainer_export` (`queue.enqueue(db,
+  "from_video_assemble", payload={"project_id": …})`), with ffmpeg on this computer. Free: no paid call, no network, no
+  download. The page shows the job's status (waiting, building, done, failed with the reason) and never blocks.
+- Input: for each active shot in shot order, the clip of its newest snapshot (M4b), never a clip that was not approved.
+- Each clip is trimmed to its shot's length from the timing list (`end_s - start_s`, else `seconds`): the start is kept
+  and the end is cut. A clip shorter than its length is not stretched or padded by guess: the build stops before it starts
+  and names the shot ("Shot 04's clip is 2.6 s, its length is 3.0 s"); see the open question below.
+- The pieces are joined with hard cuts (no fades, no transitions), in shot order, into one MP4: H.264, 1080×1920 (9:16),
+  30 fps, AAC sound. A clip that is not 9:16 is scaled to fit and padded with black, never stretched or cropped.
+- Optional: one audio track uploaded for this build (MP3, WAV, M4A, OGG, FLAC; stored with a new key, never overwriting)
+  is laid over the whole timeline from 0:00. A longer track is cut at the video's end; a shorter one is followed by
+  silence; the track is never looped or time-stretched. The reference audio (M4c, test only) is refused as a track, by its
+  storage key and by its sha256, like every other production route.
+- The result is stored as a NEW asset (`from-video/{pid}/assembled/full-vN.mp4`) with its provenance row: which snapshot
+  and which clip upload (with sha256) each piece came from, the length used, and which audio track (or none). A second
+  build makes a new file and a new row; the earlier ones stay, listed newest first with Open and Download.
+- Building changes nothing in the shots, snapshots or uploads, and approves nothing.
+- UX-STANDARD-v2: one plain status, one main button, "· Free" on the button, works on a phone.
+- **Tests (API, with small clips made by ffmpeg inside the test, no files downloaded):**
+  - Trim lengths: three approved shots of 1.0, 1.5 and 2.0 s with clips of 2 s each give a 4.5 s video (within one frame);
+    a 3 s clip for a 2 s shot keeps its first 2 s (checked by colour: the clip turns from red to blue at 2.5 s, so no
+    blue frame appears).
+  - Order: clips of different solid colours; a frame sampled in the middle of each piece has that shot's colour, in shot
+    order, also when the shots were approved in another order.
+  - Missing clips: an unapproved shot, a shot without a clip and a shot without a length each give the button's words and
+    a 409 from the route, and no job and no file are made.
+  - Audio length: with a longer track the output's audio equals the video's length; with a shorter one the audio stream
+    still runs to the end (silence after); without a track, the clips' own sound is kept.
+  - Provenance: the row lists every snapshot id, clip upload id and clip sha256 in order, the lengths used and the audio
+    track's sha256; a second build adds a new file and row and leaves the first file byte for byte unchanged.
+  - Refusals: the reference audio and a contact sheet are refused as the track; the route makes no network call.
+  - Web: the button's words for each missing case, and "· Free" on it.
+- **Open questions for the owner (decide before "assemble go"):** (1) with an audio track, does it replace the clips' own
+  sound (the plan's default) or mix with it? (2) a clip shorter than its shot's length: stop and say so (the plan's
+  default), or hold its last frame to fill the length?
+
 ### M10. Export (new)
 - Lists approved shots in order, with duration and "missing" notes.
 - "Make export files · Free" writes: shot order and timing (CSV), dialogue and audio information, acting breakdowns, image prompts, video prompts, the generated-asset manifest (file names, sizes, checksums, the "made from" versions), and editing instructions. It also writes one zip of the approved clips, named in order.
@@ -497,7 +542,7 @@ As built:
 ## 9. Not done
 
 - M4a, P1, P2 and M4b are built and committed locally (not pushed, waiting for the owner's review). M4c and M5 to M10 are
-  not built.
+  not built. M10a (Assemble) is planned only; it waits for "assemble go" and the two open questions in its section.
 - Gate 0: option B chosen; the scratch-database tests (0022 → 0029, 0029 → 0031 for M4a, 0031 → 0034 for M4b) passed.
   Production is not touched.
 - No speech-to-text model was downloaded or installed.

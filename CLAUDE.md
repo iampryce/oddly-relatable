@@ -202,6 +202,10 @@ the Pixabay licence link for the AtlasAudio "Inspirational" track; the first rea
 fixtures (the `sample-*` files are hand-made); the `motion/` decision; the "Yeah." caption decision for the v6 film (stopped
 until then); E-21; the security recovery before any push.
 
+**Planned, not built:** M10a Assemble (plan section 7): "Build full video · Free" makes one 9:16 MP4 from the approved
+clips in shot order (trimmed to each shot's length, hard cuts, optional one audio track) in the worker like
+`explainer_export`, stored as a new asset with provenance. Waits for "assemble go" and two open questions (track replaces
+or mixes clip sound; a too-short clip stops or holds its last frame).
 **Next:** Phase 6 publishing (YouTube Private first), the OpenAI API story button (cost shown first), cutout_ai style.
 From video: a later milestone adds price-shown Generate buttons (picture and clip, through the engine layer's spend guard)
 and branding (logo, intro and outro, captions), then the assembled export.
