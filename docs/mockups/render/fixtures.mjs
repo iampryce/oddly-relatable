@@ -82,9 +82,14 @@ export const NEW_PROJECT = {
 
 export const SHOT3 = {
   ...SHOTS[2], prev: 2, next: 4, of: 4,
-  // M4a: the image prompt does not begin with the locked image prefix (a warning only; the prompt is not changed)
-  prefix_warnings: ['Image prompt does not start with the image prefix: “One single still frame, one picture only, no panels, no borders, no storyboard.”',
-    "Video prompt does not start with the video prefix: “Animate the supplied start frame exactly as drawn, keeping every character's design, face, colours and the room unchanged.”"],
+  // M4a: prompts as ChatGPT writes them: the style lock first, then the prefix on its own line, then the shot text. The image
+  // prompt has its prefix line and passes; the video prompt is missing its line, so the card warns (the prompt is not changed).
+  image_prompt: 'Bare round heads. Identity comes from headwear, torso colour and accessories. Flat colours, thick black outline. (Sample style lock.)\n'
+    + 'One single still frame, one picture only, no panels, no borders, no storyboard.\n'
+    + 'Kay and Rob side by side, Kay pointing at a dripping plastic plant, two-shot, 9:16.',
+  video_prompt: 'Bare round heads. Identity comes from headwear, torso colour and accessories. Flat colours, thick black outline. (Sample style lock.)\n'
+    + '0–3 s: Kay points, water drips from the pot. Static camera. Kay says: "It\'s plastic, Rob."',
+  prefix_warnings: ["Video prompt is missing the video prefix line: “Animate the supplied start frame exactly as drawn, keeping every character's design, face, colours and the room unchanged.”"],
   references: [{name: 'Kay', ref: REFS[0]}, {name: 'Rob', ref: REFS[1]}, {name: 'Flat living room', ref: REFS[2]}],
   history: [{paste_id: 2, at: '2026-12-13T09:10:00Z', old: {line: '"It is plastic."'}}], files_history: [],
   audio_moment: '0:06 to 0:09, Rob\'s line "It is plastic."',

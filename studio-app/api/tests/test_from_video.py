@@ -625,8 +625,33 @@ class LibraryTests(unittest.TestCase):
         self.paste(pid, sample("sample-labelled-fences.txt"))
         shot = self.c.get(f"/api/from-video/projects/{pid}/shots/1").json()
         self.assertEqual(len(shot["prefix_warnings"]), 2)
-        self.assertIn("Image prompt does not start with the image prefix", shot["prefix_warnings"][0])
+        self.assertIn("Image prompt is missing the image prefix line", shot["prefix_warnings"][0])
         self.assertIn(shot["image_prompt"], sample("sample-labelled-fences.txt"))
+
+    def test_a_prefix_passes_as_a_full_line_anywhere_and_warns_only_when_that_line_is_missing(self):
+        from oddstudio.from_video import prefix_warnings
+        ip = "One single still frame, one picture only, no panels, no borders, no storyboard."
+        vp = "Animate the supplied start frame exactly as drawn, keeping every character's design, face, colours and the room unchanged."
+        lock = "Bare round heads. Identity comes from headwear, torso colour and accessories. Flat colours, thick black outline."
+        good_i = f"{lock}\n{ip}\nTunde on the sofa holding a phone charger, medium shot, 9:16."
+        good_v = f"{lock}\r\n  {vp}\t\r\n0-3 s: Tunde hides the charger behind his back."          # Windows line ends, spaces round the line
+        self.assertEqual(prefix_warnings(good_i, good_v, ip, vp), [])                               # style lock first, prefix on its own line
+        self.assertEqual(prefix_warnings(f"{ip}\nshot text", f"shot text\n{vp}", ip, vp), [])     # first or last line counts too
+        # the line is missing
+        w = prefix_warnings(f"{lock}\nTunde on the sofa, 9:16.", good_v, ip, vp)
+        self.assertEqual(w, [f"Image prompt is missing the image prefix line: “{ip}”"])
+        # the sentence only inside another sentence, or part of it on its own line: still missing
+        inside = f"{lock}\nRemember: {ip} Then Tunde on the sofa, 9:16."
+        part = f"{lock}\nOne single still frame, one picture only.\nTunde on the sofa, 9:16."
+        changed = f"{lock}\n{ip.lower()}\nTunde on the sofa, 9:16."                                 # case is not ignored
+        for p in (inside, part, changed):
+            self.assertEqual(len(prefix_warnings(p, good_v, ip, vp)), 1, p)
+        self.assertEqual(len(prefix_warnings(good_i, f"{lock}\nKeep it calm. {vp}\n0-3 s: Tunde shrugs.", ip, vp)), 1)
+        # nothing to check: an empty prompt or an empty prefix gives no warning
+        self.assertEqual(prefix_warnings("", "  ", ip, vp), [])
+        self.assertEqual(prefix_warnings("anything", "anything", "", " "), [])
+        # a stored prefix with blank space round it (kept byte for byte) is matched on its words
+        self.assertEqual(prefix_warnings(good_i, good_v, f" {ip}\t", vp), [])
 
 
 class ImmutabilityTests(unittest.TestCase):

@@ -244,8 +244,11 @@ The tests and local development use **SQLite**. Both support row triggers that r
 - The Rules box holds project-specific rules (family framing, solicitor framing and other staging rules), stored as pasted.
 
 ### M4a. Shot card: prefix warnings (changed)
-- An image prompt that does not begin with the current image prefix shows "Image prompt does not start with the image
-  prefix". The same for the video prompt.
+- An image prompt passes when the exact current image prefix sentence appears in it as a full line of its own, anywhere in
+  the text (ChatGPT puts the style lock paragraph first, then the prefix line, then the shot text). Only blank space at the
+  two ends of that line is ignored; words, case, punctuation and quotes must match. When the line is missing, the card shows
+  "Image prompt is missing the image prefix line". The sentence inside a longer line, or only part of it, counts as
+  missing. The same for the video prompt. (Changed 2026-12-13 after the owner's M4a review; it first checked the start.)
 - The warning never changes the prompt, and Copy still copies the prompt byte for byte.
 - The prefixes never appear in the acting fields or any other text.
 

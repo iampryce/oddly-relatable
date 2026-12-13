@@ -4,7 +4,7 @@
 // such as family or solicitor framing go here), the who-speaks-and-listens table, and the opening message template (shared).
 // M4a: the acting bible is shared and lives in Library › Acting bible; this project pins one approved version and moves to a
 // newer one only on the owner's click. The two prompt prefixes are shared, locked and versioned; they are used only to warn
-// when a prompt does not begin with them. The studio never writes, rewrites or prepends to any of these texts.
+// when a prompt is missing them as a line of its own. The studio never writes, rewrites or prepends to any of these texts.
 import Link from 'next/link';
 import {useState} from 'react';
 import {api} from '@/lib/api';
@@ -29,9 +29,9 @@ const BOXES: Box[] = [
     placeholder: 'The message you start every ChatGPT chat with'},
 ];
 const PREFIXES: Box[] = [
-  {kind: 'image_prefix', title: 'Image prompt prefix', rows: 2, note: 'Every image prompt must begin with this sentence. A prompt that does not gets a warning on its shot card; the prompt is never changed.',
+  {kind: 'image_prefix', title: 'Image prompt prefix', rows: 2, note: 'Every image prompt must contain this sentence as a line of its own (anywhere, usually after the style lock). A prompt missing it gets a warning on its shot card; the prompt is never changed.',
     placeholder: ''},
-  {kind: 'video_prefix', title: 'Video prompt prefix', rows: 2, note: 'Every video prompt must begin with this sentence. A prompt that does not gets a warning on its shot card; the prompt is never changed.',
+  {kind: 'video_prefix', title: 'Video prompt prefix', rows: 2, note: 'Every video prompt must contain this sentence as a line of its own (anywhere, usually after the style lock). A prompt missing it gets a warning on its shot card; the prompt is never changed.',
     placeholder: ''},
 ];
 

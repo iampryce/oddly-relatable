@@ -702,11 +702,21 @@ PREFIXES = {
 }
 
 
+def has_prefix_line(prompt: str, prefix: str) -> bool:
+    """True when the prefix sentence is a full line of its own anywhere in the prompt (ChatGPT puts the style lock
+    paragraph first, then the prefix on its own line, then the shot text). Only blank space at the two ends of a line is
+    ignored; the words, case, punctuation and quotes must match exactly. The sentence inside a longer line does not count.
+    A prefix of several lines must appear as the same run of whole lines."""
+    want = [x.strip() for x in prefix.strip().splitlines()]
+    lines = [x.strip() for x in prompt.splitlines()]
+    return any(lines[i:i + len(want)] == want for i in range(len(lines) - len(want) + 1))
+
+
 def prefix_warnings(image_prompt: str, video_prompt: str, image_prefix: str, video_prefix: str) -> list[str]:
-    """A warning for each prompt that does not begin with its prefix, exactly (only leading blank space is ignored). An
-    empty prompt is not given yet, so it gets no warning. The prompts are never changed."""
+    """A warning for each prompt whose prefix line is missing (see has_prefix_line). An empty prompt is not given yet, and
+    an empty prefix checks nothing, so neither gets a warning. The prompts are never changed."""
     out = []
     for label, prompt, prefix in (("Image", image_prompt, image_prefix), ("Video", video_prompt, video_prefix)):
-        if prompt.strip() and prefix.strip() and not prompt.lstrip().startswith(prefix):
-            out.append(f"{label} prompt does not start with the {label.lower()} prefix: “{prefix}”")
+        if prompt.strip() and prefix.strip() and not has_prefix_line(prompt, prefix):
+            out.append(f"{label} prompt is missing the {label.lower()} prefix line: “{prefix.strip()}”")
     return out

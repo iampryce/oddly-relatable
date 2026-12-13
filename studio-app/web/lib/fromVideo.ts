@@ -16,7 +16,7 @@ export type Shot = {
   image: FileInfo; clip: FileInfo; notes: string; flags: Flag[]; archived: boolean; approved_at: string | null;
   references?: {name: string; ref: Ref | null}[]; history?: any[]; files_history?: any[];
   prev?: number | null; next?: number | null; of?: number;
-  prefix_warnings?: string[];   // M4a: the prompt does not begin with the locked prefix (a warning only; the prompt is never changed)
+  prefix_warnings?: string[];   // M4a: the prompt is missing the locked prefix as a line of its own (a warning only; the prompt is never changed)
 } & Partial<Record<ActingField, string>>;
 // The acting breakdown ChatGPT writes per shot (all optional, all verbatim).
 export type ActingField = 'audio_moment' | 'acting_table' | 'start_expression' | 'primary_action' | 'secondary_action' | 'listener_reaction';
