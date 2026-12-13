@@ -4,7 +4,8 @@ Written 2026-12-13 from the owner's brief (`docs/inbox/chatgpt-dashboard-brief.m
 day with the owner's decisions and review findings. **Status: M4a is built (2026-12-13, after "M4a go"; local commits, not
 pushed, waiting for the owner's review). P1 (Providers) and P2 (shot card quick actions) are built the same way
 (2026-12-13, after the owner's go; local, not pushed). M4b and M4c are built (2026-12-13, after "M4b go", checkpoint 1; local,
-not pushed). M5 to M10 and M10a are not built.** The paused M4a stash was checked against this
+not pushed). M4d (frames and the voice track) and M10a (Build full video) are built (2026-12-13, after the owner's go with the
+two M10a answers; local, not pushed). M5 to M10 are not built.** The paused M4a stash was checked against this
 plan first; it lacked the database triggers, the "Step 1 never changes a version" rule and the prefixes, which were added.
 
 **Authority.** `docs/UX-STANDARD-v2.md` and `docs/dashboard-flow-style-plan.md` say what exists and how screens look. This plan
@@ -98,13 +99,14 @@ its own screenshots and the owner's go:
 | **M4a Library and locked texts** | Shared character and set library with versions; existing per-project references moved into it (nothing deleted); Step 1 paste makes draft versions; acting bible in the Library with a project pin; the two prompt prefixes; prefix warnings on the shot card | 0030, 0031 |
 | **M4b Traceability and snapshot** | Prompt versions; Copy presses logged; each picture and clip records what it was made from; Approve makes the production snapshot | 0032, 0033, 0034 |
 | **M4c Reference pack** | Upload, read-out, audio extraction, contact sheets ("analysis only"), waveform, player, transcript paste | 0035 |
-| M5 Acting beats | Beats editor, timeline, acting-table paste into beats, pinned bible shown beside | 0036 |
-| M6 Who is on screen | Visible characters (left to right), listeners, camera, framing, project Sets page, angle per shot | 0037 |
+| **M4d Frames and voice track** (owner's go 2026-12-13) | Named master pictures (FRAME_01 …) locked by the owner's Approve; shots link to one; the project's optional voice track | 0036 |
+| M5 Acting beats | Beats editor, timeline, acting-table paste into beats, pinned bible shown beside | 0038 |
+| M6 Who is on screen | Visible characters (left to right), listeners, camera, framing, project Sets page, angle per shot | 0039 |
 | M7 Prompt checks | More flags: style lock word for word in image prompts, identity text present, no style lock in video prompts, words match the transcript | none |
-| M8 Review | Six statuses, checklist, compare clip attempts | 0038 |
-| M9 Batches | Batch size (default 8) and "Release batch N" | 0039 |
-| M10a Assemble (planned 2026-12-13; build waits for "assemble go") | "Build full video · Free" on the project page: one 9:16 MP4 from the approved clips in shot order, each trimmed to its shot's length, hard cuts, optional one audio track; stored as a new asset with provenance | one (the next free number when built) |
-| M10 Export | Export files and a zip of approved clips | 0040 |
+| M8 Review | Six statuses, checklist, compare clip attempts | 0040 |
+| M9 Batches | Batch size (default 8) and "Release batch N" | 0041 |
+| M10a Assemble (planned 2026-12-13; build waits for "assemble go") | "Build full video · Free" on the project page: one 9:16 MP4 from the approved clips in shot order, each trimmed to its shot's length, hard cuts, optional one audio track; stored as a new asset with provenance | 0037 |
+| M10 Export | Export files and a zip of approved clips | 0042 |
 | P2 Shot card quick actions (small, free) | One big Copy prompt button, Download references (one zip per shot) and Next shot | none |
 | P1 Providers panel (small, free) | Three plain Open buttons (ChatGPT, Google Flow, Grok) in Settings and on the shot card; each opens the site in a new browser tab | none |
 
@@ -132,12 +134,13 @@ down. Existing data is copied, never moved out of its old place, so a down-migra
 | 0033 | `from_video_uploads`: shot id, kind (picture or clip), attempt number, file, added_at, archived, and what it was made from: prompt version id, the picture upload id (clips), character version ids, set version ids, style lock text id, prefix text id. Existing pictures and clips are copied in with "made from: not recorded (uploaded before 2026-12-13)": nothing is guessed. |
 | 0034 | `from_video_snapshots`: shot id, created_at, and the ids of the style lock, acting bible and rules texts, character versions, set versions, image and video prompt versions, the approved picture upload and clip upload (both required: a snapshot is only made when the shot has both, from the owner's Approve click), plus a frozen copy of every text with its sha256. There is no update or delete route for it, and the database rejects UPDATE and DELETE on it (section 6a). |
 | 0035 | Created in this order: first `from_video_reference` (one per project: private video, audio, duration, fps, size, waveform peaks, pasted transcript, its source) then `from_video_contact_sheets` (reference id, number, start and end time, file), which points to it. |
-| 0036 | `from_video_beats`: shot id, position, start_s, end_s, speaker, listener, words, intention, start expression, eyes, eyebrows, mouth, head, hands, primary movement, secondary movement, hold, ending expression, intensity (1 to 3), history. |
-| 0037 | On `from_video_shots`: `visible` (names, left to right), `listeners`, `camera`, `framing`, `angle_choice` (reference name to angle id). |
-| 0038 | `from_video_reviews`: upload id (a clip), checklist, status, notes, decided_at (owner's click only). The shot status gains the six review values. Old values map: todo → Pending; image_ready and clip_ready → Generated; redo → Needs correction; approved → Approved. |
-| 0039 | `from_video_projects.batch_size` (default 8); `from_video_shots.batch_released_at` (owner's click only). |
-| 0040 | `from_video_exports`: project id, kind, file, created_at, and the snapshot ids it was made from. |
-| M10a (number when built: 0040 if it comes before M10, which then takes 0041) | `from_video_assemblies`: project id, job id, status, file (a new key every time; never overwritten), duration, created_at, and the provenance: for each shot in order its number, snapshot id, clip upload id, clip sha256, the shot length used and the clip's own length; the audio track's upload (file, name, sha256, length) or none. Additive; the downgrade drops the table only. |
+| 0036 (M4d) | `from_video_frames`: project id, number, name, status (draft or locked), prompt version id, picture, files_history, created_at, locked_at, locked_by, archived_at. `from_video_shots.frame_id`; `from_video_uploads.frame_id`; `from_video_projects.voice_track` and `voice_track_history`. Data: each shot with a picture gets its own draft frame (same file, no copy of the bytes) and is linked to it; the shot's picture column is kept. The database refuses UPDATE and DELETE of a locked frame (section 6a). The downgrade drops the triggers first, then the columns, then the table. |
+| 0038 (M5) | `from_video_beats`: shot id, position, start_s, end_s, speaker, listener, words, intention, start expression, eyes, eyebrows, mouth, head, hands, primary movement, secondary movement, hold, ending expression, intensity (1 to 3), history. |
+| 0039 (M6) | On `from_video_shots`: `visible` (names, left to right), `listeners`, `camera`, `framing`, `angle_choice` (reference name to angle id). |
+| 0040 (M8) | `from_video_reviews`: upload id (a clip), checklist, status, notes, decided_at (owner's click only). The shot status gains the six review values. Old values map: todo → Pending; image_ready and clip_ready → Generated; redo → Needs correction; approved → Approved. |
+| 0041 (M9) | `from_video_projects.batch_size` (default 8); `from_video_shots.batch_released_at` (owner's click only). |
+| 0042 (M10) | `from_video_exports`: project id, kind, file, created_at, and the snapshot ids it was made from. |
+| 0037 (M10a) | `from_video_assemblies`: project id, job id, status, file (a new key every time; never overwritten), duration, created_at, and the provenance: for each shot in order its number, snapshot id, clip upload id, clip sha256, the shot length used and the clip's own length; the audio track's upload (file, name, sha256, length) or none. Additive; the downgrade drops the table only. |
 
 **Relationships (one per line):**
 - LibraryItem has many LibraryVersions.
@@ -169,6 +172,11 @@ down. Existing data is copied, never moved out of its old place, so a down-migra
 - PromptVersion points to the Paste in `from_video_pastes` it came from (0032, `paste id`).
 - Project has many Exports.
 - Export points to the Snapshots it was made from.
+- Project has many Frames (M4d); Shot points to at most one Frame (its start picture); many Shots may share one Frame.
+- Frame points to the PromptVersion it was made with (optional); Upload (picture) points to the Frame it went into; Upload
+  (clip) points to the Frame it started from.
+- Project has at most one current Voice track (older ones kept in its history).
+- Project has many Assemblies (M10a); each Assembly lists, in shot order, the Snapshot and clip Upload of every piece.
 
 ## 6a. Immutability in the database
 
@@ -183,6 +191,7 @@ The tests and local development use **SQLite**. Both support row triggers that r
 | `from_video_snapshots` (0034) | A BEFORE UPDATE trigger and a BEFORE DELETE trigger that always reject: "A production snapshot never changes." |
 | `library_versions` (0030) | A BEFORE UPDATE trigger that rejects when the old row's status is `locked` (locking a draft is allowed: that update starts from `draft`), and a BEFORE DELETE trigger that rejects a locked row. |
 | `library_angles` (0030) | BEFORE UPDATE and BEFORE DELETE triggers that reject when the angle's version is locked. |
+| `from_video_frames` (0036, M4d) | A BEFORE UPDATE trigger that rejects when the old row's status is `locked` (locking a draft is allowed), and a BEFORE DELETE trigger that rejects a locked row: "An approved frame never changes." |
 
 - PostgreSQL: a PL/pgSQL trigger function that runs `RAISE EXCEPTION`, attached `BEFORE UPDATE OR DELETE ... FOR EACH ROW`.
 - SQLite: `CREATE TRIGGER ... BEFORE UPDATE ON ... WHEN OLD.status = 'locked' BEGIN SELECT RAISE(ABORT, '...'); END`.
@@ -199,6 +208,9 @@ The tests and local development use **SQLite**. Both support row triggers that r
   7. Locking a draft (its one UPDATE from draft to locked) is still allowed.
   8. A draft and its angles can still be edited and deleted.
   Checks 3 to 8 arrive with M4a (0030). Checks 1 and 2 arrive with M4b (0034), when the snapshots table exists.
+  M4d (0036) adds four checks for frames: 9. UPDATE of a locked frame is rejected (name, picture, or back to draft);
+  10. DELETE of a locked frame is rejected; 11. locking a draft frame is allowed; 12. a draft frame can still be edited
+  and deleted.
 - **The limit, stated plainly:** triggers stop the app and any ordinary SQL. They do not stop a database administrator,
   who can drop or disable a trigger (`ALTER TABLE ... DISABLE TRIGGER`), or a downgrade that drops the table. They protect
   against mistakes, not against someone with full access to the database. The sha256 kept in every snapshot lets a later
@@ -335,6 +347,53 @@ The tests and local development use **SQLite**. Both support row triggers that r
   - Code: `oddstudio/from_video_reference.py`, web `lib/reference.ts`, `components/Reference.tsx`, page
     `[id]/reference/page.tsx`. Screenshots: `docs/mockups/m4c-*.png`.
 
+### M4d. Frames and the voice track (new; owner's go 2026-12-13, with checkpoint 2's first part)
+Added by the owner on 2026-12-13. A **frame** is a named master picture (for example "FRAME_01 Wide office"). Shots link to a
+frame as their start picture instead of each holding its own copy, so several shots can share one picture.
+- Project menu **Frames** after Shot list. Each frame shows its label (FRAME_01, FRAME_02, … numbered per project), its
+  name, its picture, its image prompt (the shot prompt version it was made with, verbatim, with Copy), its status (Draft,
+  "not yet approved", or Approved and locked), and the shots that use it.
+- "New frame" takes a name and, optionally, a shot: the frame keeps that shot's current image prompt version as its prompt
+  and the shot is linked to it. Adding a picture on a shot card that has no frame makes a new frame ("Shot 03") and links
+  the shot; nothing else makes a frame.
+- A draft frame can be renamed and its picture replaced (the old file stays stored). A replaced picture reaches every shot
+  that uses the frame; each of those shots goes back to "Picture ready" and loses an approval it had (its snapshots stay).
+- **"Approve this frame · Free"** (the owner's click only, needs a picture) locks the frame. A locked frame never changes:
+  no route renames it, replaces its picture or archives it (409 with the fix: pick another frame or make a new one), and
+  the database refuses UPDATE and DELETE of a locked frame row, like a locked library version (section 6a, checks 9 to 12).
+- Each shot links to at most one frame (**"Start frame"** on the shot card: the frame's label, name, picture, status and the
+  other shots that use it, with a picker to link another frame or none). Linking changes the shot's start picture only;
+  the shot's own prompts are kept.
+- The shot card's picture is the linked frame's picture. **Copy prompt** (P2) and Copy image prompt use the frame's prompt
+  when the frame has one (logged as a copy of that prompt version); **Download references** puts the frame's picture first
+  ("0 Start frame - FRAME_01 Wide office.png", a draft frame listed as a draft); **Approve** needs the frame approved
+  ("Approve (approve FRAME_01 first)") and the snapshot freezes the frame (label, prompt and the picture's sha256).
+- **Made from** records the frame: a picture upload records the frame it went into, a clip records the start frame it was
+  animated from, and both show "FRAME_01 Wide office (approved)".
+- Migration 0036 copies each existing shot picture into its own draft frame (named "Shot NN picture") and links the shot;
+  the shot's own picture column is kept unchanged (a downgrade loses nothing). Nothing is approved by the migration.
+- **Voice track:** the project holds one optional voice track (MP3, WAV, M4A, OGG or FLAC; a new upload makes a new key and
+  the old one stays in its history). It is shown on the Shot list page under Build full video, labelled "Voice track: used
+  only by Build full video, never as a generation reference". Every picture, clip, character, set, angle and voice upload
+  route refuses its bytes (by sha256), it is never in a references zip, and the voice-track route refuses a reference-pack
+  file like every other production route.
+- **Tests:** frame create, link, share, rename and replace; the Approve lock and the refusals; the 12 database checks on
+  SQLite (and on PostgreSQL in Gate 0); Copy, the zip and the snapshot using the frame; Made from; the voice track refused
+  by every upload route and never zipped; the migration up and down with the backfill.
+- **As built (2026-12-13, local, not pushed):**
+  - Approve on a shot that has a frame needs the frame approved first ("Approve (approve FRAME_01 first)"; the route says
+    "… on Frames: a snapshot keeps only an approved, locked start frame"). A shot with no frame (its own pre-0036 picture)
+    approves as before.
+  - The snapshot table is not changed by 0036: the frame is recorded through the snapshot's picture upload
+    (`from_video_uploads.frame_id`) and two frozen entries, "FRAME_01 Wide office · prompt" (the frame's prompt text) and
+    "… · picture" (file name and sha256). A snapshot's frozen list now can hold `what: "frame"`.
+  - The shot's frame link goes through the shot route (`PUT shots/{n}/frame`), because `shots/{n}/{what}` is matched first.
+  - The voice track is stored under `from-video/{id}/voice-track/`; its length is read with ffprobe. The guard is in
+    `from_video_routes._store` (every production upload passes there); only the voice-track route skips it.
+  - A shot's Details list the frame's replaced pictures with "picture of FRAME_01 …". The shot list row shows the start frame.
+  - Code: `oddstudio/from_video_frames.py`, triggers in `oddstudio/immutability.py` (0036 keeps its own copy), web
+    `lib/frames.ts`, page `[id]/frames/page.tsx`; the shot card's Start frame card. Screenshots: `docs/mockups/m4d-*.png`.
+
 ### M5. Acting (new)
 - Picking a shot shows its time range, words and the waveform of that range.
 - Beats have every field of the brief's beat list; intensity is Subtle, Expressive or Exaggerated.
@@ -368,7 +427,7 @@ The tests and local development use **SQLite**. Both support row triggers that r
 - Shots are grouped in batches of 8 by default; the size can be changed per project.
 - A batch opens only on the owner's "Release batch N" click.
 
-### M10a. Assemble (new; planned 2026-12-13, not built: waits for "assemble go")
+### M10a. Assemble (new; planned 2026-12-13; built 2026-12-13 after the owner's go and answers, local)
 Added by the owner on 2026-12-13, after M9. It renders one video; M10's export files and zip of approved clips stay as they
 are (M10's "no video is rendered" is about the export files only).
 - The project page (Shot list) gets one button, **"Build full video · Free"**. It is the main button only when every shot
@@ -407,9 +466,21 @@ are (M10's "no video is rendered" is about the export files only).
     track's sha256; a second build adds a new file and row and leaves the first file byte for byte unchanged.
   - Refusals: the reference audio and a contact sheet are refused as the track; the route makes no network call.
   - Web: the button's words for each missing case, and "· Free" on it.
-- **Open questions for the owner (decide before "assemble go"):** (1) with an audio track, does it replace the clips' own
-  sound (the plan's default) or mix with it? (2) a clip shorter than its shot's length: stop and say so (the plan's
-  default), or hold its last frame to fill the length?
+- **Owner's answers (2026-12-13):** (1) with an audio track, the track REPLACES the clips' own sound (no track: the clips'
+  sound is kept). (2) A clip shorter than its shot: stop and say so; never hold the last frame.
+- **As built (2026-12-13, local, not pushed):**
+  - The track is the project's **voice track** (M4d), chosen per build with "Lay it over the video" (on by default when a
+    track exists). It is stored with a new key on upload (never overwritten; older tracks kept), so "one audio track
+    uploaded for this build" is that upload; the build's provenance keeps its name, sha256 and length.
+  - The section is "4 · Build full video" on the Shot list page, under the shots, with the voice track inside it.
+  - The route probes every approved clip before queuing (409 "Shot 02's clip is 1.0 s, its length is 1.5 s. A clip is
+    never stretched or held: …"); the job checks again before ffmpeg runs. Tolerance: 0.02 s.
+  - Lengths are whole frames at 30 fps (round(length × 30)); the provenance keeps the length asked and the length used.
+  - "Approved before snapshots: press Redo, then Approve again" is shown for a shot approved before M4b (no snapshot).
+  - Files: `from-video/{id}/assembled/full-vN.mp4` on local storage (N bumped if a file is there); on S3, where the key
+    cannot be checked, `full-vN-b{build id}.mp4`. A failed build keeps its reason on the row and the page.
+  - Code: `oddstudio/from_video_assemble.py` (routes and the `from_video_assemble` job), migration 0037, web
+    `lib/assemble.ts`, `components/Assemble.tsx`. Screenshots: `docs/mockups/m10a-*.png`.
 
 ### M10. Export (new)
 - Lists approved shots in order, with duration and "missing" notes.
@@ -564,10 +635,10 @@ As built:
 
 ## 9. Not done
 
-- M4a, P1, P2, M4b and M4c are built and committed locally (not pushed, waiting for the owner's review). M5 to M10 are
-  not built (M5 waits for "checkpoint 2 go"). M10a (Assemble) is planned only; it waits for "assemble go" and the two open questions in its section.
+- M4a, P1, P2, M4b, M4c, M4d and M10a are built and committed locally (not pushed, waiting for the owner's review). M5 to
+  M10 are not built (M5 waits for "checkpoint 2 go").
 - Gate 0: option B chosen; the scratch-database tests (0022 → 0029, 0029 → 0031 for M4a, 0031 → 0034 for M4b, 0034 → 0035
-  for M4c) passed.
+  for M4c, 0031 → 0037 for M4d and M10a) passed.
   Production is not touched.
 - No speech-to-text model was downloaded or installed.
 - The acceptance criteria are not yet tests. Each milestone turns its criteria into API and web tests.
@@ -751,3 +822,17 @@ Same setup and script as g (`GATE0_BASE=0034`, log `gate0_m4c.txt`), PostgreSQL 
 - `from_video_reference` and `from_video_contact_sheets` take a row each; a second pack for the same project is refused
   (unique constraint, SQLSTATE 23505).
 - Down 0035 → 0034: schema identical to 0034 (triggers and functions included), no table left, sample rows intact.
+
+### i. M4d and M10a rerun (2026-12-13), result PASS
+
+Same script (`GATE0_BASE=0031`, steps 0032 to 0037, so the 0032 and 0033 backfills run before 0036; extra checks in
+`gate0_m4d_extra.py`; log `gate0_m4d.txt`), PostgreSQL 16.16, no network.
+- Heads: 1 (0037) before, after the upgrade and after the downgrade; path 0031 → 0032 → … → 0037; chain 0001…0022, 0027…0037.
+- At 0037: 41 tables, equal to the models, no column differences, every model index present.
+- Sample rows at 0031: none changed, lost or added by the upgrade.
+- 0036 backfill: one DRAFT frame "Shot 01 picture" with the shot's current picture key and its newest image prompt version;
+  the shot linked and its own picture kept; only the upload row of that picture records the frame.
+- The eight checks of section 6a behave as before; the four frame checks: 9 (UPDATE of name, picture, back to draft) and
+  10 (DELETE) refused with SQLSTATE 23001, 11 and 12 allowed; the locked frame unchanged.
+- `from_video_assemblies` takes a row.
+- Down 0037 → 0031 one step at a time: schema identical to 0031 (triggers and functions included), no table left.

@@ -153,7 +153,7 @@ versioned acting bible in the Library pinned per project; exports only; a shared
 versions never change, edits and re-pastes make drafts); contact sheets "analysis only"; two locked, versioned prompt prefixes
 used only for warnings; every picture and clip records what it was made from; Approve stores an immutable production
 snapshot; ChatGPT writes every prompt. M4 is split: M4a library and locked texts (0030, 0031), M4b traceability and snapshot
-(0032 to 0034), M4c reference pack (0035), then M5 to M10 (0036 to 0040). M4b needs M4a approved; M5 needs M4c.
+(0032 to 0034), M4c reference pack (0035), M4d frames (0036), M10a assemble (0037), then M5 to M10 (0038 to 0042). M4b needs M4a approved; M5 needs M4c.
 Review findings added: Step 1 never changes any existing version; prefixes stored byte for byte; Approve needs a picture
 and a clip; reference audio and contact sheets never usable as assets; database triggers make snapshots and locked versions
 immutable (PostgreSQL 16 in production, SQLite in tests); **Gate 0** (section 10): 0027 chains on 0022 (not 0026), the
@@ -196,6 +196,17 @@ list (ffmpeg scene detection), both "analysis only" with Copy, and the transcrip
 Every production upload goes through `from_video_routes._store`, which refuses any reference-pack file (by sha256) and any
 `private/` destination; the references zip skips `private/` keys. Migration 0035. Code: `oddstudio/from_video_reference.py`,
 web `lib/reference.ts`, `components/Reference.tsx`. M5 waits for "checkpoint 2 go".
+**M4d frames and voice track (2026-12-13; local, not pushed):** project menu Frames: named master pictures (FRAME_01 Wide
+office) that shots link to as their start picture (several shots share one; a shot's picture is its frame's). "Approve this
+frame · Free" locks it; the database refuses UPDATE and DELETE of a locked frame (plan 6a checks 9 to 12). Copy prompt,
+Download references (frame first), Approve (needs the frame approved; snapshot freezes it) and Made from use the frame.
+One optional voice track per project, refused by every other upload route, never zipped. Migration 0036 copies each shot
+picture into its own draft frame. Code: `oddstudio/from_video_frames.py`, web `lib/frames.ts`, `[id]/frames/page.tsx`.
+**M10a Build full video (2026-12-13; local, not pushed):** on the Shot list page, "Build full video · Free" queues the
+`from_video_assemble` worker job (ffmpeg, free): each shot's newest snapshot clip in shot order, trimmed to its length (start
+kept), hard cuts, 1080×1920 30 fps; the voice track, when chosen, REPLACES the clips' sound (cut at the end or silence
+after); a short clip or a shot without an approved clip or a length stops it (409 with the button's words). Each build is
+a new file with its provenance row (migration 0037). Code: `oddstudio/from_video_assemble.py`, `components/Assemble.tsx`.
 
 **Gate 0 (2026-12-13):** owner chose option B (From video migrations stay 0027 to 0029 on 0022; nothing renumbered).
 Scratch PostgreSQL 16 test PASSED: one head, 0022 → 0027 → 0028 → 0029 and back, schema identical to 0022 after the downgrade.
@@ -203,17 +214,15 @@ Rerun for M4a PASSED: one head (0031) before, after the upgrade and after the do
 time; schema (triggers and functions included) identical to 0029 after the downgrade; checks 3 to 8 behave as required.
 Rerun for M4b PASSED: 0031 → 0032 → 0033 → 0034 and back, one head, schema identical to 0031 after the downgrade, all eight
 checks of plan section 6a behave as required (snapshot UPDATE and DELETE refused). Rerun for M4c PASSED: 0034 → 0035 and
-back, schema identical to 0034, the eight checks unchanged.
-**Waiting on the owner:** review of M4a, P1, P2, M4b and M4c and their `m4a-*`, `p1-*`, `p2-*`, `m4b-*` and `m4c-*` screenshots; the production `alembic_version` check (should be 0022;
+back, schema identical to 0034, the eight checks unchanged. Rerun for M4d and M10a PASSED: 0031 → 0037 and back, one head,
+schema identical to 0031, the 0036 backfill as required, frame checks 9 to 12 as required.
+**Waiting on the owner:** review of M4a, P1, P2, M4b, M4c, M4d and M10a and their `m4a-*`, `p1-*`, `p2-*`, `m4b-*`, `m4c-*`, `m4d-*` and `m10a-*` screenshots;
+"push go" (after the credential rotation; the delta audit is `docs/pre-push-audit-delta-2026-12-13.md`); the production `alembic_version` check (should be 0022;
 `ai_shot_runs` and `ai_shot_steps` present, `publish_packs` and `publish_posts` absent); review of the `m3-*` and `fo-*` screenshots before any deploy;
 the Pixabay licence link for the AtlasAudio "Inspirational" track; the first real ChatGPT answers for the From video
 fixtures (the `sample-*` files are hand-made); the `motion/` decision; the "Yeah." caption decision for the v6 film (stopped
 until then); E-21; the security recovery before any push.
 
-**Planned, not built:** M10a Assemble (plan section 7): "Build full video · Free" makes one 9:16 MP4 from the approved
-clips in shot order (trimmed to each shot's length, hard cuts, optional one audio track) in the worker like
-`explainer_export`, stored as a new asset with provenance. Waits for "assemble go" and two open questions (track replaces
-or mixes clip sound; a too-short clip stops or holds its last frame).
 **Next:** Phase 6 publishing (YouTube Private first), the OpenAI API story button (cost shown first), cutout_ai style.
 From video: a later milestone adds price-shown Generate buttons (picture and clip, through the engine layer's spend guard)
 and branding (logo, intro and outro, captions), then the assembled export.
