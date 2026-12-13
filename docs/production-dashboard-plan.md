@@ -2,7 +2,8 @@
 
 Written 2026-12-13 from the owner's brief (`docs/inbox/chatgpt-dashboard-brief.md`, private, not committed). Updated the same
 day with the owner's decisions and review findings. **Status: M4a is built (2026-12-13, after "M4a go"; local commits, not
-pushed, waiting for the owner's review). M4b, M4c and M5 to M10 are not built.** The paused M4a stash was checked against this
+pushed, waiting for the owner's review). P1 (Providers) and P2 (shot card quick actions) are built the same way
+(2026-12-13, after the owner's go; local, not pushed). M4b, M4c and M5 to M10 are not built.** The paused M4a stash was checked against this
 plan first; it lacked the database triggers, the "Step 1 never changes a version" rule and the prefixes, which were added.
 
 **Authority.** `docs/UX-STANDARD-v2.md` and `docs/dashboard-flow-style-plan.md` say what exists and how screens look. This plan
@@ -330,7 +331,7 @@ The tests and local development use **SQLite**. Both support row triggers that r
 - Every exported text comes from the shots' snapshots, verbatim.
 - Making an export changes nothing in the project. No video is rendered and no audio is mixed.
 
-### P2. Shot card quick actions (changed; small, free; added 2026-12-13, not built)
+### P2. Shot card quick actions (changed; small, free; built 2026-12-13, local)
 Follows `docs/UX-STANDARD-v2.md`:
 - one plain status and one main button (rule 3);
 - "Free" on the button (rule 5);
@@ -407,10 +408,21 @@ Tests (when built):
 - **API, no TEST-ONLY files:** a project with a reference video and audio uploaded gives a zip without them.
 - **API, read-only:** the project's `updated_at`, shot status and every table's row count are the same before and after a
   download. The test runs in `--network none` like every test.
-- **Web render:** the three buttons are present, and on 390 px the layout matches the phone rule. There is a mockup
-  screenshot `p2-shot-card` (desktop and phone) for the owner's review.
+- **Web render:** the three buttons are present, and on 390 px the layout matches the phone rule. There are mockup
+  screenshots `p2-shot-card` (desktop and phone) for the owner's review.
 
-### P1. Providers panel (new; small, free; added 2026-12-13, not built)
+As built:
+- The API sends `references_zip` with each shot: the file names, missing names and drafts, without storage keys. The zip
+  route `GET /api/from-video/projects/{id}/shots/{n}/references.zip` uses the same list, so the note and the zip agree.
+- The small "Shot 04 →" link at the top and the old "Continue to shot N" button were replaced by Next shot.
+- The shot card also shows the three Providers links (P1), small, under the buttons.
+- Tests:
+  - API: `ReferencesZipTests` (3 tests);
+  - web: `lib/shotQuickActions.test.ts` (5 tests), including Copy against a stubbed clipboard: the exact bytes, and the
+    shot unchanged.
+- Screenshots: `p2-shot-card`, `p2-shot-card-approved`, `p2-shot-card-mobile`.
+
+### P1. Providers panel (new; small, free; built 2026-12-13, local)
 Where: a **Providers** panel in Settings, and the same three buttons in one row on the shot card under the prompts (where
 the owner copies). One shared component and one list of links, so both places stay the same.
 
@@ -446,6 +458,13 @@ Tests (when built):
 - API test: the route table has no new route for providers, and the three addresses appear nowhere in the API code (so
   the server never calls them).
 
+As built:
+- Code: `lib/providers.ts` (the list), `components/Providers.tsx` (links only), the Settings page (Providers after
+  Channels), and the shot card (a small row).
+- Tests: `lib/providers.test.ts` (3 tests) and the API's `ProvidersTests`.
+- Screenshots: `p1-providers-settings` and `p1-providers-settings-mobile`. The full Settings page needs its whole API, so
+  a small mockup wrapper shows only its heading and the real Providers section.
+
 ## 8. Flags still open
 
 | # | Flag | Kind |
@@ -460,7 +479,7 @@ Tests (when built):
 ## 9. Not done
 
 - M4a is built and committed locally (not pushed, waiting for the owner's review). M4b, M4c, M5 to M10 and P1 are not
-  built. M4b waits for "M4b go"; P1 and P2 wait for the owner's go.
+  built, except P1 and P2 (built locally after the owner's go). M4b waits for "M4b go".
 - Gate 0: option B chosen; the scratch-database tests (0022 → 0029, and 0029 → 0031 for M4a) passed. Production is not
   touched.
 - No speech-to-text model was downloaded or installed.

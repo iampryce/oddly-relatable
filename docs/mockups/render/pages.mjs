@@ -77,4 +77,15 @@ export const PAGES = [
     ['m4a-step1-library-match-mobile', 'M4a: Step 1 library question (phone)', `${FV}/[id]/page.tsx`, '/voiced/from-video/3', 3, 1300, 390],
   ].map(([name, label, page, path, id, height, width]) => ({...fv(name, label, page, path, {id: String(id), n: '3'}, height, width),
     layout: `${FV}/[id]/layout.tsx`})),
+  // P1 and P2 (2026-12-13): the Providers panel (plain links) and the shot card's quick actions.
+  ...[
+    ['p1-providers-settings', 'P1: Settings, the Providers section', '/render/p1/SettingsProviders.tsx', '/settings', {}, 520, 1440],
+    ['p1-providers-settings-mobile', 'P1: Settings, the Providers section (phone)', '/render/p1/SettingsProviders.tsx', '/settings', {}, 760, 390],
+  ].map(([name, label, page, path, params, height, width]) => fv(name, label, page, path, params, height, width)),
+  ...[
+    ['p2-shot-card', 'P2: shot card, Copy prompt (video), Download references, Next shot', 1, 3, 1500, 1440],
+    ['p2-shot-card-approved', 'P2: an approved shot: Next shot is the main button', 1, 1, 900, 1440],
+    ['p2-shot-card-mobile', 'P2: shot card quick actions (phone)', 1, 3, 1500, 390],
+  ].map(([name, label, id, n, height, width]) => ({...fv(name, label, `${FV}/[id]/shot/[n]/page.tsx`, `/voiced/from-video/${id}/shot/${n}`,
+    {id: String(id), n: String(n)}, height, width), layout: `${FV}/[id]/layout.tsx`})),
 ];

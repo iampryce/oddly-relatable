@@ -89,6 +89,9 @@ export const SHOT3 = {
     + 'Kay and Rob side by side, Kay pointing at a dripping plastic plant, two-shot, 9:16.',
   video_prompt: 'Bare round heads. Identity comes from headwear, torso colour and accessories. Flat colours, thick black outline. (Sample style lock.)\n'
     + '0–3 s: Kay points, water drips from the pot. Static camera. Kay says: "It\'s plastic, Rob."',
+  // P2: what Download references gives for this shot (Rob's version is still a draft)
+  references_zip: {files: [{file: '1 Kay.png', name: 'Kay', kind: 'character', draft: false}, {file: '2 Rob.png', name: 'Rob', kind: 'character', draft: true},
+    {file: '3 Set - Flat living room.png', name: 'Flat living room', kind: 'set', draft: false}], missing: [], drafts: ['Rob']},
   prefix_warnings: ["Video prompt is missing the video prefix line: “Animate the supplied start frame exactly as drawn, keeping every character's design, face, colours and the room unchanged.”"],
   references: [{name: 'Kay', ref: REFS[0]}, {name: 'Rob', ref: REFS[1]}, {name: 'Flat living room', ref: REFS[2]}],
   history: [{paste_id: 2, at: '2026-12-13T09:10:00Z', old: {line: '"It is plastic."'}}], files_history: [],
@@ -109,6 +112,14 @@ export const BIBLE = [
   {id: 32, number: 2, text: BIBLE_2, at: '2026-12-12T17:00:00Z', approved_at: '2026-12-12T17:02:00Z', source: 'pasted', used_by: [{id: 1, title: 'Sample: The plastic plant'}]},
   {id: 33, number: 3, text: BIBLE_3, at: T, approved_at: null, source: 'pasted', used_by: []},
 ];
+// P2 sample: shot 1 is approved, so Next shot is the main button
+export const SHOT1 = {
+  ...SHOTS[0], prev: null, next: 2, of: 4, prefix_warnings: [],
+  references: [{name: 'Kay', ref: REFS[0]}, {name: 'Flat living room', ref: REFS[2]}], history: [], files_history: [],
+  references_zip: {files: [{file: '1 Kay.png', name: 'Kay', kind: 'character', draft: false},
+    {file: '2 Set - Flat living room.png', name: 'Flat living room', kind: 'set', draft: false}], missing: [], drafts: []},
+};
+
 const text = (t, versions, source = 'typed', studio = false) => ({text: t, at: t ? T : null, source: t ? source : '', versions, studio_wide: studio});
 export const TEXTS = {
   style_lock: text('Bare round heads. Identity comes from headwear, torso colour and accessories. No hair, ears or nose. Flat colours, thick black outline. (Sample text: this project\'s own lock.)', 2),
@@ -177,6 +188,7 @@ export const API = {
   '/from-video/projects/1': PROJECT,
   '/from-video/projects/2': NEW_PROJECT,
   '/from-video/projects/1/shots/3': SHOT3,
+  '/from-video/projects/1/shots/1': SHOT1,
   '/from-video/projects/1/pastes?n=2': [{id: 1, at: '2026-12-12T18:05:00Z', chars: 974, sha256: '', added: [1, 2, 3], updated: [], unchanged: [], flags: 2},
     {id: 2, at: T, chars: 661, sha256: '', added: [4], updated: [2], unchanged: [], flags: 1}],
   '/from-video/projects/2/pastes?n=1': [{id: 1, at: T, chars: 646, sha256: '', added: [], updated: [], unchanged: [], flags: 2}],
