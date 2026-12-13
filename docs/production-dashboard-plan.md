@@ -622,6 +622,69 @@ As built:
 - Screenshots: `p1-providers-settings` and `p1-providers-settings-mobile`. The full Settings page needs its whole API, so
   a small mockup wrapper shows only its heading and the real Providers section.
 
+## 7a. Story 02 requirements (owner, 2026-12-13; plan only, not built)
+
+The owner's requirements for making Story 02 in the studio. A "story" is one From video project. Each requirement is
+placed under the milestone it belongs to, with what the current plan and code already cover and what is **new**. Nothing
+here is built by this section; M5, M6 and M7 wait for "checkpoint 2 go".
+
+**(g) Approvals are the owner's only (all milestones).** Already rule 4 of this plan and how M4a to M10a are built: only
+the owner's click locks a version or a frame, approves a shot or makes a snapshot. New: nothing; it stays a rule every new
+milestone is tested against (no route, migration, paste or job sets an approval).
+
+### M4d (built, `637fe6c`)
+**(b) Frame setups.** A frame ID (FRAME_01 …), shots linked to one frame, and reuse visible (the frame's "used by shots
+…" list, the Frames page, the start frame on each shot row and shot card). Covered by M4d as built. New: nothing.
+
+### M5 Acting beats
+**(a) Story idea and shot list per story.** Covered: the shot list is stored per project with shot number, length
+(`start_s`, `end_s`, `seconds`), speaker and spoken line (`line`), word for word from the paste. **New:**
+- the story idea: one versioned text per project (stored as pasted, with History), shown at the top of the Shot list;
+- reaction triggers with timestamps: per shot, a list of {time in the shot, who reacts, what the reaction is}, stored as
+  pasted; a trigger outside its shot is flagged (like a beat outside its shot). They live beside the M5 beats and feed
+  Assemble (e).
+
+### M6 Who is on screen
+**(f) Voice step.** Covered: each character has one voice (project character and library version, upload or library voice,
+replaced voices kept). **New:** a Voices step on the project's Characters page: one row per character that speaks in the
+shot list (by speaker), with its voice or **"missing"**, and a missing-voice list ("Rob speaks in shots 02 and 05 and has no
+voice") shown before Build full video. One voice per character is enforced: a second voice replaces the first (kept in
+history), never sits beside it.
+
+### M7 Prompt checks (flags only)
+**(c) Versioned rule set.** Covered: the style lock is a versioned text (studio-wide and per project), the acting bible is
+versioned in the Library, the prefixes are versioned, and project rules are stored as pasted. **New:**
+- a named, versioned **rule set** that holds the style lock V2 and the seven animation rules as separate items (each stored
+  as pasted; a change makes a new rule-set version; the owner's click approves one; a project pins an approved version, as
+  with the acting bible);
+- M7 checks that every image prompt contains the style lock V2 word for word and every video prompt contains each of the
+  seven animation rules word for word (which prompt kind each rule applies to is set per rule). A miss is a flag on the shot
+  card naming the rule; the prompt is never changed.
+
+### Shot card (P2 and M4b, extended; goes with M7)
+**(d) Shot card.** Covered: the image prompt, the video prompt, the spoken line and the six acting fields (audio moment,
+acting table, start expression, primary action, secondary action, listener reaction), each with Copy; the big Copy prompt;
+provider links (P1: ChatGPT, Google Flow, Grok); a clip upload slot. **New:**
+- the clip slot is labelled as the Grok clip ("Grok clip");
+- a **clip check** on the card right after upload: the clip's length (ffprobe) against the shot's target length, flagged
+  "2.6 s, target 3.0 s: too short" or "4.0 s, target 3.0 s: too long (Assemble keeps the first 3.0 s)". Short clips are
+  never padded or held on the last frame. Today only Build full video (M10a) checks this, and it trims a long clip without
+  a flag on the card.
+
+### M10a Assemble (built, `637fe6c`; extensions are new)
+**(e) Assemble.** Covered: shot order, target lengths (trim from the start, hard cuts), one voice track (replaces the clips'
+own sound), refusal of a short clip, provenance per piece. **New:**
+- a per-shot **start hold**: the shot's first frame is held until its trigger time (from (a)), then the clip plays; set per
+  shot, off by default, and shown in the shot map;
+- an optional **frozen region** per shot: a rectangle of the picture kept still (taken from the first frame) while the
+  rest moves;
+- a **step-reaction** option per shot: the reaction plays as steps, each pose held for 3 frames (at 30 fps);
+- a **music track** beside the voice track (voice at full level; music under it at a set level; neither looped or
+  stretched; the reference audio still refused);
+- an **end report** stored with each build: the shot map (shot, start and end in the video, which clip, hold and region
+  used), short or long clips, and sync (each spoken line's time against the voice track and the trigger times).
+- Holds are only a start hold until a trigger time chosen by the owner; the "never hold the last frame" answer stays.
+
 ## 8. Flags still open
 
 | # | Flag | Kind |
