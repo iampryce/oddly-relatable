@@ -9,11 +9,12 @@ import {useAction, useApi} from '@/lib/hooks';
 import {useProject} from '@/components/ProjectFrame';
 import {ErrorBox} from '@/components/ui';
 import {CopyButton, Crumbs, FileSlot, FlagList, Text} from '@/components/FromVideo';
-import {FIELD_LABEL, Shot, correctionMessage, historyValue, nextAction, pad2, projectHref, refsHref, shotHref, statusTone, timeText} from '@/lib/fromVideo';
+import {FIELD_LABEL, Shot, correctionMessage, shotLockText, historyValue, nextAction, pad2, projectHref, refsHref, shotHref, statusTone, timeText} from '@/lib/fromVideo';
 
 export default function FromVideoShot() {
   const {id, n} = useParams<{id: string; n: string}>();
   const project = useProject();
+  const lock = useApi<{text: string}>('/from-video/style-lock');
   const {data: s, error, reload, setData} = useApi<Shot>(`/from-video/projects/${id}/shots/${n}`);
   // a paste in the chat can update this shot: load it again
   const seen = useRef(project.pasted);
@@ -31,6 +32,7 @@ export default function FromVideoShot() {
   const post = (what: string) => act.run(what, async () => setData(await api<Shot>(`${base}/${what}`, {method: 'POST'})));
   const saveNotes = () => act.run('notes', async () => { await api(`${base}/notes`, {method: 'PUT', body: {notes: notes ?? ''}}); await reload(); setNotes(null); });
   const missing = (s.references || []).filter(r => !r.ref?.picture);
+  const lockText = shotLockText(lock.data?.text || '', s.references || []);
 
   return <>
     <Crumbs project={p} />
@@ -53,13 +55,14 @@ export default function FromVideoShot() {
           {Object.entries(s.extra).map(([k, v]) => <div key={k} style={{overflowWrap: 'anywhere', whiteSpace: 'pre-wrap'}}><span className="muted">{k}:</span> {v}</div>)}</div> : null}
       </section>
 
-      <section className="card stack" aria-label="References">
-        <div className="spread"><h2 style={{margin: 0}}>References <span className="muted small" style={{fontWeight: 400}}>in order</span></h2>
-          <Link className="btn sm" href={refsHref(Number(id))}>{missing.length ? 'Add pictures' : 'All references'}</Link></div>
-        {!(s.references || []).length ? <p className="small muted" style={{margin: 0}}>ChatGPT named no references for this shot.</p> : null}
+      <section className="card stack" aria-label="Characters and sets">
+        <div className="spread"><h2 style={{margin: 0}}>Characters and sets <span className="muted small" style={{fontWeight: 400}}>in order</span></h2>
+          <span className="row">{lockText ? <CopyButton text={lockText} label="Copy the locks for this shot" /> : null}
+            <Link className="btn sm" href={refsHref(Number(id))}>{missing.length ? 'Add pictures' : 'All characters'}</Link></span></div>
+        {!(s.references || []).length ? <p className="small muted" style={{margin: 0}}>ChatGPT named no characters or sets for this shot.</p> : null}
         <div className="grid" style={{gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 12}}>
           {(s.references || []).map((r, i) => <div key={`${r.name}-${i}`} className="stack small" style={{border: '1px solid var(--line)', borderRadius: 8, padding: 8}}>
-            <b>{i + 1}. {r.name}</b>
+            <b>{i + 1}. {r.name}{r.ref?.locked ? <span className="badge good" style={{marginLeft: 6}}>🔒</span> : null}</b>
             {r.ref?.picture ? <>
               <img src={r.ref.picture.url} alt={r.name} style={{width: '100%', aspectRatio: '1', objectFit: 'contain', background: 'var(--panel-2)', borderRadius: 6}} />
               <span className="row"><a className="btn sm" href={r.ref.picture.url} target="_blank" rel="noreferrer">Open</a>

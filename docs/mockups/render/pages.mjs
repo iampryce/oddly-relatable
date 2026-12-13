@@ -39,4 +39,12 @@ export const PAGES = [
   ].map(([name, label, kind, id, height, width]) => ({...fv(name, label, `${FV}/[id]/${kind}/page.tsx`, `/voiced/from-video/${id}/${kind}`, {id: String(id)}, height, width),
     layout: `${FV}/[id]/layout.tsx`})),
   {...fv('m2-project', 'Milestone 2: shot list with the full menu', `${FV}/[id]/page.tsx`, '/voiced/from-video/1', {id: '1'}, 1250, 1440), layout: `${FV}/[id]/layout.tsx`},
+  // Milestone 3 (2026-12-13): Characters (style lock, full-body picture, what identifies it, voice, lock) and the shot card.
+  ...[
+    ['m3-characters', 'Milestone 3: Characters', `${FV}/[id]/refs/page.tsx`, '/voiced/from-video/1/refs', 1, 1900, 1440],
+    ['m3-characters-empty', 'Milestone 3: Characters, none yet', `${FV}/[id]/refs/page.tsx`, '/voiced/from-video/2/refs', 2, 1000, 1440],
+    ['m3-shot', 'Milestone 3: shot card with the locks', `${FV}/[id]/shot/[n]/page.tsx`, '/voiced/from-video/1/shot/3', 1, 1100, 1440],
+    ['m3-characters-mobile', 'Milestone 3: Characters (phone)', `${FV}/[id]/refs/page.tsx`, '/voiced/from-video/1/refs', 1, 3400, 390],
+  ].map(([name, label, page, path, id, height, width]) => ({...fv(name, label, page, path, {id: String(id), n: '3'}, height, width),
+    layout: `${FV}/[id]/layout.tsx`})),
 ];

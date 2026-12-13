@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {chatOpening, clock, correctionMessage, mediaCounts, mediaItems, menuActive, nextAction, pasteSummary, progressText, projectMenu, statusTone, tabActive, timeText} from './fromVideo.ts';
+import {characterSheet, chatOpening, clock, lockProblem, shotLockText, voiceText, correctionMessage, mediaCounts, mediaItems, menuActive, nextAction, pasteSummary, progressText, projectMenu, statusTone, tabActive, timeText} from './fromVideo.ts';
 import {itemFromFromVideo, KIND_LABEL} from './home.ts';
 
 test('times read like a clock', () => {
@@ -67,7 +67,7 @@ test('the project menu lists only parts that exist, with counts', () => {
   assert.deepEqual(m.map(i => [i.id, i.label, i.href, i.count, i.tab]), [
     ['shots', 'Shot list', '/voiced/from-video/4', 2, true], ['media', 'All media', '/voiced/from-video/4/media', 3, true],
     ['images', 'Images', '/voiced/from-video/4/images', 2, false], ['clips', 'Clips', '/voiced/from-video/4/clips', 1, false],
-    ['refs', 'References', '/voiced/from-video/4/refs', 2, true], ['uploads', 'Uploads', '/voiced/from-video/4/uploads', 3, false],
+    ['refs', 'Characters', '/voiced/from-video/4/refs', 2, true], ['uploads', 'Uploads', '/voiced/from-video/4/uploads', 3, false],
     ['archived', 'Archived', '/voiced/from-video/4/archived', 4, true]]);
   assert.equal(projectMenu({id: 1, counts: {shots: 0, approved: 0, images: 0, clips: 0}}, 0).at(-1)!.count, 0);
 });
@@ -102,4 +102,30 @@ test('the chat opening says what to paste and when', () => {
   assert.match(chatOpening({step: 'setup', counts: c(0)}), /^First give the shot list a name/);
   assert.match(chatOpening({step: 'paste', counts: c(0)}), /paste its whole answer here/);   // also after a paste that found no shots
   assert.match(chatOpening({step: 'shots', counts: c(4)}), /pictures and clips are kept/);
+});
+
+test('a character locks only with its full-body picture and what identifies it', () => {
+  const pic = {name: 'k.png', size: 1, type: 'image/png', added_at: null, url: '/k'};
+  assert.equal(lockProblem({name: 'Kay', kind: 'character', picture: null, description: 'red cap'}), 'Add the full-body picture first.');
+  assert.match(lockProblem({name: 'Kay', kind: 'character', picture: pic, description: '  '}), /^Write what identifies Kay \(headwear/);
+  assert.equal(lockProblem({name: 'Kay', kind: 'character', picture: pic, description: 'red cap'}), '');
+  assert.equal(lockProblem({name: 'Flat', kind: 'set', picture: pic, description: ''}), '');
+  assert.equal(lockProblem({name: 'Flat', kind: 'set', picture: null}), 'Add the picture of the set first.');
+});
+
+test('the character sheet holds the style lock and only the locked characters', () => {
+  const refs: any[] = [{name: 'Kay', kind: 'character', description: 'red cap, green torso', locked: true},
+    {name: 'Rob', kind: 'character', description: 'grey beanie', locked: false}, {name: 'Flat', kind: 'set', description: '', locked: true}];
+  const t = characterSheet('Bare round heads. No hair.', refs);
+  assert.equal(t, 'Style lock (keep it in every image and video prompt):\nBare round heads. No hair.\n\n' +
+    'Locked characters and sets (I attach their pictures; keep them exactly as they are):\n- Kay (character): red cap, green torso\n- Flat (set)');
+  assert.equal(characterSheet('', []), '');
+  assert.equal(shotLockText('', [{name: 'Rob', ref: refs[1]}, {name: 'Kitchen', ref: null}, {name: 'Kay', ref: refs[0]}]),
+    'Locked characters and sets (I attach their pictures; keep them exactly as they are):\n- Kay (character): red cap, green torso');
+});
+
+test('the voice reads in plain words', () => {
+  assert.equal(voiceText(null), 'No voice yet');
+  assert.equal(voiceText({source: 'upload', name: 'kay.m4a', size: 1, type: 'audio/mp4', added_at: null, url: '/v'}), 'Your recording: kay.m4a');
+  assert.equal(voiceText({source: 'library', id: 'a', label: 'Warm Kay', gender: 'her', description: ''}), 'Voice library: Warm Kay');
 });

@@ -8,6 +8,8 @@ They are not screenshots of the live app, and nothing was deployed.
   with the real layout. Made 2026-12-13 for the owner's review before milestone 2.
 - `m2-*.png`: milestone 2: the media views (All media, Images, Clips, Uploads) and the full project menu. Made 2026-12-13
   for the owner's review before milestone 3.
+- `m3-*.png`: milestone 3: Characters (style lock, full-body picture, what identifies each character, voice, lock) and the
+  shot card with the locks. Made 2026-12-13 for the owner's review before milestone 4.
 - `flow-*.png`: the Flow-style **proposal** (`docs/dashboard-flow-style-plan.md`). Its frame and sections are prototypes in
   `render/flow/`, built from the app's real components and CSS. Prices on them are sample prices.
 

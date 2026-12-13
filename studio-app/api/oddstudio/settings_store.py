@@ -100,6 +100,10 @@ DEFAULTS: dict[str, dict] = {
     # its model and price per million tokens (text in, audio out); tts_paid_tier: the owner says the Gemini key is on
     # a paid tier (otherwise the free tier is used only when ticked for a run, with its warning). The default voice and
     # style instruction; the transcription price per minute (OpenAI) used to show the word-timing cost first.
+    # Voiced Skit characters (from_video_routes.py): the style lock, one text the owner edits on the Characters page. The
+    # starting text is the owner's own description (2026-12-13); it is still being finalised.
+    "voiced": {"style_lock": ("Bare round heads. Identity comes from headwear, torso colour and accessories. "
+                              "No hair, ears or nose.")},
     "short": {"tts_model": "gemini-2.5-flash-preview-tts", "tts_usd_in": 0.5, "tts_usd_out": 10.0, "tts_paid_tier": False,
               "voice": "Charon", "style": "warm, calm narrator", "transcribe_usd_per_minute": 0.006},
 }

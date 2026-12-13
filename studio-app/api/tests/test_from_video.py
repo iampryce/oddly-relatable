@@ -333,8 +333,81 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.c.put(f"/api/from-video/projects/{pid}", json={"title": " "}).status_code, 400)
 
 
+WAV = b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 64
+M4A = b"\x00\x00\x00\x20ftypM4A " + b"\x00" * 64
+
+
+class CharacterTests(unittest.TestCase):
+    """Milestone 3: what identifies a character, the lock, the voice, and the style lock (one editable setting)."""
+    setUp, tearDown, new, put = ApiTests.setUp, ApiTests.tearDown, ApiTests.new, ApiTests.put
+
+    def ref(self, pid, name="Kay", kind="character", data=PNG):
+        r = self.put(f"/projects/{pid}/refs?name={name}&kind={kind}&file={name.lower()}.png", data)
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def test_a_character_locks_only_when_complete_and_stays_unchanged_while_locked(self):
+        pid = self.new()
+        kay = self.ref(pid)
+        self.assertEqual((kay["description"], kay["locked"], kay["voice"]), ("", False, None))
+        base = f"/api/from-video/projects/{pid}/refs/{kay['id']}"
+        r = self.c.post(f"{base}/lock")
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("what identifies Kay", r.json()["detail"])
+        self.assertEqual(self.c.put(f"{base}/description", json={"description": "  red cap, green torso  "}).json()["description"], "red cap, green torso")
+        r = self.c.post(f"{base}/lock")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertTrue(r.json()["locked"])
+        # locked: no change, no archive, until Unlock to change
+        for resp in (self.c.put(f"{base}/description", json={"description": "x"}),
+                     self.put(f"/projects/{pid}/refs/{kay['id']}/picture", PNG2),
+                     self.put(f"/projects/{pid}/refs/{kay['id']}/voice?file=k.wav", WAV),
+                     self.c.post(f"{base}/archive")):
+            self.assertEqual(resp.status_code, 409, resp.text)
+            self.assertIn("Unlock to change", resp.json()["detail"])
+        self.assertFalse(self.c.post(f"{base}/unlock").json()["locked"])
+        self.assertEqual(self.put(f"/projects/{pid}/refs/{kay['id']}/picture", PNG2).status_code, 200)
+        # a set locks with its picture only
+        flat = self.ref(pid, "Flat", "set", PNG2)
+        self.assertTrue(self.c.post(f"/api/from-video/projects/{pid}/refs/{flat['id']}/lock").json()["locked"])
+
+    def test_voice_from_a_recording_or_the_library_and_old_voices_are_kept(self):
+        pid = self.new()
+        kay = self.ref(pid)
+        r = self.put(f"/projects/{pid}/refs/{kay['id']}/voice?file=kay.m4a", M4A)
+        self.assertEqual(r.status_code, 200, r.text)
+        v = r.json()["voice"]
+        self.assertEqual((v["source"], v["type"], v["name"]), ("upload", "audio/mp4", "kay.m4a"))
+        self.assertTrue(v["url"].startswith("/api/media/"))
+        bad = self.put(f"/projects/{pid}/refs/{kay['id']}/voice?file=x.mp3", PNG)
+        self.assertEqual(bad.status_code, 400)
+        self.assertIn("not an MP3, WAV", bad.json()["detail"])
+        vid = "0123456789abcdef0123456789abcdef"
+        self.assertEqual(self.c.put(f"/api/from-video/projects/{pid}/refs/{kay['id']}/voice-library", json={"id": vid}).status_code, 400)
+        self.assertEqual(self.c.put("/api/settings/voice", json={"library": f"{vid} | Dry slow | him | calm, deadpan"}).status_code, 200)
+        self.assertEqual(self.c.get("/api/from-video/voice-library").json(),
+                         [{"id": vid, "label": "Dry slow", "gender": "him", "description": "calm, deadpan"}])
+        r = self.c.put(f"/api/from-video/projects/{pid}/refs/{kay['id']}/voice-library", json={"id": vid})
+        self.assertEqual(r.json()["voice"], {"source": "library", "id": vid, "label": "Dry slow", "gender": "him", "description": "calm, deadpan"})
+        self.put(f"/projects/{pid}/refs/{kay['id']}/voice?file=kay2.wav", WAV)
+        from oddstudio.db import new_session
+        from oddstudio.models import FromVideoRef
+        with new_session() as db:
+            hist = db.get(FromVideoRef, kay["id"]).voice_history
+        self.assertEqual([h.get("source") for h in hist], ["upload", "library"])   # nothing replaced is lost
+        flat = self.ref(pid, "Flat", "set", PNG2)
+        self.assertEqual(self.put(f"/projects/{pid}/refs/{flat['id']}/voice?file=a.wav", WAV).status_code, 400)
+
+    def test_style_lock_is_one_editable_setting(self):
+        start = self.c.get("/api/from-video/style-lock").json()["text"]
+        self.assertIn("No hair, ears or nose", start)
+        self.assertEqual(self.c.put("/api/from-video/style-lock", json={"text": " Bare round heads, v2. "}).json()["text"], "Bare round heads, v2.")
+        self.assertEqual(self.c.get("/api/from-video/style-lock").json()["text"], "Bare round heads, v2.")
+        self.assertEqual(self.c.put("/api/from-video/style-lock", json={"text": "x" * 4001}).status_code, 400)
+
+
 class MigrationTest(unittest.TestCase):
-    def test_0027_is_additive_and_reversible(self):
+    def test_0027_and_0028_are_additive_and_reversible(self):
         from alembic import command
         from alembic.config import Config
         from sqlalchemy import create_engine, inspect
@@ -353,6 +426,11 @@ class MigrationTest(unittest.TestCase):
             command.upgrade(cfg, "0027")
             after = set(inspect(eng).get_table_names())
             self.assertEqual(after - before, {"from_video_projects", "from_video_shots", "from_video_refs", "from_video_pastes"})
+            command.upgrade(cfg, "0028")
+            cols = {c["name"] for c in inspect(eng).get_columns("from_video_refs")}
+            self.assertTrue({"description", "locked_at", "voice", "voice_history"} <= cols)
+            command.downgrade(cfg, "0027")
+            self.assertFalse({"description", "locked_at", "voice", "voice_history"} & {c["name"] for c in inspect(eng).get_columns("from_video_refs")})
             command.downgrade(cfg, "0022")
             self.assertEqual(set(inspect(eng).get_table_names()), before)
             eng.dispose()

@@ -554,6 +554,13 @@ class FromVideoRef(Timestamps, Base):
     files_history: Mapped[list] = mapped_column(JSON, default=list)
     position: Mapped[int] = mapped_column(Integer, default=0)            # upload order
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Characters (migration 0028): what identifies a character (headwear, torso colour, accessories), its lock (changing a
+    # locked character needs "Unlock to change"), and its voice: {"source": "upload", ...file} or {"source": "library", id,
+    # label, gender, description}. Replaced voices stay in voice_history.
+    description: Mapped[str] = mapped_column(Text, default="")
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    voice: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    voice_history: Mapped[list | None] = mapped_column(JSON, default=list)
 
 
 class FromVideoPaste(Base):

@@ -83,9 +83,19 @@ def _file_out(info: dict | None) -> dict | None:
             "added_at": info.get("added_at"), "url": storage().url(info["key"])}
 
 
+def _voice_out(v: dict | None) -> dict | None:
+    if not v:
+        return None
+    if v.get("source") == "library":
+        return {k: v.get(k, "") for k in ("source", "id", "label", "gender", "description")}
+    return {"source": "upload", **(_file_out(v) or {})}
+
+
 def _ref_out(r: FromVideoRef) -> dict:
     return {"id": r.id, "name": r.name, "kind": r.kind, "position": r.position, "picture": _file_out(r.picture),
-            "archived": r.archived_at is not None, "replaced": len(r.files_history or [])}
+            "archived": r.archived_at is not None, "replaced": len(r.files_history or []),
+            "description": r.description or "", "locked": r.locked_at is not None,
+            "locked_at": r.locked_at.isoformat() if r.locked_at else None, "voice": _voice_out(r.voice)}
 
 
 def _shot_dict(s: FromVideoShot) -> dict:
@@ -204,7 +214,8 @@ def _store(tmp: Path, folder: str, stem: str, ext: str, name: str, existing: lis
             break
         v += 1
         key = f"{folder}/{stem}-v{v}.{ext}"
-    types = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp", "mp4": "video/mp4", "mov": "video/quicktime", "webm": "video/webm"}
+    types = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp", "mp4": "video/mp4", "mov": "video/quicktime", "webm": "video/webm",
+             "mp3": "audio/mpeg", "wav": "audio/wav", "m4a": "audio/mp4", "ogg": "audio/ogg", "flac": "audio/flac"}
     st.put_file(key, tmp, types[ext])
     data = tmp.read_bytes()
     return {"key": key, "name": re.sub(r"[^\w .()-]+", "_", name or f"{stem}.{ext}")[:120], "size": len(data),
@@ -473,11 +484,18 @@ async def add_ref(pid: int, request: Request, name: str, kind: str = "character"
     return _ref_out(r)
 
 
-@router.put("/projects/{pid}/refs/{rid}/picture")
-async def replace_ref_picture(pid: int, rid: int, request: Request, file: str = "", db: Session = Depends(get_db)):
+def _ref(db: Session, pid: int, rid: int, unlocked: bool = False) -> FromVideoRef:
     r = db.get(FromVideoRef, rid)
     if r is None or r.project_id != pid:
         raise HTTPException(404, "That reference is not in this shot list.")
+    if unlocked and r.locked_at is not None:
+        raise HTTPException(409, f"{r.name} is locked. Press Unlock to change first.")
+    return r
+
+
+@router.put("/projects/{pid}/refs/{rid}/picture")
+async def replace_ref_picture(pid: int, rid: int, request: Request, file: str = "", db: Session = Depends(get_db)):
+    r = _ref(db, pid, rid, unlocked=True)
     slug = re.sub(r"[^a-z0-9]+", "-", r.name.lower()).strip("-")[:40] or "ref"
     info = await _ref_picture(request, pid, f"{r.position:02d}-{slug}", file, [*(r.files_history or []), r.picture])
     if r.picture:
@@ -488,12 +506,131 @@ async def replace_ref_picture(pid: int, rid: int, request: Request, file: str = 
     return _ref_out(r)
 
 
+# ---------------------------------------------------------------- characters (milestone 3)
+MAX_VOICE = 50 * 1024 * 1024
+
+
+def _audio_kind(path: Path) -> str | None:
+    """The audio file's extension from its first bytes, never from its name."""
+    head = path.read_bytes()[:16]
+    if head[:4] == b"RIFF" and head[8:12] == b"WAVE":
+        return "wav"
+    if head.startswith(b"ID3") or (len(head) > 1 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0):
+        return "mp3"
+    if head[4:8] == b"ftyp" and head[8:11] in (b"M4A", b"M4B", b"mp4", b"iso", b"dash"):
+        return "m4a"
+    if head.startswith(b"OggS"):
+        return "ogg"
+    if head.startswith(b"fLaC"):
+        return "flac"
+    return None
+
+
+class StyleLockIn(BaseModel):
+    text: str
+
+
+@router.get("/style-lock")
+def get_style_lock(db: Session = Depends(get_db)):
+    from .settings_store import get_section
+    return {"text": get_section(db, "voiced").get("style_lock", "")}
+
+
+@router.put("/style-lock")
+def put_style_lock(body: StyleLockIn, db: Session = Depends(get_db)):
+    from .settings_store import put_section
+    text = body.text.strip()
+    if len(text) > 4000:
+        raise HTTPException(400, "The style lock is longer than 4000 characters. Shorten it and save again.")
+    return {"text": put_section(db, "voiced", {"style_lock": text}).get("style_lock", "")}
+
+
+@router.get("/voice-library")
+def voice_library(db: Session = Depends(get_db)):
+    """The approved voices listed in Settings > Voice (one per line). Reading the list makes no call."""
+    from .settings_store import get_section
+    from .voice_library import parse_library
+    return [{"id": v.id, "label": v.label, "gender": v.gender, "description": v.description}
+            for v in parse_library(get_section(db, "voice").get("library", ""))]
+
+
+class DescriptionIn(BaseModel):
+    description: str
+
+
+@router.put("/projects/{pid}/refs/{rid}/description")
+def put_ref_description(pid: int, rid: int, body: DescriptionIn, db: Session = Depends(get_db)):
+    r = _ref(db, pid, rid, unlocked=True)
+    r.description = body.description.strip()[:1000]
+    r.updated_at = now()
+    db.commit()
+    return _ref_out(r)
+
+
+def _keep_old_voice(r: FromVideoRef) -> None:
+    if r.voice:
+        r.voice_history = [*(r.voice_history or []), {**r.voice, "replaced_at": now().isoformat()}]
+
+
+@router.put("/projects/{pid}/refs/{rid}/voice")
+async def put_ref_voice(pid: int, rid: int, request: Request, file: str = "", db: Session = Depends(get_db)):
+    """The owner's own recording for this character (stored under a new versioned key; the old one is kept)."""
+    r = _ref(db, pid, rid, unlocked=True)
+    if r.kind != "character":
+        raise HTTPException(400, "Only a character has a voice.")
+    tmp = await _body_to_file(request, MAX_VOICE, "recording")
+    try:
+        ext = _audio_kind(tmp)
+        if ext is None:
+            raise HTTPException(400, "That file is not an MP3, WAV, M4A, OGG or FLAC recording. Export the recording as one of those and try again.")
+        slug = re.sub(r"[^a-z0-9]+", "-", r.name.lower()).strip("-")[:40] or "voice"
+        olds = [v for v in [*(r.voice_history or []), r.voice] if v and v.get("source") != "library"]
+        info = _store(tmp, f"from-video/{pid}/voices", f"{r.position:02d}-{slug}", ext, file, olds)
+    finally:
+        tmp.unlink(missing_ok=True)
+    _keep_old_voice(r)
+    r.voice = {"source": "upload", **info}
+    r.updated_at = now()
+    db.commit()
+    return _ref_out(r)
+
+
+class LibraryVoiceIn(BaseModel):
+    id: str
+
+
+@router.put("/projects/{pid}/refs/{rid}/voice-library")
+def put_ref_library_voice(pid: int, rid: int, body: LibraryVoiceIn, db: Session = Depends(get_db)):
+    from .settings_store import get_section
+    from .voice_library import parse_library
+    r = _ref(db, pid, rid, unlocked=True)
+    if r.kind != "character":
+        raise HTTPException(400, "Only a character has a voice.")
+    lib = {v.id: v for v in parse_library(get_section(db, "voice").get("library", ""))}
+    v = lib.get(body.id.strip().lower())
+    if v is None:
+        raise HTTPException(400, "That voice is not in the voice library. Add it in Settings > Voice, then pick it again.")
+    _keep_old_voice(r)
+    r.voice = {"source": "library", "id": v.id, "label": v.label, "gender": v.gender, "description": v.description}
+    r.updated_at = now()
+    db.commit()
+    return _ref_out(r)
+
+
 @router.post("/projects/{pid}/refs/{rid}/{action}")
 def ref_action(pid: int, rid: int, action: str, db: Session = Depends(get_db)):
-    r = db.get(FromVideoRef, rid)
-    if r is None or r.project_id != pid:
-        raise HTTPException(404, "That reference is not in this shot list.")
-    if action == "archive":
+    r = _ref(db, pid, rid)
+    if action == "lock":
+        if not r.picture:
+            raise HTTPException(409, f"Add the {'picture of the set' if r.kind == 'set' else 'full-body picture'} of {r.name} first, then lock it.")
+        if r.kind == "character" and not (r.description or "").strip():
+            raise HTTPException(409, f"Write what identifies {r.name} (headwear, torso colour, accessories) first, then lock it.")
+        r.locked_at = r.locked_at or now()
+    elif action == "unlock":
+        r.locked_at = None
+    elif action == "archive":
+        if r.locked_at is not None:
+            raise HTTPException(409, f"{r.name} is locked. Press Unlock to change first.")
         r.archived_at = r.archived_at or now()
     elif action == "unarchive":
         if any(x.id != r.id and x.name.strip().lower() == r.name.strip().lower() for x in _active_refs(db, pid)):

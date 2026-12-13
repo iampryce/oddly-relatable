@@ -15,6 +15,12 @@ export function pic(label, kind = 'figure', w = 540, h = 960, hue = 30) {
 const file = (name, url, type = 'image/png', size = 812000, at = T) => ({name, size, type, added_at: at, url});
 const ref = (id, name, kind, hue) => ({id, name, kind, position: id, picture: file(`${name.toLowerCase().replace(/ /g, '-')}.png`, pic(name, kind === 'set' ? 'set' : 'figure', 540, 540, hue), 'image/png', 640000, `2026-12-12T18:1${id}:00Z`), archived: false, replaced: 0});
 const REFS = [ref(1, 'Kay', 'character', 20), ref(2, 'Rob', 'character', 200), ref(3, 'Flat living room', 'set', 40)];
+// Milestone 3 sample characters: Kay locked with her own recording, Rob unlocked with a library voice, the set locked.
+Object.assign(REFS[0], {description: 'Red cap, green torso, small backpack', locked: true, locked_at: T,
+  voice: {source: 'upload', name: 'kay-voice.m4a', size: 410000, type: 'audio/mp4', added_at: T, url: 'sample-kay-voice.m4a'}});
+Object.assign(REFS[1], {description: 'Grey beanie, blue torso', locked: false, locked_at: null,
+  voice: {source: 'library', id: 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6', label: 'Dry slow male (sample)', gender: 'him', description: 'Calm, deadpan, low pitch'}});
+Object.assign(REFS[2], {description: '', locked: true, locked_at: T, voice: null});
 
 const shot = (n, o) => ({
   number: n, start_s: (n - 1) * 3, end_s: n * 3, seconds: 3, speaker: 'Kay', line: '', image_prompt: '', video_prompt: '', refs: [],
@@ -79,6 +85,9 @@ export const API = {
   '/from-video/projects/1/pastes?n=2': [{id: 1, at: '2026-12-12T18:05:00Z', chars: 974, sha256: '', added: [1, 2, 3], updated: [], unchanged: [], flags: 2},
     {id: 2, at: T, chars: 661, sha256: '', added: [4], updated: [2], unchanged: [], flags: 1}],
   '/from-video/projects/2/pastes?n=1': [{id: 1, at: T, chars: 646, sha256: '', added: [], updated: [], unchanged: [], flags: 2}],
+  '/from-video/style-lock': {text: 'Bare round heads. Identity comes from headwear, torso colour and accessories. No hair, ears or nose. (Sample text: the owner edits it.)'},
+  '/from-video/voice-library': [{id: 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6', label: 'Dry slow male (sample)', gender: 'him', description: 'Calm, deadpan, low pitch'},
+    {id: 'b1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6', label: 'Bright quick female (sample)', gender: 'her', description: 'Warm, fast'}],
   '/from-video/projects/1/refs?archived=true': [{...ref(4, 'Old sofa', 'set', 90), archived: true}],
   '/from-video/projects/2/refs?archived=true': [],
 };

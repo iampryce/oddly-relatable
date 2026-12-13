@@ -3,7 +3,9 @@
 export type Tone = '' | 'good' | 'warn' | 'bad' | 'busy';
 export type FileInfo = {name: string; size: number; type: string; added_at: string | null; url: string} | null;
 export type Flag = {kind: string; message: string; name?: string};
-export type Ref = {id: number; name: string; kind: 'character' | 'set'; position: number; picture: FileInfo; archived: boolean; replaced: number};
+export type Voice = ({source: 'upload'} & NonNullable<FileInfo>) | {source: 'library'; id: string; label: string; gender: string; description: string};
+export type Ref = {id: number; name: string; kind: 'character' | 'set'; position: number; picture: FileInfo; archived: boolean; replaced: number;
+  description?: string; locked?: boolean; locked_at?: string | null; voice?: Voice | null};
 export type Shot = {
   number: number; start_s: number | null; end_s: number | null; seconds: number | null; speaker: string; line: string;
   image_prompt: string; video_prompt: string; refs: string[]; extra: Record<string, string>;
@@ -42,7 +44,7 @@ export function projectMenu(p: Pick<Project, 'id' | 'counts' | 'references' | 'a
     {id: 'media', label: 'All media', href: mediaHref(p.id, 'media'), count: m.media, tab: true},
     {id: 'images', label: 'Images', href: mediaHref(p.id, 'images'), count: m.images, tab: false},
     {id: 'clips', label: 'Clips', href: mediaHref(p.id, 'clips'), count: m.clips, tab: false},
-    {id: 'refs', label: 'References', href: refsHref(p.id), count: p.references?.length || 0, tab: true},
+    {id: 'refs', label: 'Characters', href: refsHref(p.id), count: p.references?.length || 0, tab: true},
     {id: 'uploads', label: 'Uploads', href: mediaHref(p.id, 'uploads'), count: m.uploads, tab: false},
     {id: 'archived', label: 'Archived', href: archivedHref(p.id), count: (p.archived_shots?.length || 0) + archivedRefs, tab: true},
   ];
@@ -165,4 +167,39 @@ export function historyValue(v: unknown): string {
 
 export function megabytes(bytes: number): string {
   return bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+// ---------------------------------------------------------------- characters (milestone 3)
+// A character is made once (a full-body picture, what identifies it, an optional voice), then locked. The style lock is one
+// editable text setting shared by every project. The studio never changes ChatGPT's prompts: the locks are copied separately.
+
+export function voiceText(v: Voice | null | undefined): string {
+  if (!v) return 'No voice yet';
+  return v.source === 'upload' ? `Your recording: ${v.name}` : `Voice library: ${v.label}`;
+}
+
+// Why a reference cannot be locked yet, or '' when it can.
+export function lockProblem(r: Pick<Ref, 'name' | 'kind' | 'picture' | 'description'>): string {
+  if (!r.picture) return `Add the ${r.kind === 'set' ? 'picture of the set' : 'full-body picture'} first.`;
+  if (r.kind === 'character' && !(r.description || '').trim())
+    return `Write what identifies ${r.name} (headwear, torso colour, accessories) first.`;
+  return '';
+}
+
+function lockLines(refs: Pick<Ref, 'name' | 'kind' | 'description' | 'locked'>[]): string[] {
+  return refs.filter(r => r.locked).map(r => `- ${r.name} (${r.kind === 'set' ? 'set' : 'character'})${(r.description || '').trim() ? `: ${r.description!.trim()}` : ''}`);
+}
+
+// The text to give ChatGPT once per shot list: the style lock, then every locked character and set.
+export function characterSheet(styleLock: string, refs: Pick<Ref, 'name' | 'kind' | 'description' | 'locked'>[]): string {
+  const lines = lockLines(refs);
+  const parts = [];
+  if (styleLock.trim()) parts.push(`Style lock (keep it in every image and video prompt):\n${styleLock.trim()}`);
+  if (lines.length) parts.push(`Locked characters and sets (I attach their pictures; keep them exactly as they are):\n${lines.join('\n')}`);
+  return parts.join('\n\n');
+}
+
+// The same, for the characters and sets ONE shot names, in the shot's order.
+export function shotLockText(styleLock: string, named: {name: string; ref: Pick<Ref, 'name' | 'kind' | 'description' | 'locked'> | null}[]): string {
+  return characterSheet(styleLock, named.map(n => n.ref).filter((r): r is NonNullable<typeof r> => !!r));
 }
