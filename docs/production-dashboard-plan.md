@@ -177,8 +177,17 @@ The tests and local development use **SQLite**. Both support row triggers that r
 - SQLite: `CREATE TRIGGER ... BEFORE UPDATE ON ... WHEN OLD.status = 'locked' BEGIN SELECT RAISE(ABORT, '...'); END`.
 - The migration creates the triggers with `op.execute`, choosing the SQL by dialect. The downgrade drops the triggers
   before it drops anything else.
-- Tests: on SQLite in every test run, and on PostgreSQL in the Gate 0 scratch database, an UPDATE and a DELETE written in
-  raw SQL against a snapshot and a locked version must both fail, and the row must be unchanged after.
+- Tests: the same eight checks run on SQLite in every test run and on PostgreSQL in the Gate 0 scratch database. Each
+  write is raw SQL (not through the app), and after every rejected write the row must be unchanged:
+  1. UPDATE of a snapshot is rejected.
+  2. DELETE of a snapshot is rejected.
+  3. UPDATE of a locked library version is rejected.
+  4. DELETE of a locked library version is rejected.
+  5. UPDATE of an angle that belongs to a locked version is rejected.
+  6. DELETE of such an angle is rejected.
+  7. Locking a draft (its one UPDATE from draft to locked) is still allowed.
+  8. A draft and its angles can still be edited and deleted.
+  Checks 3 to 8 arrive with M4a (0030). Checks 1 and 2 arrive with M4b (0034), when the snapshots table exists.
 - **The limit, stated plainly:** triggers stop the app and any ordinary SQL. They do not stop a database administrator,
   who can drop or disable a trigger (`ALTER TABLE ... DISABLE TRIGGER`), or a downgrade that drops the table. They protect
   against mistakes, not against someone with full access to the database. The sha256 kept in every snapshot lets a later
@@ -199,6 +208,9 @@ The tests and local development use **SQLite**. Both support row triggers that r
 - Each item lists the projects using it, and which version each one uses.
 - Archive hides an item that no project uses; nothing is deleted.
 - Angle pictures can be added to a draft and are frozen with it when it is locked.
+- Database protection (section 6a), tested on SQLite in every run and on PostgreSQL in the Gate 0 scratch database:
+  checks 3 to 8 pass (UPDATE and DELETE of a locked version rejected; UPDATE and DELETE of an angle of a locked version
+  rejected; locking a draft allowed; a draft and its angles can still be edited and deleted).
 
 ### M4a. Project › Characters (changed)
 - Each character and set shows the library version this project uses, and its status.
@@ -251,6 +263,8 @@ The tests and local development use **SQLite**. Both support row triggers that r
 - The snapshot is shown read-only under the shot ("Approved 13 Dec, 14:02: style lock v2, bible v3, rules v1, Kay v2, …"), with Copy of each frozen text.
 - Changing a character, the bible or a prompt later never changes an existing snapshot (tested by comparing sha256 values).
 - Redo after approval keeps the old snapshot. A later Approve adds a new one.
+- Database protection (section 6a), tested on SQLite in every run and on PostgreSQL in the Gate 0 scratch database: all
+  eight checks pass, including 1 and 2 (UPDATE and DELETE of a snapshot rejected).
 
 ### M4c. Reference (new)
 - One reference video per project, stored under `private/` and labelled "Test only, private".
@@ -457,4 +471,8 @@ All inside Docker with `--network none`, on a scratch database that is thrown aw
 5. **Reverse and repeat:** `alembic downgrade 0022` one step at a time, then check that the schema equals the 0022 schema
    from step 2, and the step-2 rows are intact. Then upgrade to head again.
 6. Run the same steps on SQLite, which the existing `test_migrations.py` and `test_from_video.py` already partly cover.
+6a. **For 0030 and 0031 (M4a):** step through 0029 → 0030 → 0031 and back, one step at a time, one head throughout, schema
+    identical to 0029 after the downgrade (triggers included), and at 0031 run checks 3 to 8 of section 6a in raw SQL:
+    UPDATE and DELETE of a locked library version rejected; UPDATE and DELETE of an angle of a locked version rejected;
+    locking a draft allowed; a draft and its angles can still be edited and deleted. From 0034 (M4b) on, add checks 1 and 2.
 7. Report the full log to the owner. Nothing touches production until the owner reads it and gives a separate go.
