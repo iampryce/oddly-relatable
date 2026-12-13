@@ -58,6 +58,7 @@ append-only: a saved text is a new row and old rows are never changed).
 | Speech-to-text | Not available offline (checked 2026-12-13); owner decision: none | Transcripts are pasted and stored word for word |
 | Waveform, audio extraction, contact sheets | ffmpeg in the app image | Local, free |
 | ChatGPT | No API call | Owner pastes answers into the chat |
+| Opening ChatGPT, Flow, Grok | The owner signs in there, in the browser | Providers panel (P1): plain links that open a new tab; no login, API, stored credentials, automation or server call |
 | Final edit | No editor integration | Export files only |
 
 ## 4. Menu
@@ -78,7 +79,7 @@ Top bar (studio-wide): Home · **Library** · Archive · Settings. Library gains
 | Final Assembly | Project **Export** | new (M10) |
 | Acting Bible | **Library › Acting bible**; read-only beside the Acting editor; pinned on Style and rules | M4a |
 | Prompt Templates | Style and rules (opening message, prefixes) | reused, extended |
-| Settings | Settings (batch size default) | reused |
+| Settings | Settings (batch size default; **Providers** panel, P1) | reused, extended |
 
 Project left menu: Shot list · Reference · Acting · Characters · Sets · All media (Images, Clips, Uploads) · Review · Export ·
 Style and rules · Archived. Phone tabs: Shots · Acting · Cast · Review · More.
@@ -101,10 +102,14 @@ its own screenshots and the owner's go:
 | M8 Review | Six statuses, checklist, compare clip attempts | 0038 |
 | M9 Batches | Batch size (default 8) and "Release batch N" | 0039 |
 | M10 Export | Export files and a zip of approved clips | 0040 |
+| P1 Providers panel (small, free) | Three plain Open buttons (ChatGPT, Google Flow, Grok) in Settings and on the shot card; each opens the site in a new browser tab | none |
 
 **Dependencies:** M4b starts only after M4a is complete and approved by the owner. M5's waveform and timeline need the
 reference audio and waveform peaks from M4c, so M5 starts after M4c. Before any push or production migration, Gate 0
 (section 10) must be settled.
+
+**P1** depends on nothing and can be built whenever the owner says go. It is not the old plan's "paid provider buttons": it
+calls nothing and costs nothing.
 
 The old plan's milestone 4 (local render) is deferred (decision 3). Its milestone 5 (paid provider buttons) stays a
 separate, later go.
@@ -323,6 +328,42 @@ The tests and local development use **SQLite**. Both support row triggers that r
 - Every exported text comes from the shots' snapshots, verbatim.
 - Making an export changes nothing in the project. No video is rendered and no audio is mixed.
 
+### P1. Providers panel (new; small, free; added 2026-12-13, not built)
+Where: a **Providers** panel in Settings, and the same three buttons in one row on the shot card under the prompts (where
+the owner copies). One shared component and one list of links, so both places stay the same.
+
+| Button | Opens (new tab) |
+|---|---|
+| Open ChatGPT | `https://chatgpt.com/` |
+| Open Google Flow | `https://labs.google/fx/tools/flow` |
+| Open Grok | `https://grok.com/` |
+
+The owner confirms these three addresses before the build. Changing one later is a one-line edit of the list.
+
+Acceptance criteria:
+- Each button is a plain link (`<a href>`) styled as a button, with `target="_blank"` and `rel="noopener noreferrer"`. It
+  opens the site in a new browser tab, and the studio tab stays where it was.
+- The link is exactly the address in the table. Nothing is added: no prompt text, project or shot id, query string or
+  fragment. `noreferrer` means the site is not told which studio page the owner came from.
+- No login, no API, no stored credentials, no automation. The studio stores no password, cookie or token for these sites,
+  and fills in nothing there. The owner signs in on the site itself, as today.
+- No network call from the server: no new API route, no proxy, no server-side fetch. Pressing a button makes no request
+  to the studio at all, and nothing is logged.
+- Pressing a button changes nothing in the project: no status, no "made from" record, no copy log.
+- A short note under the buttons: "Opens in a new tab. You sign in there; the studio stores nothing and sends nothing."
+- On a phone the buttons wrap onto two lines, and each still opens a new tab.
+- Generating in ChatGPT, Flow or Grok stays manual: copy, generate, then upload. (Manual)
+
+Tests (when built):
+- Web unit test: the list has exactly the three names and addresses. Each address is `https://`, with no query string,
+  fragment or placeholder.
+- Web render test: each button renders as an `<a>` with that exact `href`, `target="_blank"`, and `rel` containing
+  `noopener` and `noreferrer`. It has no `onClick`, is not a `<button>` and is not inside a `<form>`.
+- Web source check: the Providers component and its list file contain none of `fetch(`, `api(`, `useApi`, `useAction`,
+  `window.open`, `localStorage`, `sessionStorage` or `document.cookie`.
+- API test: the route table has no new route for providers, and the three addresses appear nowhere in the API code (so
+  the server never calls them).
+
 ## 8. Flags still open
 
 | # | Flag | Kind |
@@ -336,8 +377,10 @@ The tests and local development use **SQLite**. Both support row triggers that r
 
 ## 9. Not done
 
-- No code, migrations or screens for this plan are committed. M4a waits for "M4a go"; the paused M4a work is in `git stash`.
-- Gate 0 is analysis only: no database was built, no migration changed.
+- M4a is built and committed locally (not pushed, waiting for the owner's review). M4b, M4c, M5 to M10 and P1 are not
+  built. M4b waits for "M4b go"; P1 waits for the owner's go.
+- Gate 0: option B chosen; the scratch-database tests (0022 → 0029, and 0029 → 0031 for M4a) passed. Production is not
+  touched.
 - No speech-to-text model was downloaded or installed.
 - The acceptance criteria are not yet tests. Each milestone turns its criteria into API and web tests.
 
