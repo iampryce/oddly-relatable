@@ -21,6 +21,12 @@ Object.assign(REFS[0], {description: 'Red cap, green torso, small backpack', loc
 Object.assign(REFS[1], {description: 'Grey beanie, blue torso', locked: false, locked_at: null,
   voice: {source: 'library', id: 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6', label: 'Dry slow male (sample)', gender: 'him', description: 'Calm, deadpan, low pitch'}});
 Object.assign(REFS[2], {description: '', locked: true, locked_at: T, voice: null});
+// Follow-on sample: what a Step 1 paste gives (role, headwear, accessories, torso colour, sheet prompt), word for word.
+Object.assign(REFS[0], {role: 'Speaker', headwear: 'Red cap', accessories: 'Small backpack', torso_colour: 'Green', sheet_prompt: ''});
+Object.assign(REFS[1], {role: 'Listener', headwear: 'Grey beanie', accessories: 'None', torso_colour: 'Blue',
+  sheet_prompt: 'Full-body character sheet of Rob, a stick figure with a bare round head, grey beanie and blue torso, front view, plain white background. (Sample text.)'});
+Object.assign(REFS[2], {role: '', headwear: '', accessories: '', torso_colour: '',
+  sheet_prompt: 'Wide master shot of a small flat living room: grey sofa, low table, window on the left, warm evening light. (Sample text.)'});
 
 const shot = (n, o) => ({
   number: n, start_s: (n - 1) * 3, end_s: n * 3, seconds: 3, speaker: 'Kay', line: '', image_prompt: '', video_prompt: '', refs: [],
@@ -71,7 +77,23 @@ export const SHOT3 = {
   ...SHOTS[2], prev: 2, next: 4, of: 4,
   references: [{name: 'Kay', ref: REFS[0]}, {name: 'Rob', ref: REFS[1]}, {name: 'Flat living room', ref: REFS[2]}],
   history: [{paste_id: 2, at: '2026-12-13T09:10:00Z', old: {line: '"It is plastic."'}}], files_history: [],
+  audio_moment: '0:06 to 0:09, Rob\'s line "It is plastic."',
+  start_expression: 'Kay: hopeful, eyebrows up.',
+  primary_action: 'Rob taps the plant pot twice.',
+  secondary_action: 'Kay\'s watering can tilts down slowly.',
+  listener_reaction: 'Kay blinks twice and her smile drops.',
+  acting_table: '| Time | Who | Face | Body |\n|---|---|---|---|\n| 0:06 | Rob | flat | taps the pot |\n| 0:08 | Kay | smile drops | can tilts down |\n(Sample text.)',
 };
+
+const text = (t, versions, source = 'typed', studio = false) => ({text: t, at: t ? T : null, source: t ? source : '', versions, studio_wide: studio});
+export const TEXTS = {
+  style_lock: text('Bare round heads. Identity comes from headwear, torso colour and accessories. No hair, ears or nose. Flat colours, thick black outline. (Sample text: this project\'s own lock.)', 2),
+  acting_bible: text('ACTING BIBLE v3 (sample text)\n1. One clear expression per beat; change it on the word that causes it.\n2. The listener always reacts, smaller than the speaker.\n3. Hold the last expression for half a second before the cut.', 3),
+  rules: text('Keep every shot under 4 seconds.\nNever show text on screen.\nKay always holds the watering can in her right hand.', 1),
+  speakers: text('| Shot | Speaks | Listens |\n|---|---|---|\n| 1 | Kay | Rob |\n| 2 | Rob | Kay |\n| 3 | Rob | Kay |', 1, 'step1 paste'),
+  opening_template: text('Hi. We are making a short stickman skit from a reference video. I will send the style lock next; keep it in every prompt. (Sample text.)', 1, 'typed', true),
+};
+const EMPTY_TEXTS = Object.fromEntries(Object.entries(TEXTS).map(([k, v]) => [k, {...text('', 0), studio_wide: v.studio_wide}]));
 
 export const API = {
   '/explainer/shorts': [{id: 7, title: 'Sample: savers vs spenders', status: 'story', updated_at: '2026-12-12T20:00:00Z', created_at: '2026-12-12T19:00:00Z'}],
@@ -85,6 +107,8 @@ export const API = {
   '/from-video/projects/1/pastes?n=2': [{id: 1, at: '2026-12-12T18:05:00Z', chars: 974, sha256: '', added: [1, 2, 3], updated: [], unchanged: [], flags: 2},
     {id: 2, at: T, chars: 661, sha256: '', added: [4], updated: [2], unchanged: [], flags: 1}],
   '/from-video/projects/2/pastes?n=1': [{id: 1, at: T, chars: 646, sha256: '', added: [], updated: [], unchanged: [], flags: 2}],
+  '/from-video/projects/1/texts': TEXTS,
+  '/from-video/projects/2/texts': EMPTY_TEXTS,
   '/from-video/style-lock': {text: 'Bare round heads. Identity comes from headwear, torso colour and accessories. No hair, ears or nose. (Sample text: the owner edits it.)'},
   '/from-video/voice-library': [{id: 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6', label: 'Dry slow male (sample)', gender: 'him', description: 'Calm, deadpan, low pitch'},
     {id: 'b1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6', label: 'Bright quick female (sample)', gender: 'her', description: 'Warm, fast'}],

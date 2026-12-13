@@ -47,4 +47,15 @@ export const PAGES = [
     ['m3-characters-mobile', 'Milestone 3: Characters (phone)', `${FV}/[id]/refs/page.tsx`, '/voiced/from-video/1/refs', 1, 3400, 390],
   ].map(([name, label, page, path, id, height, width]) => ({...fv(name, label, page, path, {id: String(id), n: '3'}, height, width),
     layout: `${FV}/[id]/layout.tsx`})),
+  // Follow-on to milestone 3 (2026-12-13): Style and rules, the shot card's Acting section (shown opened), Step 1 texts on Characters.
+  ...[
+    ['fo-rules', 'Follow-on: Style and rules', `${FV}/[id]/rules/page.tsx`, '/voiced/from-video/1/rules', 1, 2300, 1440],
+    ['fo-rules-empty', 'Follow-on: Style and rules, nothing saved yet', `${FV}/[id]/rules/page.tsx`, '/voiced/from-video/2/rules', 2, 1900, 1440],
+    ['fo-shot-acting', 'Follow-on: shot card, Acting opened', `${FV}/[id]/shot/[n]/page.tsx`, '/voiced/from-video/1/shot/3', 1, 2700, 1440, true],
+    ['fo-shot-closed', 'Follow-on: shot card, Acting closed (as it opens)', `${FV}/[id]/shot/[n]/page.tsx`, '/voiced/from-video/1/shot/3', 1, 1300, 1440],
+    ['fo-characters', 'Follow-on: Characters with the Step 1 texts', `${FV}/[id]/refs/page.tsx`, '/voiced/from-video/1/refs', 1, 2200, 1440],
+    ['fo-rules-mobile', 'Follow-on: Style and rules (phone)', `${FV}/[id]/rules/page.tsx`, '/voiced/from-video/1/rules', 1, 3600, 390],
+    ['fo-shot-acting-mobile', 'Follow-on: shot card, Acting opened (phone)', `${FV}/[id]/shot/[n]/page.tsx`, '/voiced/from-video/1/shot/3', 1, 4200, 390, true],
+  ].map(([name, label, page, path, id, height, width, openActing]) => ({...fv(name, label, page, path, {id: String(id), n: '3'}, height, width),
+    layout: `${FV}/[id]/layout.tsx`, openActing: !!openActing})),
 ];

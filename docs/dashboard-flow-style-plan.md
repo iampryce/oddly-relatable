@@ -67,6 +67,11 @@ uses the same project frame. Only the sections differ (for example, an Explainer
 2. **Media views.** *(Built 2026-12-13 on local main; screenshots `docs/mockups/m2-*.png` wait for the owner's review.)* All media, Images, Clips and Uploads as tiles from the existing shot files. Read-only, no backend.
 3. **Characters.** *(Built 2026-12-13 on local main, migration 0028; the style lock is one editable setting; screenshots `docs/mockups/m3-*.png` wait for the owner's review.)* Turn references into characters: a "Locked" flag, a full-body picture and an optional voice file.
    This needs a small migration; the voice is an uploaded file only, with no TTS call.
+   **Follow-on (built 2026-12-13 on local main, migration 0029; screenshots `docs/mockups/fo-*.png` wait for the owner's review):**
+   acting fields on each shot (collapsed Acting section, each with Copy, all verbatim); the parser skips web-research noise and
+   lists it as not used; a Step 1 paste fills Characters (role, headwear, accessories, torso colour, sheet prompt) and keeps the
+   who-speaks-and-listens table; a new menu item **Style and rules** keeps the style lock, acting bible, rules, speakers table
+   and the studio-wide opening template, word for word with History, and copies the opening message (template, then style lock).
 4. **Scenes, local.** Clip order, captions with the current word highlighted, end card, music and per-platform export, all
    rendered on this computer (Free). Export opens only after every clip is approved.
 5. **Provider buttons (later, separate go).** Picture and clip generation through the swappable provider layer, with the

@@ -1,0 +1,39 @@
+Step 1 for "The plastic plant".
+
+## Who speaks and who listens
+
+| Time | Speaker | Listener |
+|---|---|---|
+| 0:00–0:03 | Kay | Rob |
+| 0:03–0:06 | Rob | Kay |
+
+## Cast list
+
+| Name | Role | Headwear | Accessories | Torso colour |
+|---|---|---|---|---|
+| Kay | plant owner, speaks first | red cap | small backpack | green |
+| Rob | flatmate | grey beanie | watering can | blue |
+
+### Character sheet: Kay
+
+Character sheet prompt:
+```
+Full-body character sheet of Kay: bare round head, red cap, green torso, small backpack, front view, plain background.
+```
+
+### Character sheet: Rob
+
+Role: flatmate
+Prompt:
+```
+Full-body character sheet of Rob: bare round head, grey beanie, blue torso, holding a watering can, front view, plain background.
+```
+He always looks half-asleep.
+
+## Master room
+
+Name: Flat living room
+Master room prompt:
+```
+Wide master shot of a small flat living room: window with an empty sill, low sofa, plain walls, warm daylight, no people.
+```

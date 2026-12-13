@@ -27,8 +27,18 @@ LABELS = {
     "time": "time", "timing": "time", "timecode": "time", "time range": "time", "start end": "time",
     "start": "start", "start time": "start", "end": "end", "end time": "end",
     "length": "length", "duration": "length", "seconds": "length", "length s": "length", "secs": "length",
+    # acting breakdown (2026-12-13): optional, stored verbatim
+    "audio moment": "audio_moment", "audio": "audio_moment", "audio beat": "audio_moment", "voice moment": "audio_moment",
+    "acting table": "acting_table", "acting breakdown": "acting_table", "acting": "acting_table", "acting beats": "acting_table",
+    "starting expression": "start_expression", "start expression": "start_expression", "opening expression": "start_expression",
+    "expression at start": "start_expression",
+    "primary action": "primary_action", "main action": "primary_action",
+    "secondary action": "secondary_action",
+    "listener reaction": "listener_reaction", "listener reacts": "listener_reaction",
+    "reaction of the listener": "listener_reaction",
 }
-TEXT_FIELDS = ("speaker", "line", "image_prompt", "video_prompt")
+ACTING_FIELDS = ("audio_moment", "acting_table", "start_expression", "primary_action", "secondary_action", "listener_reaction")
+TEXT_FIELDS = ("speaker", "line", "image_prompt", "video_prompt", *ACTING_FIELDS)
 # ChatGPT's own "Notes:" go to the shot's other details (extra): the shot's `notes` field is the owner's, never overwritten by a paste.
 EXTRA_NAME = {"characters": "Characters", "set": "Set"}
 NO_REF = {"", "none", "no", "n/a", "na", "-", "—", "–", "nobody", "no one"}
@@ -42,6 +52,28 @@ FENCE_RE = re.compile(r"^\s*(```|~~~)")
 TIME_TOKEN = r"(?:\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?|\d+(?:\.\d+)?)"
 RANGE_RE = re.compile(rf"(?P<a>{TIME_TOKEN})\s*(?:s|sec|secs|seconds)?\s*(?:-|–|—|to)\s*(?P<b>{TIME_TOKEN})\s*(?:s|sec|secs|seconds)?")
 SECONDS_RE = re.compile(rf"^\s*(?P<v>{TIME_TOKEN})\s*(?:s|sec|secs|second|seconds)?\.?\s*$", re.IGNORECASE)
+
+
+# Web-research noise ChatGPT sometimes leaves in an answer: whole lines that are only a markdown image or link, a bare URL
+# or image URL, a favicon, an "[image]" marker or a citation. They are left out (never part of a field) and listed in one
+# flag with their raw text, so nothing disappears silently. Text inside a code fence is never touched.
+_URL = r"<?https?://\S+>?"
+NOISE_RES = [
+    re.compile(r"^\s*(?:[-*•]\s+)?!\[[^\]]*\]\([^)]*\)\s*$"),                                      # ![alt](src)
+    re.compile(r"^\s*(?:[-*•]\s+)?\[[^\]]*\]\(\s*" + _URL + r"\s*(?:\"[^\"]*\")?\)\s*[.,;]?\s*$"),   # [title](url)
+    re.compile(r"^\s*(?:[-*•]\s+)?" + _URL + r"\s*$"),                                              # a bare URL
+    re.compile(r"https?://\S+\.(?:png|jpe?g|gif|webp|svg|ico|avif)(?:\?\S*)?\)?\s*$", re.IGNORECASE),  # ends in an image URL
+    re.compile(r"favicon", re.IGNORECASE),
+    re.compile(r"^\s*\[(?:image|img|photo|picture)(?:\s*\d+)?\]\s*$", re.IGNORECASE),                 # [image]
+    re.compile(r"^\s*\[\^?\d+\]:?\s+\S"),                                                             # [1] / [^1]: source
+    re.compile(r"^\s*(?:【[^】]*】\s*)+$"),                                                           # 【12†source】
+    re.compile(r"^\s*(?:\ue200)?cite(?:\ue202)?turn\d+\w*"),                                          # citeturn0search1
+    re.compile(r"^\s*\(?(?:source|sources|citation|citations)\s*[:)]", re.IGNORECASE),
+]
+
+
+def is_noise(line: str) -> bool:
+    return bool(line.strip()) and any(r.search(line) for r in NOISE_RES)
 
 
 def _norm_label(label: str) -> str:
@@ -249,8 +281,13 @@ def parse_answer(text: str) -> Parsed:
             out.flag("outside", "Text outside any shot was not used.", text_out)
         outside.clear()
 
+    noise: list[str] = []
     while i < len(lines):
         line = lines[i]
+        if is_noise(line) and not FENCE_RE.match(line):
+            noise.append(line.strip())
+            i += 1
+            continue
         # a table (consecutive lines starting with '|')
         if line.lstrip().startswith("|") and pending is None:
             rows = []
@@ -324,6 +361,9 @@ def parse_answer(text: str) -> Parsed:
         fname = field_for(m.group("label")) if m and len(m.group("label").split()) <= 5 else None
         if pending is not None:
             # a multi-line value goes on until a blank line, a known label or the next shot
+            if not line.strip() and not "\n".join(block).strip():
+                i += 1                                    # blank lines before the value starts
+                continue
             if fname is not None or not line.strip():
                 close_block()
                 if not line.strip():
@@ -357,6 +397,9 @@ def parse_answer(text: str) -> Parsed:
         if p:
             shots.append(p)
     flush_outside()
+    if noise:
+        out.flag("noise", f"{len(noise)} web-research line{'s were' if len(noise) != 1 else ' was'} left out (links, images, "
+                          "favicons or citations). Everything else was read.", "\n".join(noise))
     # the same shot number twice in one paste: neither is used (never guess which one is meant)
     seen: dict[int, list[ParsedShot]] = {}
     for s in shots:
@@ -367,6 +410,222 @@ def parse_answer(text: str) -> Parsed:
                 out.flag("duplicate", f"Shot {n} appears {len(group)} times in this paste; none of them was used. "
                                       "Ask ChatGPT to send shot {n} once.".replace("{n}", str(n)), s.raw)
     out.shots = sorted((s for s in shots if len(seen[s.number]) == 1), key=lambda s: s.number)
+    return out
+
+
+# ---------------------------------------------------------------- Step 1 answer (cast and rooms)
+# ChatGPT's Step 1 answer: a "who speaks and who listens" table, the cast list, one character-sheet prompt per character
+# and a master-room prompt. Sections are found by their headings; values by labelled lines, a cast table or a code fence.
+# Every text is kept as written; whatever cannot be placed is flagged with its raw text. Nothing is guessed.
+STEP1_CHAR_LABELS = {
+    "name": "name", "character": "name", "character name": "name",
+    "role": "role", "part": "role", "who they are": "role",
+    "headwear": "headwear", "head wear": "headwear", "hat": "headwear", "headgear": "headwear",
+    "accessories": "accessories", "accessory": "accessories", "props": "accessories",
+    "torso colour": "torso_colour", "torso color": "torso_colour", "torso": "torso_colour", "body colour": "torso_colour",
+    "body color": "torso_colour", "shirt colour": "torso_colour", "shirt color": "torso_colour",
+    "character sheet prompt": "sheet_prompt", "sheet prompt": "sheet_prompt", "prompt": "sheet_prompt",
+    "image prompt": "sheet_prompt", "character prompt": "sheet_prompt",
+}
+STEP1_ROOM_LABELS = {"name": "name", "room": "name", "set": "name", "room name": "name",
+                     "master room prompt": "sheet_prompt", "room prompt": "sheet_prompt", "prompt": "sheet_prompt",
+                     "image prompt": "sheet_prompt", "set prompt": "sheet_prompt"}
+STEP1_HEADING_RE = re.compile(r"^\s*(?:#{1,6}\s+(?P<h>.+?)|(?:\*\*|__)(?P<b>[^*_].*?)(?:\*\*|__)\s*:?)\s*$")
+
+
+@dataclass
+class Step1:
+    speakers: str | None = None                     # the who-speaks-and-listens table, verbatim
+    characters: list = field(default_factory=list)  # [{name, role, headwear, accessories, torso_colour, sheet_prompt}]
+    rooms: list = field(default_factory=list)       # [{name, sheet_prompt}]
+    flags: list = field(default_factory=list)
+
+    def flag(self, kind: str, message: str, raw: str) -> None:
+        self.flags.append({"kind": kind, "message": message, "raw": raw})
+
+    @property
+    def found(self) -> bool:
+        return bool(self.characters or self.rooms or self.speakers)
+
+
+def _section_kind(heading: str) -> tuple[str, str]:
+    """(kind, name from the heading) for a Step 1 heading; kind '' when it is not a Step 1 section."""
+    h = re.sub(r"[*_`]", "", heading).strip()
+    low = h.lower()
+    name = ""
+    m = re.match(r"^[^:–—-]*?(?:\d+)?\s*[:–—-]\s*(?P<n>.+)$", h)
+    if m:
+        name = m.group("n").strip()
+    if "speak" in low and ("listen" in low or "who" in low):
+        return "speakers", ""
+    if re.search(r"\bcast\b", low) and "sheet" not in low:
+        return "cast", ""
+    if "room" in low or ("set" in low.split() and "sheet" not in low):
+        return "room", name
+    if "character" in low:
+        return "character", name
+    return "", ""
+
+
+def parse_step1(text: str) -> Step1:
+    out = Step1()
+    lines = (text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    sections: list[tuple[str, str, str, list[str]]] = []      # (kind, heading name, heading line, body lines)
+    pre: list[str] = []
+    noise: list[str] = []
+    i = 0
+    cur = None
+    while i < len(lines):
+        line = lines[i]
+        if FENCE_RE.match(line):                               # a fence stays whole inside its section
+            fence = FENCE_RE.match(line).group(1)
+            block = [line]
+            i += 1
+            while i < len(lines) and not lines[i].strip().startswith(fence):
+                block.append(lines[i]); i += 1
+            if i < len(lines):
+                block.append(lines[i])
+            i += 1
+            (cur[3] if cur else pre).extend(block)
+            continue
+        if is_noise(line):
+            noise.append(line.strip()); i += 1
+            continue
+        m = STEP1_HEADING_RE.match(line)
+        if m:
+            kind, name = _section_kind(m.group("h") or m.group("b") or "")
+            if kind:
+                cur = (kind, name, line, [])
+                sections.append(cur)
+                i += 1
+                continue
+        (cur[3] if cur else pre).append(line)
+        i += 1
+    if "\n".join(pre).strip():
+        out.flag("outside", "Text before the first Step 1 heading was not used.", "\n".join(pre).strip("\n"))
+    chars: dict[str, dict] = {}
+
+    def char(name: str) -> dict:
+        key = name.strip().lower()
+        if key not in chars:
+            chars[key] = {"name": name.strip()}
+            out.characters.append(chars[key])
+        return chars[key]
+
+    def put(target: dict, f: str, value: str, who: str):
+        if f in target and target[f] != value:
+            out.flag("twice", f"{who}: '{f.replace('_', ' ')}' is stated twice with different text; the first is used.", value)
+        else:
+            target[f] = value
+
+    for kind, hname, hline, body in sections:
+        raw = "\n".join([hline, *body]).strip("\n")
+        text_body = "\n".join(body).strip("\n")
+        if kind == "speakers":
+            if not text_body.strip():
+                out.flag("empty", "The 'who speaks and listens' section is empty.", hline)
+            elif out.speakers is not None:
+                out.flag("twice", "A second 'who speaks and listens' section was not used.", raw)
+            else:
+                out.speakers = text_body
+            continue
+        if kind == "cast":
+            rows = [l for l in body if l.lstrip().startswith("|")]
+            other = [l for l in body if l.strip() and not l.lstrip().startswith("|")]
+            if rows:
+                if len(rows) < 2 or not _is_separator(rows[1]):
+                    out.flag("table", "The cast table has no header row, so it was not used.", "\n".join(rows))
+                else:
+                    header = _cells(rows[0])
+                    cols = [STEP1_CHAR_LABELS.get(_norm_label(h)) for h in header]
+                    if "name" not in cols:
+                        out.flag("table", "The cast table has no 'Name' column, so it was not used.", "\n".join(rows))
+                    else:
+                        for row in rows[2:]:
+                            cells = _cells(row)
+                            if len(cells) != len(header):
+                                out.flag("table", f"A cast row has {len(cells)} cells but the header has {len(header)}; it was not used.", row)
+                                continue
+                            nm = cells[cols.index("name")].strip("*_ ")
+                            if not nm:
+                                out.flag("table", "A cast row has no name; it was not used.", row)
+                                continue
+                            c = char(nm)
+                            for h, f, v in zip(header, cols, cells):
+                                if f and f != "name" and v:
+                                    put(c, f, v, nm)
+                                elif not f and v:
+                                    out.flag("unplaced", f"{nm}: the '{h}' column is not one the studio stores; it was not used.", v)
+            if other:
+                out.flag("unplaced", "These cast lines are not a table, so they were not placed (the character sheets below are used).",
+                         "\n".join(other))
+            continue
+        # a character or a room: labelled lines, and the prompt in a fence or after a "Prompt:" label
+        labels = STEP1_CHAR_LABELS if kind == "character" else STEP1_ROOM_LABELS
+        target: dict = {}
+        unplaced: list[str] = []
+        fences = sum(1 for l in body if FENCE_RE.match(l)) // 2 or sum(1 for l in body if FENCE_RE.match(l))
+        fence_for: str | None = None                 # the label right before a fence (its value is the fence)
+        j = 0
+        while j < len(body):
+            line = body[j]
+            if FENCE_RE.match(line):
+                fence = FENCE_RE.match(line).group(1)
+                k = j + 1
+                inner = []
+                while k < len(body) and not body[k].strip().startswith(fence):
+                    inner.append(body[k]); k += 1
+                value = "\n".join(inner).strip("\n").strip()
+                f = fence_for or ("sheet_prompt" if fences == 1 else None)   # an unlabelled fence only when it is the only one
+                fence_for = None
+                if f and value:
+                    put(target, f, value, hname or ("Master room" if kind == "room" else "A character"))
+                elif value:
+                    unplaced.append("\n".join(inner))
+                j = k + 1
+                continue
+            lm = LABEL_RE.match(line)
+            f = labels.get(_norm_label(lm.group("label"))) if lm else None
+            if f:
+                value = lm.group("value").strip()
+                if not value:                                       # the value on the next lines (until a blank line or label)
+                    k = j + 1
+                    while k < len(body) and not body[k].strip():
+                        k += 1
+                    if k < len(body) and FENCE_RE.match(body[k]):
+                        j = k
+                        fence_for = f
+                        continue
+                    vals = []
+                    while k < len(body) and body[k].strip() and not (LABEL_RE.match(body[k]) and labels.get(_norm_label(LABEL_RE.match(body[k]).group("label")))):
+                        vals.append(body[k]); k += 1
+                    value = "\n".join(vals).strip()
+                    j = k
+                else:
+                    j += 1
+                if value:
+                    put(target, f, value, hname or ("Master room" if kind == "room" else "A character"))
+                continue
+            if line.strip():
+                unplaced.append(line.strip())
+            j += 1
+        name = target.pop("name", "") or hname
+        if kind == "room" and not name:
+            name = "Master room"
+        if not name:
+            out.flag("unplaced", "A character section has no name, so it was not used.", raw)
+            continue
+        if unplaced:
+            out.flag("unplaced", f"{name}: these lines have no label the studio stores, so they were not placed.", "\n".join(unplaced))
+        if kind == "character":
+            c = char(name)
+            for f, v in target.items():
+                put(c, f, v, name)
+        else:
+            out.rooms.append({"name": name, **target})
+    if noise:
+        out.flag("noise", f"{len(noise)} web-research line{'s were' if len(noise) != 1 else ' was'} left out (links, images, "
+                          "favicons or citations). Everything else was read.", "\n".join(noise))
     return out
 
 

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {characterSheet, chatOpening, clock, lockProblem, shotLockText, voiceText, correctionMessage, mediaCounts, mediaItems, menuActive, nextAction, pasteSummary, progressText, projectMenu, statusTone, tabActive, timeText} from './fromVideo.ts';
+import {actingFields, openingMessage, styleLockFor, characterSheet, chatOpening, clock, lockProblem, shotLockText, voiceText, correctionMessage, mediaCounts, mediaItems, menuActive, nextAction, pasteSummary, progressText, projectMenu, statusTone, tabActive, timeText} from './fromVideo.ts';
 import {itemFromFromVideo, KIND_LABEL} from './home.ts';
 
 test('times read like a clock', () => {
@@ -67,7 +67,7 @@ test('the project menu lists only parts that exist, with counts', () => {
   assert.deepEqual(m.map(i => [i.id, i.label, i.href, i.count, i.tab]), [
     ['shots', 'Shot list', '/voiced/from-video/4', 2, true], ['media', 'All media', '/voiced/from-video/4/media', 3, true],
     ['images', 'Images', '/voiced/from-video/4/images', 2, false], ['clips', 'Clips', '/voiced/from-video/4/clips', 1, false],
-    ['refs', 'Characters', '/voiced/from-video/4/refs', 2, true], ['uploads', 'Uploads', '/voiced/from-video/4/uploads', 3, false],
+    ['refs', 'Characters', '/voiced/from-video/4/refs', 2, true], ['rules', 'Style and rules', '/voiced/from-video/4/rules', null, true], ['uploads', 'Uploads', '/voiced/from-video/4/uploads', 3, false],
     ['archived', 'Archived', '/voiced/from-video/4/archived', 4, true]]);
   assert.equal(projectMenu({id: 1, counts: {shots: 0, approved: 0, images: 0, clips: 0}}, 0).at(-1)!.count, 0);
 });
@@ -100,7 +100,7 @@ test('media views list the files already added, without inventing any', () => {
 test('the chat opening says what to paste and when', () => {
   const c = (shots: number) => ({shots, approved: 0, images: 0, clips: 0});
   assert.match(chatOpening({step: 'setup', counts: c(0)}), /^First give the shot list a name/);
-  assert.match(chatOpening({step: 'paste', counts: c(0)}), /paste its whole answer here/);   // also after a paste that found no shots
+  assert.match(chatOpening({step: 'paste', counts: c(0)}), /whole answer here, as it is: the Step 1 answer/);   // also after a paste that found no shots
   assert.match(chatOpening({step: 'shots', counts: c(4)}), /pictures and clips are kept/);
 });
 
@@ -128,4 +128,51 @@ test('the voice reads in plain words', () => {
   assert.equal(voiceText(null), 'No voice yet');
   assert.equal(voiceText({source: 'upload', name: 'kay.m4a', size: 1, type: 'audio/mp4', added_at: null, url: '/v'}), 'Your recording: kay.m4a');
   assert.equal(voiceText({source: 'library', id: 'a', label: 'Warm Kay', gender: 'her', description: ''}), 'Voice library: Warm Kay');
+});
+
+test('the acting parts are listed in a fixed order, exactly as stored, empty ones left out', () => {
+  const table = '| Time | Face |\n|---|---|\n| 0:00 | flat  |\n';
+  const got = actingFields({acting_table: table, primary_action: '  leans in ', secondary_action: '', listener_reaction: '   '});
+  assert.deepEqual(got.map(g => g[1]), ['Primary action', 'Acting table']);
+  assert.equal(got[0][2], '  leans in ');
+  assert.equal(got[1][2], table);
+  assert.deepEqual(actingFields({}), []);
+});
+
+test('the opening message is the template then the style lock, byte for byte', () => {
+  const tpl = 'Hello ChatGPT.\n\nWe make  stickman skits.  ';
+  const lock = 'Bare round heads.\nNo hair, ears or nose.';
+  assert.equal(openingMessage(tpl, lock), `${tpl}\n\n${lock}`);
+  assert.equal(openingMessage('', lock), lock);
+  assert.equal(openingMessage(tpl, '  '), tpl);
+  assert.equal(openingMessage('', ''), '');
+});
+
+test("the project's own style lock wins; the studio one is the fallback", () => {
+  const t = (text: string) => ({style_lock: {text, at: null, source: 'typed', versions: text ? 1 : 0, studio_wide: false}});
+  assert.equal(styleLockFor(t('Project lock '), 'Studio lock'), 'Project lock ');
+  assert.equal(styleLockFor(t('  '), 'Studio lock'), 'Studio lock');
+  assert.equal(styleLockFor(null, 'Studio lock'), 'Studio lock');
+});
+
+test('a Step 1 paste is summed up by names; headwear alone is enough to lock', () => {
+  assert.equal(pasteSummary({added: [], updated: [], unchanged: [], found: 0, flags: [], step1: true, refs_added: ['Kay', 'Flat living room'],
+    refs_updated: ['Rob'], speakers: true}),
+    'Step 1 answer: added Kay, Flat living room to Characters; updated the texts of Rob (the old texts are kept); kept the who-speaks-and-listens table on Style and rules.');
+  assert.equal(pasteSummary({added: [], updated: [], unchanged: [], found: 0, flags: [], step1: true}), 'Step 1 answer: nothing could be placed.');
+  const pic = {name: 'k.png', size: 1, type: 'image/png', added_at: null, url: ''};
+  assert.equal(lockProblem({name: 'Kay', kind: 'character', picture: pic, description: '', headwear: 'red cap'}), '');
+  assert.match(lockProblem({name: 'Kay', kind: 'character', picture: pic, description: ' '}), /identifies Kay/);
+  assert.equal(characterSheet('', [{name: 'Kay', kind: 'character', description: '', locked: true, headwear: 'red cap', torso_colour: 'green'}]),
+    'Locked characters and sets (I attach their pictures; keep them exactly as they are):\n- Kay (character): headwear: red cap; torso colour: green');
+});
+
+test('Style and rules is in the menu and on the phone tabs', () => {
+  const m = projectMenu({id: 2, counts: {shots: 1, approved: 0, images: 0, clips: 0}}, 0);
+  const r = m.find(x => x.id === 'rules')!;
+  assert.equal(r.label, 'Style and rules');
+  assert.equal(r.href, '/voiced/from-video/2/rules');
+  assert.ok(r.tab);
+  assert.equal(menuActive('/voiced/from-video/2/rules'), 'rules');
+  assert.ok(m.filter(x => x.tab).every(x => x.short.length <= 8));
 });

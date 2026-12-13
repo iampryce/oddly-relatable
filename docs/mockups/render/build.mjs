@@ -65,9 +65,11 @@ for (const p of PAGES) {
   const Shell = p.shell ? (await import(transpile(p.shell))).default : null;
   const Layout = p.layout ? (await import(transpile(p.layout))).default : null;
   const inner = Layout ? h(Layout, null, h(Page)) : h(Page);
-  const body = renderToStaticMarkup(Shell ? h(Shell, null, inner) : inner);
+  let body = renderToStaticMarkup(Shell ? h(Shell, null, inner) : inner);
   if (globalThis.__missing.size) console.log(`${p.name}: no sample data for ${[...globalThis.__missing].join(', ')}`);
   const banner = `<div class="mockup-banner" role="note">SAMPLE DATA · mockup for review, not the live app · ${p.label}</div>`;
+  // a static page cannot be clicked: openActing shows the shot card's collapsed Acting section opened
+  if (p.openActing) body = body.replace('<details class="acting"', '<details open="" class="acting"');
   fs.writeFileSync(`/work/html/${p.name}.html`, `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${p.label} (sample data)</title><style>${css}</style></head><body>${banner}${body}</body></html>`);
   sizes.push(`${p.name} ${p.width} ${p.height}`);
   console.log('rendered', p.name);

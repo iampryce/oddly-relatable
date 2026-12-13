@@ -9,12 +9,13 @@ import {useAction, useApi} from '@/lib/hooks';
 import {useProject} from '@/components/ProjectFrame';
 import {ErrorBox} from '@/components/ui';
 import {CopyButton, Crumbs, FileSlot, FlagList, Text} from '@/components/FromVideo';
-import {FIELD_LABEL, Shot, correctionMessage, shotLockText, historyValue, nextAction, pad2, projectHref, refsHref, shotHref, statusTone, timeText} from '@/lib/fromVideo';
+import {FIELD_LABEL, Shot, Texts, actingFields, correctionMessage, shotLockText, styleLockFor, historyValue, nextAction, pad2, projectHref, refsHref, shotHref, statusTone, timeText} from '@/lib/fromVideo';
 
 export default function FromVideoShot() {
   const {id, n} = useParams<{id: string; n: string}>();
   const project = useProject();
   const lock = useApi<{text: string}>('/from-video/style-lock');
+  const texts = useApi<Texts>(`/from-video/projects/${id}/texts`);
   const {data: s, error, reload, setData} = useApi<Shot>(`/from-video/projects/${id}/shots/${n}`);
   // a paste in the chat can update this shot: load it again
   const seen = useRef(project.pasted);
@@ -32,7 +33,8 @@ export default function FromVideoShot() {
   const post = (what: string) => act.run(what, async () => setData(await api<Shot>(`${base}/${what}`, {method: 'POST'})));
   const saveNotes = () => act.run('notes', async () => { await api(`${base}/notes`, {method: 'PUT', body: {notes: notes ?? ''}}); await reload(); setNotes(null); });
   const missing = (s.references || []).filter(r => !r.ref?.picture);
-  const lockText = shotLockText(lock.data?.text || '', s.references || []);
+  const lockText = shotLockText(styleLockFor(texts.data, lock.data?.text || ''), s.references || []);
+  const acting = actingFields(s);
 
   return <>
     <Crumbs project={p} />
@@ -53,6 +55,13 @@ export default function FromVideoShot() {
         <div className="stack"><div className="spread"><b>Video prompt</b><CopyButton text={s.video_prompt} label="Copy video prompt" primary={next === 'clip'} /></div><Text text={s.video_prompt} /></div>
         {Object.keys(s.extra || {}).length ? <div className="small stack"><b>Other details</b>
           {Object.entries(s.extra).map(([k, v]) => <div key={k} style={{overflowWrap: 'anywhere', whiteSpace: 'pre-wrap'}}><span className="muted">{k}:</span> {v}</div>)}</div> : null}
+        <details className="acting" aria-label="Acting">
+          <summary><b>Acting</b> <span className="small muted">{acting.length ? `${acting.length} part${acting.length === 1 ? '' : 's'} from ChatGPT` : 'ChatGPT gave none for this shot'}</span></summary>
+          <div className="stack" style={{marginTop: 10}}>
+            {acting.map(([k, label, text]) => <div key={k} className="stack"><div className="spread"><b>{label}</b>
+              <CopyButton text={text} label={`Copy ${label.toLowerCase()}`} /></div><Text text={text} /></div>)}
+          </div>
+        </details>
       </section>
 
       <section className="card stack" aria-label="Characters and sets">

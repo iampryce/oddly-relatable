@@ -6,13 +6,13 @@
 // are copied separately (Copy the character sheet). Archive only; a replaced picture or voice stays stored.
 import Link from 'next/link';
 import {useSearchParams} from 'next/navigation';
-import {useEffect, useRef, useState} from 'react';
+import {Fragment, useEffect, useRef, useState} from 'react';
 import {api, uploadFile} from '@/lib/api';
 import {useAction, useApi} from '@/lib/hooks';
 import {useProject} from '@/components/ProjectFrame';
 import {ErrorBox} from '@/components/ui';
-import {CopyButton, Crumbs, FileSlot} from '@/components/FromVideo';
-import {Ref, archivedHref, characterSheet, lockProblem, projectHref, voiceText} from '@/lib/fromVideo';
+import {CopyButton, Crumbs, FileSlot, Text} from '@/components/FromVideo';
+import {Ref, Texts, archivedHref, characterSheet, lockProblem, projectHref, rulesHref, styleLockFor, voiceText} from '@/lib/fromVideo';
 
 type LibVoice = {id: string; label: string; gender: string; description: string};
 
@@ -20,6 +20,7 @@ export default function FromVideoCharacters() {
   const asked = useSearchParams().get('name') || '';
   const {p, error, reload, reloadArchived, archivedRefs} = useProject();
   const lock = useApi<{text: string}>('/from-video/style-lock');
+  const texts = useApi<Texts>(p ? `/from-video/projects/${p.id}/texts` : null);
   const library = useApi<LibVoice[]>('/from-video/voice-library');
   const act = useAction(async () => { await reload(); await reloadArchived(); });
   const [name, setName] = useState(asked);
@@ -31,7 +32,10 @@ export default function FromVideoCharacters() {
   if (!p) return <><Crumbs /><ErrorBox error={error} />{!error ? <p className="muted">Loading…</p> : null}</>;
 
   const refs = p.references || [];
-  const sheet = characterSheet(lock.data?.text || '', refs);
+  const own = (texts.data?.style_lock?.text || '').trim() !== '';
+  const sheet = characterSheet(styleLockFor(texts.data, lock.data?.text || ''), refs);
+  const have = new Set(refs.map(r => r.name.toLowerCase()));
+  const missing = (p.missing_references || []).filter(m => !have.has(m.toLowerCase()));
   const add = () => act.run('add', async () => {
     if (!file) return;
     await uploadFile(`/from-video/projects/${p.id}/refs`, file, {name: name.trim(), kind, file: file.name});
@@ -47,13 +51,15 @@ export default function FromVideoCharacters() {
     <ErrorBox error={act.error} />
     <div className="stack">
       <StyleLock text={lock.data?.text ?? null} onSaved={lock.reload} />
+      {own ? <p className="small muted" style={{margin: 0}}>This project has its own style lock on <Link href={rulesHref(p.id)}>Style and rules</Link>;
+        the character sheet uses that one.</p> : null}
 
       {sheet ? <div className="card spread small"><span>Give ChatGPT the style lock and the locked characters once per shot list,
         with their pictures attached.</span><CopyButton text={sheet} label="Copy the character sheet" primary /></div> : null}
 
-      {p.missing_references?.length ? <div className="card small stack">
+      {missing.length ? <div className="card small stack">
         <b>Named in the shots, no picture yet</b>
-        <div className="row">{p.missing_references.map(m => <button key={m} className="btn sm" onClick={() => pickName(m)}>Add {m}</button>)}</div>
+        <div className="row">{missing.map(m => <button key={m} className="btn sm" onClick={() => pickName(m)}>Add {m}</button>)}</div>
       </div> : null}
 
       {refs.length ? <div className="char-grid">
@@ -119,6 +125,8 @@ function CharacterCard({pid, r, library, onChange, busy}: {pid: number; r: Ref; 
       : <FileSlot kind="image" file={r.picture} busy={busy === `pic${r.id}`} emptyText={r.kind === 'set' ? 'Add the picture of the set' : 'Add the full-body picture'}
           onFile={f => onChange(`pic${r.id}`, () => uploadFile(`${base}/picture`, f, {file: f.name}))} />}
 
+    <StepOneFacts r={r} />
+
     {r.kind === 'character' ? <>
       <label className="field" style={{margin: 0}}><b>What identifies {r.name}</b> <span className="small muted" style={{display: 'block'}}>headwear, torso colour, accessories</span>
         {locked ? <span className="small" style={{display: 'block', marginTop: 4}}>{r.description || '—'}</span>
@@ -155,4 +163,19 @@ function CharacterCard({pid, r, library, onChange, busy}: {pid: number; r: Ref; 
     </div>
     {!locked && (problem || editing) ? <span className="small muted">To lock: {editing ? 'save what identifies them first.' : problem}</span> : null}
   </section>;
+}
+
+// What the Step 1 paste gave for this character or set, exactly as ChatGPT wrote it. Read-only: a new Step 1 paste updates
+// it (the old texts are kept), and a locked one is never changed.
+function StepOneFacts({r}: {r: Ref}) {
+  const facts: [string, string | undefined][] = [['Role', r.role], ['Headwear', r.headwear], ['Accessories', r.accessories], ['Torso colour', r.torso_colour]];
+  const shown = facts.filter(([, v]) => (v || '').trim());
+  if (!shown.length && !(r.sheet_prompt || '').trim()) return null;
+  return <div className="stack small" style={{gap: 6}}>
+    {shown.length ? <dl className="char-facts">{shown.map(([k, v]) => <Fragment key={k}><dt>{k}</dt><dd>{v}</dd></Fragment>)}</dl> : null}
+    {(r.sheet_prompt || '').trim() ? <>
+      <div className="spread"><b>{r.kind === 'set' ? 'Room prompt' : 'Character sheet prompt'}</b>
+        <CopyButton text={r.sheet_prompt as string} label="Copy prompt" /></div>
+      <Text text={r.sheet_prompt as string} /></> : null}
+  </div>;
 }

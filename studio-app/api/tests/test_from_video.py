@@ -406,8 +406,109 @@ class CharacterTests(unittest.TestCase):
         self.assertEqual(self.c.put("/api/from-video/style-lock", json={"text": "x" * 4001}).status_code, 400)
 
 
+class ActingAndStep1Tests(unittest.TestCase):
+    """The acting breakdown, web-research noise, Step 1 answers and the project texts (2026-12-13)."""
+    setUp, tearDown, new, put, paste, shot = ApiTests.setUp, ApiTests.tearDown, ApiTests.new, ApiTests.put, ApiTests.paste, ApiTests.shot
+
+    def test_acting_fields_are_read_from_labels_and_tables_verbatim(self):
+        from oddstudio.from_video import parse_answer
+        text = sample("sample-acting.txt")
+        p = parse_answer(text)
+        s1 = p.shots[0].fields
+        for k in ("audio_moment", "start_expression", "primary_action", "secondary_action", "listener_reaction", "acting_table"):
+            self.assertIn(s1[k], text, k)                       # every value is a verbatim slice of the paste
+        self.assertTrue(s1["acting_table"].startswith("| Time | Beat | Face | Body |"))
+        self.assertEqual(s1["acting_table"].count("\n"), 3)
+        self.assertNotIn("audio_moment", p.shots[1].fields)     # optional: absent stays absent
+        t = parse_answer(sample("sample-acting-table.txt")).shots[0].fields
+        self.assertEqual((t["start_expression"], t["listener_reaction"]), ("flat, unimpressed", "Rob freezes mid-shrug"))
+
+    def test_research_noise_is_left_out_and_listed_and_fences_are_untouched(self):
+        from oddstudio.from_video import parse_answer
+        p = parse_answer(sample("sample-research-noise.txt"))
+        self.assertEqual([s.number for s in p.shots], [1])
+        f = p.shots[0].fields
+        self.assertEqual(f["image_prompt"], "Stickman Kay stands by an empty window sill, hands on hips, medium shot, 9:16.")
+        self.assertIn("https://example.com/kept-inside-the-fence.png", f["video_prompt"])
+        noise = [x for x in p.flags if x["kind"] == "noise"]
+        self.assertEqual(len(noise), 1)
+        self.assertEqual(noise[0]["raw"].count("\n") + 1, 9)
+        self.assertIn("favicon", noise[0]["raw"])
+        unplaced = [x["raw"] for x in p.flags if x["kind"] == "unplaced"]
+        self.assertEqual(unplaced, ["This sentence has no label, so it must be flagged, not guessed."])
+
+    def test_copy_returns_the_stored_acting_text_byte_for_byte_and_a_repaste_keeps_files(self):
+        pid = self.new()
+        text = sample("sample-acting.txt")
+        self.paste(pid, text)
+        s1 = self.shot(pid, 1)
+        for k in ("acting_table", "audio_moment", "primary_action"):
+            self.assertIn(s1[k], text)
+            self.assertEqual(s1[k].encode("utf-8"), s1[k].encode("utf-8"))
+        self.assertTrue(s1["acting_table"].endswith('| hand stays on sill |'))
+        self.assertEqual(self.put(f"/projects/{pid}/shots/1/image?name=k.png", PNG).status_code, 200)
+        changed = text.replace("Primary action: Kay turns from the window", "Primary action: Kay spins from the window")
+        r = self.paste(pid, changed)
+        self.assertEqual(r["updated"], [1])
+        s1 = self.shot(pid, 1)
+        self.assertTrue(s1["primary_action"].startswith("Kay spins"))
+        self.assertIsNotNone(s1["image"])                         # the attached picture is kept
+        self.assertTrue(s1["history"][-1]["old"]["primary_action"].startswith("Kay turns"))
+
+    def test_step1_answer_makes_characters_a_set_and_keeps_the_speakers_table(self):
+        pid = self.new()
+        text = sample("sample-step1.txt")
+        r = self.paste(pid, text)
+        self.assertTrue(r["step1"])
+        self.assertEqual((r["refs_added"], r["found"]), (["Kay", "Rob", "Flat living room"], 0))
+        kinds = {x["kind"] for x in r["flags"]}
+        self.assertEqual(kinds, {"outside", "unplaced"})          # the intro line and Rob's loose sentence, with raw text
+        refs = {x["name"]: x for x in r["project"]["references"]}
+        self.assertEqual((refs["Kay"]["kind"], refs["Kay"]["headwear"], refs["Kay"]["torso_colour"]), ("character", "red cap", "green"))
+        self.assertIn(refs["Kay"]["sheet_prompt"], text)
+        self.assertIsNone(refs["Kay"]["picture"])
+        self.assertEqual(refs["Flat living room"]["kind"], "set")
+        self.assertTrue(refs["Flat living room"]["sheet_prompt"].startswith("Wide master shot"))
+        texts = self.c.get(f"/api/from-video/projects/{pid}/texts").json()
+        self.assertTrue(texts["speakers"]["text"].startswith("| Time | Speaker | Listener |"))
+        self.assertIn(texts["speakers"]["text"], text)
+        # identity text from Step 1 is enough to lock once there is a picture; a locked character is never changed
+        kay = refs["Kay"]["id"]
+        self.assertEqual(self.c.post(f"/api/from-video/projects/{pid}/refs/{kay}/lock").status_code, 409)   # no picture yet
+        self.assertEqual(self.put(f"/projects/{pid}/refs/{kay}/picture?file=kay.png", PNG).status_code, 200)
+        self.assertEqual(self.c.post(f"/api/from-video/projects/{pid}/refs/{kay}/lock").status_code, 200)
+        r = self.paste(pid, text.replace("red cap", "blue cap"))
+        self.assertIn("locked", {x["kind"] for x in r["flags"]})
+        self.assertEqual({x["name"]: x for x in r["project"]["references"]}["Kay"]["headwear"], "red cap")
+        # the earlier From video paste still works on the same project
+        r = self.paste(pid, sample("sample-headings.txt"))
+        self.assertGreater(r["found"], 0)
+
+    def test_style_lock_and_acting_bible_keep_every_version_exactly(self):
+        pid = self.new()
+        base = f"/api/from-video/projects/{pid}/texts"
+        lock1 = "STYLE LOCK\n  Bare round heads.  \n"
+        lock2 = "STYLE LOCK v2\nBare round heads; no hair."
+        self.assertEqual(self.c.put(f"{base}/style_lock", json={"text": lock1}).json()["text"], lock1)   # not trimmed
+        self.assertEqual(self.c.put(f"{base}/style_lock", json={"text": lock1}).json()["versions"], 1)   # unchanged: no new version
+        self.assertEqual(self.c.put(f"{base}/style_lock", json={"text": lock2}).json()["versions"], 2)
+        self.assertEqual([h["text"] for h in self.c.get(f"{base}/style_lock/history").json()], [lock2, lock1])
+        bible = "ACTING BIBLE\n1. Acting follows the voice.\n2. Restraint first."
+        self.c.put(f"{base}/acting_bible", json={"text": bible})
+        self.c.put(f"{base}/acting_bible", json={"text": bible + "\n3. Listeners react."})
+        hist = self.c.get(f"{base}/acting_bible/history").json()
+        self.assertEqual(hist[1]["text"].encode("utf-8"), bible.encode("utf-8"))
+        # the opening template is studio-wide: another project sees it
+        self.c.put(f"{base}/opening_template", json={"text": "Hello ChatGPT. Read the rules below."})
+        other = self.new()
+        t = self.c.get(f"/api/from-video/projects/{other}/texts").json()
+        self.assertEqual((t["opening_template"]["text"], t["opening_template"]["studio_wide"]), ("Hello ChatGPT. Read the rules below.", True))
+        self.assertEqual(t["style_lock"]["text"], "")             # but the style lock is this project's own
+        self.assertEqual(self.c.put(f"{base}/nonsense", json={"text": "x"}).status_code, 404)
+
+
 class MigrationTest(unittest.TestCase):
-    def test_0027_and_0028_are_additive_and_reversible(self):
+    def test_0027_to_0029_are_additive_and_reversible(self):
         from alembic import command
         from alembic.config import Config
         from sqlalchemy import create_engine, inspect
@@ -429,6 +530,13 @@ class MigrationTest(unittest.TestCase):
             command.upgrade(cfg, "0028")
             cols = {c["name"] for c in inspect(eng).get_columns("from_video_refs")}
             self.assertTrue({"description", "locked_at", "voice", "voice_history"} <= cols)
+            command.upgrade(cfg, "0029")
+            self.assertIn("from_video_texts", inspect(eng).get_table_names())
+            self.assertIn("acting_table", {c["name"] for c in inspect(eng).get_columns("from_video_shots")})
+            self.assertIn("sheet_prompt", {c["name"] for c in inspect(eng).get_columns("from_video_refs")})
+            command.downgrade(cfg, "0028")
+            self.assertNotIn("from_video_texts", inspect(eng).get_table_names())
+            self.assertNotIn("acting_table", {c["name"] for c in inspect(eng).get_columns("from_video_shots")})
             command.downgrade(cfg, "0027")
             self.assertFalse({"description", "locked_at", "voice", "voice_history"} & {c["name"] for c in inspect(eng).get_columns("from_video_refs")})
             command.downgrade(cfg, "0022")

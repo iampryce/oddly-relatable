@@ -41,14 +41,14 @@ export function ProjectFrame({id, children}: {id: string; children: React.ReactN
         <div className="pframe-label">Shot list from video</div>
         <b className="pframe-title">{p?.title || '…'}</b>
         {menu.map(m => <Link key={m.id} href={m.href} className={on === m.id ? 'on' : ''} aria-current={on === m.id ? 'page' : undefined}>
-          <span>{m.label}</span><span className="pframe-count">{m.count}</span></Link>)}
+          <span>{m.label}</span><span className="pframe-count">{m.count ?? ''}</span></Link>)}
         <p className="small muted pframe-note">Archived items are hidden, never deleted.</p>
       </nav>
       <div className="pframe-mid">{children}</div>
       {p ? <PasteChat p={p} onRead={v => { setData(v); setPasted(n => n + 1); }} /> : <aside className="pframe-chat" aria-label="Chat" />}
       <nav className="pframe-tabs" aria-label="This shot list">
         {menu.filter(m => m.tab).map(m => <Link key={m.id} href={m.href} className={tabActive(on) === m.id ? 'on' : ''}
-          aria-current={tabActive(on) === m.id ? 'page' : undefined}>{m.id === 'media' ? 'Media' : m.label}{m.count ? ` · ${m.count}` : ''}</Link>)}
+          aria-current={tabActive(on) === m.id ? 'page' : undefined}>{m.short}{m.count ? ` · ${m.count}` : ''}</Link>)}
       </nav>
     </div>
   </ProjectContext.Provider>;

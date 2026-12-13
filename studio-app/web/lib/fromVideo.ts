@@ -5,7 +5,8 @@ export type FileInfo = {name: string; size: number; type: string; added_at: stri
 export type Flag = {kind: string; message: string; name?: string};
 export type Voice = ({source: 'upload'} & NonNullable<FileInfo>) | {source: 'library'; id: string; label: string; gender: string; description: string};
 export type Ref = {id: number; name: string; kind: 'character' | 'set'; position: number; picture: FileInfo; archived: boolean; replaced: number;
-  description?: string; locked?: boolean; locked_at?: string | null; voice?: Voice | null};
+  description?: string; locked?: boolean; locked_at?: string | null; voice?: Voice | null;
+  role?: string; headwear?: string; accessories?: string; torso_colour?: string; sheet_prompt?: string};
 export type Shot = {
   number: number; start_s: number | null; end_s: number | null; seconds: number | null; speaker: string; line: string;
   image_prompt: string; video_prompt: string; refs: string[]; extra: Record<string, string>;
@@ -13,44 +14,59 @@ export type Shot = {
   image: FileInfo; clip: FileInfo; notes: string; flags: Flag[]; archived: boolean; approved_at: string | null;
   references?: {name: string; ref: Ref | null}[]; history?: any[]; files_history?: any[];
   prev?: number | null; next?: number | null; of?: number;
-};
+} & Partial<Record<ActingField, string>>;
+// The acting breakdown ChatGPT writes per shot (all optional, all verbatim).
+export type ActingField = 'audio_moment' | 'acting_table' | 'start_expression' | 'primary_action' | 'secondary_action' | 'listener_reaction';
+export const ACTING_LABEL: [ActingField, string][] = [
+  ['audio_moment', 'Audio moment'], ['start_expression', 'Starting expression'], ['primary_action', 'Primary action'],
+  ['secondary_action', 'Secondary action'], ['listener_reaction', 'Listener reaction'], ['acting_table', 'Acting table'],
+];
+// The acting fields this shot has, in a fixed order, with the stored text as it is.
+export function actingFields(s: Partial<Record<ActingField, string>>): [ActingField, string, string][] {
+  return ACTING_LABEL.filter(([k]) => (s[k] || '').trim()).map(([k, label]) => [k, label, s[k] as string]);
+}
 export type ParseFlag = {kind: string; message: string; raw: string};
 export type Project = {
   id: number; title: string; notes: string; step: 'setup' | 'paste' | 'shots'; archived: boolean; created_at: string | null;
   updated_at: string | null; status: {tone: Tone; text: string};
   counts: {shots: number; approved: number; images: number; clips: number; flagged?: number};
   shots?: Shot[]; archived_shots?: {number: number; line: string}[]; references?: Ref[]; missing_references?: string[];
-  pastes?: number; last_paste?: {id: number; at: string | null; added: number[]; updated: number[]; unchanged: number[];
-    archived_updated?: number[]; flags: ParseFlag[]; found: number} | null;
+  pastes?: number; last_paste?: PasteResult | null;
 };
+
+export type PasteResult = {id?: number; at?: string | null; added: number[]; updated: number[]; unchanged: number[];
+  archived_updated?: number[]; flags: ParseFlag[]; found: number;
+  step1?: boolean; refs_added?: string[]; refs_updated?: string[]; refs_unchanged?: string[]; speakers?: boolean};
 
 export const BASE = '/voiced/from-video';
 export const projectHref = (id: number) => `${BASE}/${id}`;
 export const shotHref = (id: number, n: number) => `${BASE}/${id}/shot/${n}`;
 export const refsHref = (id: number) => `${BASE}/${id}/refs`;
 export const archivedHref = (id: number) => `${BASE}/${id}/archived`;
+export const rulesHref = (id: number) => `${BASE}/${id}/rules`;
 export type MediaKind = 'media' | 'images' | 'clips' | 'uploads';
 export const mediaHref = (id: number, kind: MediaKind) => `${BASE}/${id}/${kind}`;
 
 // The project frame (docs/UX-STANDARD-v2.md rule 7, milestone 1 of docs/dashboard-flow-style-plan.md): the project menu.
 // Only parts that exist are listed; Characters and Scenes come in later milestones. `tab`: also on the phone's bottom bar
 // (the four media views share one tab there and switch with the row of buttons at the top of the page).
-export type MenuId = 'shots' | MediaKind | 'refs' | 'archived';
-export type MenuItem = {id: MenuId; label: string; href: string; count: number; tab: boolean};
+export type MenuId = 'shots' | MediaKind | 'refs' | 'rules' | 'archived';
+export type MenuItem = {id: MenuId; label: string; short: string; href: string; count: number | null; tab: boolean};
 export function projectMenu(p: Pick<Project, 'id' | 'counts' | 'references' | 'archived_shots' | 'shots'>, archivedRefs: number): MenuItem[] {
   const m = mediaCounts(p);
   return [
-    {id: 'shots', label: 'Shot list', href: projectHref(p.id), count: p.counts.shots, tab: true},
-    {id: 'media', label: 'All media', href: mediaHref(p.id, 'media'), count: m.media, tab: true},
-    {id: 'images', label: 'Images', href: mediaHref(p.id, 'images'), count: m.images, tab: false},
-    {id: 'clips', label: 'Clips', href: mediaHref(p.id, 'clips'), count: m.clips, tab: false},
-    {id: 'refs', label: 'Characters', href: refsHref(p.id), count: p.references?.length || 0, tab: true},
-    {id: 'uploads', label: 'Uploads', href: mediaHref(p.id, 'uploads'), count: m.uploads, tab: false},
-    {id: 'archived', label: 'Archived', href: archivedHref(p.id), count: (p.archived_shots?.length || 0) + archivedRefs, tab: true},
+    {id: 'shots', label: 'Shot list', short: 'Shots', href: projectHref(p.id), count: p.counts.shots, tab: true},
+    {id: 'media', label: 'All media', short: 'Media', href: mediaHref(p.id, 'media'), count: m.media, tab: true},
+    {id: 'images', label: 'Images', short: 'Images', href: mediaHref(p.id, 'images'), count: m.images, tab: false},
+    {id: 'clips', label: 'Clips', short: 'Clips', href: mediaHref(p.id, 'clips'), count: m.clips, tab: false},
+    {id: 'refs', label: 'Characters', short: 'Cast', href: refsHref(p.id), count: p.references?.length || 0, tab: true},
+    {id: 'rules', label: 'Style and rules', short: 'Rules', href: rulesHref(p.id), count: null, tab: true},
+    {id: 'uploads', label: 'Uploads', short: 'Uploads', href: mediaHref(p.id, 'uploads'), count: m.uploads, tab: false},
+    {id: 'archived', label: 'Archived', short: 'Archived', href: archivedHref(p.id), count: (p.archived_shots?.length || 0) + archivedRefs, tab: true},
   ];
 }
 export function menuActive(path: string): MenuId {
-  const m = path.match(/^\/voiced\/from-video\/[^/]+\/(refs|archived|media|images|clips|uploads)(\/|$)/);
+  const m = path.match(/^\/voiced\/from-video\/[^/]+\/(refs|rules|archived|media|images|clips|uploads)(\/|$)/);
   return m ? m[1] as MenuId : 'shots';
 }
 // the phone's bottom bar highlights "All media" for any of the four media views
@@ -88,7 +104,7 @@ export const MEDIA_EMPTY: Record<MediaKind, string> = {
 // The chat's first message: what to paste, and when. The chat only reads pastes for now (no paid calls, no new backend).
 export function chatOpening(p: Pick<Project, 'step' | 'counts'>): string {
   if (p.step === 'setup') return 'First give the shot list a name and your notes. Then paste ChatGPT\'s answer here.';
-  if (!p.counts.shots) return 'Ask ChatGPT for the shot list, then paste its whole answer here, as it is.';
+  if (!p.counts.shots) return 'Paste ChatGPT\'s whole answer here, as it is: the Step 1 answer (cast and rooms) or the shot list.';
   return 'Paste the next batch from ChatGPT here. New shots are added; shots with the same number are updated, and their pictures and clips are kept.';
 }
 
@@ -120,7 +136,16 @@ export function progressText(c: Project['counts']): string {
 }
 
 // What the last paste did, in plain words.
-export function pasteSummary(r: {added: number[]; updated: number[]; unchanged: number[]; found: number; flags: ParseFlag[]}): string {
+export function pasteSummary(r: PasteResult): string {
+  if (r.step1) {
+    const names = (ns?: string[]) => (ns || []).join(', ');
+    const bits: string[] = [];
+    if (r.refs_added?.length) bits.push(`added ${names(r.refs_added)} to Characters`);
+    if (r.refs_updated?.length) bits.push(`updated the texts of ${names(r.refs_updated)} (the old texts are kept)`);
+    if (r.refs_unchanged?.length) bits.push(`${names(r.refs_unchanged)} unchanged`);
+    if (r.speakers) bits.push('kept the who-speaks-and-listens table on Style and rules');
+    return `Step 1 answer: ${bits.length ? bits.join('; ') : 'nothing could be placed'}.`;
+  }
   const list = (ns: number[]) => ns.map(pad2).join(', ');
   const parts: string[] = [];
   if (r.added.length) parts.push(`Added shot${r.added.length === 1 ? '' : 's'} ${list(r.added)}`);
@@ -179,19 +204,39 @@ export function voiceText(v: Voice | null | undefined): string {
 }
 
 // Why a reference cannot be locked yet, or '' when it can.
-export function lockProblem(r: Pick<Ref, 'name' | 'kind' | 'picture' | 'description'>): string {
+export function lockProblem(r: Pick<Ref, 'name' | 'kind' | 'picture' | 'description'> & Partial<Pick<Ref, 'headwear' | 'accessories' | 'torso_colour'>>): string {
   if (!r.picture) return `Add the ${r.kind === 'set' ? 'picture of the set' : 'full-body picture'} first.`;
-  if (r.kind === 'character' && !(r.description || '').trim())
+  if (r.kind === 'character' && ![r.description, r.headwear, r.accessories, r.torso_colour].some(t => (t || '').trim()))
     return `Write what identifies ${r.name} (headwear, torso colour, accessories) first.`;
   return '';
 }
 
-function lockLines(refs: Pick<Ref, 'name' | 'kind' | 'description' | 'locked'>[]): string[] {
-  return refs.filter(r => r.locked).map(r => `- ${r.name} (${r.kind === 'set' ? 'set' : 'character'})${(r.description || '').trim() ? `: ${r.description!.trim()}` : ''}`);
+type LockRef = Pick<Ref, 'name' | 'kind' | 'description' | 'locked'> & Partial<Pick<Ref, 'headwear' | 'accessories' | 'torso_colour'>>;
+// One line per locked character or set; the stored texts are joined as they are, never rewritten.
+function lockLines(refs: LockRef[]): string[] {
+  return refs.filter(r => r.locked).map(r => {
+    const parts = [r.description, r.headwear && `headwear: ${r.headwear}`, r.accessories && `accessories: ${r.accessories}`,
+      r.torso_colour && `torso colour: ${r.torso_colour}`].filter(t => (t || '').trim()).map(t => (t as string).trim());
+    return `- ${r.name} (${r.kind === 'set' ? 'set' : 'character'})${parts.length ? `: ${parts.join('; ')}` : ''}`;
+  });
+}
+
+// "Copy opening message for ChatGPT": the saved opening template, then the style lock, each exactly as stored, a blank
+// line between them. An empty part is left out.
+export function openingMessage(template: string, styleLock: string): string {
+  return [template, styleLock].filter(t => t.trim()).join('\n\n');
+}
+
+// The project's own style lock (Style and rules) when it has one; otherwise the studio-wide one (Characters page).
+export type Texts = Record<'style_lock' | 'acting_bible' | 'rules' | 'speakers' | 'opening_template',
+  {text: string; at: string | null; source: string; versions: number; studio_wide: boolean}>;
+export function styleLockFor(texts: Partial<Texts> | null | undefined, studio: string): string {
+  const own = texts?.style_lock?.text || '';
+  return own.trim() ? own : studio;
 }
 
 // The text to give ChatGPT once per shot list: the style lock, then every locked character and set.
-export function characterSheet(styleLock: string, refs: Pick<Ref, 'name' | 'kind' | 'description' | 'locked'>[]): string {
+export function characterSheet(styleLock: string, refs: LockRef[]): string {
   const lines = lockLines(refs);
   const parts = [];
   if (styleLock.trim()) parts.push(`Style lock (keep it in every image and video prompt):\n${styleLock.trim()}`);
@@ -200,6 +245,6 @@ export function characterSheet(styleLock: string, refs: Pick<Ref, 'name' | 'kind
 }
 
 // The same, for the characters and sets ONE shot names, in the shot's order.
-export function shotLockText(styleLock: string, named: {name: string; ref: Pick<Ref, 'name' | 'kind' | 'description' | 'locked'> | null}[]): string {
+export function shotLockText(styleLock: string, named: {name: string; ref: LockRef | null}[]): string {
   return characterSheet(styleLock, named.map(n => n.ref).filter((r): r is NonNullable<typeof r> => !!r));
 }

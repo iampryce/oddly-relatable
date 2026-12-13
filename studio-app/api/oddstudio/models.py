@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from .db import Base
@@ -541,6 +541,13 @@ class FromVideoShot(Timestamps, Base):
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     approved_by: Mapped[str] = mapped_column(String(200), default="")
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The acting breakdown (migration 0029): ChatGPT's text, verbatim, optional; replaced text goes to `history` like the prompts.
+    audio_moment: Mapped[str] = mapped_column(Text, default="")
+    acting_table: Mapped[str] = mapped_column(Text, default="")
+    start_expression: Mapped[str] = mapped_column(Text, default="")
+    primary_action: Mapped[str] = mapped_column(Text, default="")
+    secondary_action: Mapped[str] = mapped_column(Text, default="")
+    listener_reaction: Mapped[str] = mapped_column(Text, default="")
 
 
 class FromVideoRef(Timestamps, Base):
@@ -561,6 +568,28 @@ class FromVideoRef(Timestamps, Base):
     locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     voice: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     voice_history: Mapped[list | None] = mapped_column(JSON, default=list)
+    # From ChatGPT's Step 1 answer (migration 0029), verbatim: role, headwear, accessories, torso colour and the
+    # character-sheet (or master-room) prompt. A later Step 1 paste updates them; the old texts go to text_history.
+    role: Mapped[str] = mapped_column(Text, default="")
+    headwear: Mapped[str] = mapped_column(Text, default="")
+    accessories: Mapped[str] = mapped_column(Text, default="")
+    torso_colour: Mapped[str] = mapped_column(Text, default="")
+    sheet_prompt: Mapped[str] = mapped_column(Text, default="")
+    text_history: Mapped[list | None] = mapped_column(JSON, default=list)
+
+
+class FromVideoText(Base):
+    """A project text (style lock, acting bible, rules, speakers table) or the studio-wide opening template
+    (project_id NULL). Every save is a new row; the newest row is the current text, the older ones are its history.
+    Stored exactly as given: the studio never edits or paraphrases these texts."""
+    __tablename__ = "from_video_texts"
+    __table_args__ = (Index("ix_from_video_texts_project_kind", "project_id", "kind"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    kind: Mapped[str] = mapped_column(String(30))
+    text: Mapped[str] = mapped_column(Text, default="")
+    source: Mapped[str] = mapped_column(String(30), default="typed")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class FromVideoPaste(Base):

@@ -15,6 +15,12 @@
   POST   /api/from-video/projects/{id}/shots/{n}/redo | archive | unarchive
   PUT    /api/from-video/projects/{id}/refs?name=&kind=  a new reference picture (body); refs/{rid}/picture replaces it
   POST   /api/from-video/projects/{id}/refs/{rid}/archive | unarchive
+  PUT    /api/from-video/projects/{id}/refs/{rid}/description | voice | voice-library; POST refs/{rid}/lock | unlock
+  GET    /api/from-video/style-lock | voice-library      the studio style lock (one setting) and the Settings voice list
+  GET    /api/from-video/projects/{id}/texts             style lock, acting bible, rules, speakers table, opening template
+  PUT    /api/from-video/projects/{id}/texts/{kind}      {text}: saved exactly as given, as a new version; /history: all versions
+A paste with no shots that reads as a Step 1 answer (who speaks and listens, cast, character sheets, master room) adds or
+updates the characters and the set, and keeps the speakers table as a project text.
 Nothing is deleted: archive only, and a replaced file stays stored (files_history).
 """
 from __future__ import annotations
@@ -31,7 +37,7 @@ from sqlalchemy.orm import Session
 from . import from_video as F
 from .auth import current_user
 from .db import get_db
-from .models import FromVideoPaste, FromVideoProject, FromVideoRef, FromVideoShot, now
+from .models import FromVideoPaste, FromVideoProject, FromVideoRef, FromVideoShot, FromVideoText, now
 from .storage import storage
 
 router = APIRouter(prefix="/api/from-video", dependencies=[Depends(current_user)])
@@ -40,7 +46,12 @@ MAX_PASTE = 2 * 1024 * 1024
 MAX_IMAGE = 30 * 1024 * 1024
 MAX_CLIP = 300 * 1024 * 1024
 DEFAULT_TITLE = "New shot list"
-MERGE_FIELDS = ("start_s", "end_s", "seconds", "speaker", "line", "image_prompt", "video_prompt", "refs")
+MERGE_FIELDS = ("start_s", "end_s", "seconds", "speaker", "line", "image_prompt", "video_prompt", "refs", *F.ACTING_FIELDS)
+STEP1_FIELDS = ("role", "headwear", "accessories", "torso_colour", "sheet_prompt")
+# Project texts (Style and rules page). The opening template is studio-wide (project_id NULL); the rest belong to a project.
+TEXT_KINDS = ("style_lock", "acting_bible", "rules", "speakers", "opening_template")
+STUDIO_TEXT_KINDS = ("opening_template",)
+MAX_TEXT = 200_000
 
 
 class ProjectIn(BaseModel):
@@ -95,7 +106,8 @@ def _ref_out(r: FromVideoRef) -> dict:
     return {"id": r.id, "name": r.name, "kind": r.kind, "position": r.position, "picture": _file_out(r.picture),
             "archived": r.archived_at is not None, "replaced": len(r.files_history or []),
             "description": r.description or "", "locked": r.locked_at is not None,
-            "locked_at": r.locked_at.isoformat() if r.locked_at else None, "voice": _voice_out(r.voice)}
+            "locked_at": r.locked_at.isoformat() if r.locked_at else None, "voice": _voice_out(r.voice),
+            **{k: getattr(r, k) or "" for k in STEP1_FIELDS}}
 
 
 def _shot_dict(s: FromVideoShot) -> dict:
@@ -109,7 +121,8 @@ def _shot_out(s: FromVideoShot, flags: list, refs_by_name: dict, full: bool = Fa
            "extra": s.extra or {}, "status": s.status, "status_label": F.STATUS_LABEL.get(s.status, s.status),
            "status_text": F.STATUS_TEXT.get(s.status, s.status), "image": _file_out(s.image), "clip": _file_out(s.clip),
            "notes": s.notes, "flags": flags, "archived": s.archived_at is not None,
-           "approved_at": s.approved_at.isoformat() if s.approved_at else None}
+           "approved_at": s.approved_at.isoformat() if s.approved_at else None,
+           **{k: getattr(s, k) or "" for k in F.ACTING_FIELDS}}
     if full:
         out["references"] = [{"name": name, "ref": _ref_out(refs_by_name[name.strip().lower()])
                               if name.strip().lower() in refs_by_name else None} for name in (s.refs or [])]
@@ -284,6 +297,10 @@ def apply_paste(db: Session, p: FromVideoProject, text: str) -> FromVideoPaste:
     db.add(paste)
     db.flush()
     parsed = F.parse_answer(text)
+    if not parsed.shots:
+        step1 = F.parse_step1(text)
+        if step1.found:
+            return _apply_step1(db, p, paste, step1)
     added, updated, unchanged, archived_touched = [], [], [], []
     for ps in parsed.shots:
         s = db.query(FromVideoShot).filter_by(project_id=p.id, number=ps.number).one_or_none()
@@ -327,6 +344,107 @@ def apply_paste(db: Session, p: FromVideoProject, text: str) -> FromVideoPaste:
     p.updated_at = now()
     db.commit()
     return paste
+
+
+def _apply_step1(db: Session, p: FromVideoProject, paste: FromVideoPaste, st: "F.Step1") -> FromVideoPaste:
+    """A Step 1 answer: each character becomes (or updates) a character reference with its texts, the master room a set,
+    and the who-speaks-and-listens table is kept as a project text. A locked reference is never changed: its new text is
+    flagged instead. Pictures and voices are never touched."""
+    flags = list(st.flags)
+    added, updated, unchanged = [], [], []
+    refs = {r.name.strip().lower(): r for r in _active_refs(db, p.id)}
+    pos = max([r.position for r in db.query(FromVideoRef).filter_by(project_id=p.id).all()] or [0])
+    for kind, items in (("character", st.characters), ("set", st.rooms)):
+        for item in items:
+            name = item["name"].strip()[:120]
+            texts = {k: item[k] for k in STEP1_FIELDS if item.get(k)}
+            r = refs.get(name.lower())
+            if r is None:
+                pos += 1
+                r = FromVideoRef(project_id=p.id, name=name, kind=kind, picture=None, files_history=[], position=pos,
+                                 text_history=[], **texts)
+                db.add(r)
+                refs[name.lower()] = r
+                added.append(name)
+                continue
+            if r.kind != kind:
+                flags.append({"kind": "unplaced", "message": f"{name} is already a {r.kind}, not a {kind}; this text was not used.",
+                              "raw": "\n".join(f"{k}: {v}" for k, v in texts.items())})
+                continue
+            changed = {k: getattr(r, k) or "" for k, v in texts.items() if (getattr(r, k) or "") != v}
+            if not changed:
+                unchanged.append(name)
+                continue
+            if r.locked_at is not None:
+                flags.append({"kind": "locked", "message": f"{name} is locked, so its new Step 1 text was not used. Press Unlock to "
+                              "change on the Characters page, then paste again.", "raw": "\n".join(f"{k}: {texts[k]}" for k in changed)})
+                continue
+            for k in changed:
+                setattr(r, k, texts[k])
+            r.text_history = [*(r.text_history or []), {"paste_id": paste.id, "at": now().isoformat(), "old": changed}]
+            r.updated_at = now()
+            updated.append(name)
+    if st.speakers is not None and _text_now(db, p.id, "speakers") != st.speakers:
+        db.add(FromVideoText(project_id=p.id, kind="speakers", text=st.speakers, source="step1 paste"))
+    paste.result = {"step1": True, "refs_added": added, "refs_updated": updated, "refs_unchanged": unchanged,
+                    "speakers": st.speakers is not None, "added": [], "updated": [], "unchanged": [], "archived_updated": [],
+                    "flags": flags, "found": 0}
+    p.updated_at = now()
+    db.commit()
+    return paste
+
+
+# ---------------------------------------------------------------- project texts (Style and rules)
+def _text_rows(db: Session, pid: int, kind: str) -> list[FromVideoText]:
+    owner = None if kind in STUDIO_TEXT_KINDS else pid
+    return (db.query(FromVideoText).filter(FromVideoText.kind == kind,
+            FromVideoText.project_id.is_(None) if owner is None else FromVideoText.project_id == owner)
+            .order_by(FromVideoText.id.desc()).all())
+
+
+def _text_now(db: Session, pid: int, kind: str) -> str:
+    rows = _text_rows(db, pid, kind)
+    return rows[0].text if rows else ""
+
+
+def _text_out(rows: list[FromVideoText]) -> dict:
+    cur = rows[0] if rows else None
+    return {"text": cur.text if cur else "", "at": cur.created_at.isoformat() if cur and cur.created_at else None,
+            "source": cur.source if cur else "", "versions": len(rows)}
+
+
+@router.get("/projects/{pid}/texts")
+def get_texts(pid: int, db: Session = Depends(get_db)):
+    _project(db, pid)
+    return {k: {**_text_out(_text_rows(db, pid, k)), "studio_wide": k in STUDIO_TEXT_KINDS} for k in TEXT_KINDS}
+
+
+class TextIn(BaseModel):
+    text: str
+
+
+@router.put("/projects/{pid}/texts/{kind}")
+def put_text(pid: int, kind: str, body: TextIn, db: Session = Depends(get_db)):
+    """Saved exactly as given (no trimming, no edits). An unchanged text adds no version."""
+    _project(db, pid)
+    if kind not in TEXT_KINDS:
+        raise HTTPException(404, "Not found.")
+    if len(body.text) > MAX_TEXT:
+        raise HTTPException(413, f"That text is over {MAX_TEXT:,} characters. Paste a shorter one.")
+    if _text_now(db, pid, kind) != body.text:
+        db.add(FromVideoText(project_id=None if kind in STUDIO_TEXT_KINDS else pid, kind=kind, text=body.text, source="typed"))
+        db.commit()
+    return {**_text_out(_text_rows(db, pid, kind)), "studio_wide": kind in STUDIO_TEXT_KINDS}
+
+
+@router.get("/projects/{pid}/texts/{kind}/history")
+def text_history(pid: int, kind: str, db: Session = Depends(get_db)):
+    """Every saved version, newest first, each exactly as saved."""
+    _project(db, pid)
+    if kind not in TEXT_KINDS:
+        raise HTTPException(404, "Not found.")
+    return [{"id": r.id, "text": r.text, "source": r.source, "at": r.created_at.isoformat() if r.created_at else None}
+            for r in _text_rows(db, pid, kind)]
 
 
 @router.post("/projects/{pid}/paste")
@@ -623,7 +741,7 @@ def ref_action(pid: int, rid: int, action: str, db: Session = Depends(get_db)):
     if action == "lock":
         if not r.picture:
             raise HTTPException(409, f"Add the {'picture of the set' if r.kind == 'set' else 'full-body picture'} of {r.name} first, then lock it.")
-        if r.kind == "character" and not (r.description or "").strip():
+        if r.kind == "character" and not any((getattr(r, k) or "").strip() for k in ("description", "headwear", "accessories", "torso_colour")):
             raise HTTPException(409, f"Write what identifies {r.name} (headwear, torso colour, accessories) first, then lock it.")
         r.locked_at = r.locked_at or now()
     elif action == "unlock":

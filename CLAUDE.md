@@ -127,18 +127,31 @@ and a chat on the right where ChatGPT's answer is pasted (Read it · Free). A ne
 shots and references. On a phone: bottom tabs and a chat box. Milestone 2 is built too: All media, Images, Clips and
 Uploads (`components/MediaView.tsx`, `[id]/{media,images,clips,uploads}`), read-only tiles and a newest-first list built
 from the files already on the shots and references; the phone shows them under one Media tab. No backend or data change.
-Typecheck and 164 web tests pass; screenshots in `docs/mockups/m1-*.png` and `m2-*.png` (static render, SAMPLE DATA). Scenes will export on this computer (Free); character
-voices may come from the owner's recordings or the voice library.
+Milestone 3 is built (migration 0028): the References page became Characters: each character has a full-body picture, what
+identifies it, an optional voice (the owner's recording or the voice library) and a Lock (changing it needs Unlock); the
+studio-wide style lock is one editable setting (`settings voiced.style_lock`), never in code. The follow-on to milestone 3 is
+built too (migration 0029): six optional acting fields per shot (audio moment, acting table, starting expression, primary and
+secondary action, listener reaction), stored verbatim, shown in a collapsed Acting section with Copy; the parser ignores
+web-research noise (image and link lines, image URLs, favicons, "[image]", citations) and lists it as not used; a Step 1 paste
+(who speaks and listens, cast, character sheets, master room) fills Characters (role, headwear, accessories, torso colour, sheet
+prompt) and keeps the speakers table; a new page Style and rules (`[id]/rules`, table `from_video_texts`) keeps the project's
+style lock, acting bible, rules and speakers table word for word with every version, plus the studio-wide opening template, and
+"Copy opening message for ChatGPT" (template, then the style lock). A project style lock, when set, is used instead of the
+studio one. Typecheck and 172 web tests pass; From video API tests 30/30; screenshots `docs/mockups/m1-*`, `m2-*`, `m3-*`,
+`fo-*.png` (static render, SAMPLE DATA). Scenes will export on this computer (Free).
 
-**Waiting on the owner:** review of the milestone 2 screenshots before milestone 3 (Characters: lock, full body, voice)
-starts and before any deploy; Keep or Move for the `_to_delete/` items reported on 2026-12-13;
+**Clean-up done (owner's go, 2026-12-13):** both `_to_delete/` folders were deleted (here in the commit "chore: remove unused
+files"; the old checkout's untracked `studio-work/_to_delete/` with `rm`), except `studio-app/docs/GPU-INFRASTRUCTURE.md`, moved
+back. The stale `handoff-AP74` ignore lines are gone; one-line comments that named deleted files now say so. Kept by the owner:
+`api/oddstudio/blender_director/`, `motion/`, the two loose MP4s, `studio-work/_archive/video1-reference/`. No branch deleted.
+Fast API suite after the clean-up: the 3 known failures on main (`test_video1_pixels`, `test_blender_director`,
+`test_episode_sets`) plus the timing-flaky `test_gpu` cap test (passes alone and in serial runs).
+
+**Waiting on the owner:** review of the `m3-*` and `fo-*` screenshots before milestone 4 (Scenes, local) and before any deploy;
+the open question whether the acting bible should be one for every project (it is per project now; the table allows both);
 the Pixabay licence link for the AtlasAudio "Inspirational" track; the first real ChatGPT answers for the From video
-fixtures; the `motion/` decision; the "Yeah." caption decision for the v6 film (stopped until then).
-Clean-up (`docs/cleanup-audit-2026-12-13.md`): groups 1, 3 (docs only), 4, 5 and 6 are in `_to_delete/` (here, and in the old
-checkout's `studio-work/_to_delete/`); nothing deleted. Kept by the owner: `api/oddstudio/blender_director/` (imported) and the
-two loose MP4s at the old checkout's top level. All five agent worktrees were removed (branches kept). Nothing in code,
-configs, Dockerfiles or tests loads from `_to_delete/`; code comments still cite `docs/GPU-INFRASTRUCTURE.md` (now in
-`_to_delete/studio-app/docs/`), and `.gitignore` / `Dockerfile.dockerignore` still name `handoff-AP74`.
+fixtures (the `sample-*` files are hand-made); the `motion/` decision; the "Yeah." caption decision for the v6 film (stopped
+until then); E-21; the security recovery before any push.
 
 **Next:** Phase 6 publishing (YouTube Private first), the OpenAI API story button (cost shown first), cutout_ai style.
 From video: a later milestone adds price-shown Generate buttons (picture and clip, through the engine layer's spend guard)

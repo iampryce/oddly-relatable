@@ -1,0 +1,38 @@
+Here are shots 1 and 2 with the acting breakdown.
+
+Shot 01 (0:00 - 0:03)
+Who speaks: Kay
+Spoken line: "Who moved my plant?"
+Audio moment: 0:00.4 sharp inhale, then the question rises on "plant"
+Starting expression: eyebrows already raised, mouth a small tight line
+Primary action: Kay turns from the window to the camera on "moved"
+Secondary action: her left hand stays on the empty sill
+Listener reaction: Rob, off screen, is silent (no reaction shown)
+Acting table:
+
+| Time | Beat | Face | Body |
+|---|---|---|---|
+| 0:00–0:01 | notices | eyes wide | turns head |
+| 0:01–0:03 | asks | brows up, mouth open on "plant" | hand stays on sill |
+
+Image prompt:
+```
+Stickman Kay stands by an empty window sill, hands on hips, medium shot, 9:16.
+```
+Video prompt:
+```
+0–3 s: Kay turns to the camera, eyebrows up. Static camera. Kay says: "Who moved my plant?"
+```
+Characters: Kay
+Set: Flat living room
+
+Shot 02 (0:03 - 0:06)
+Who speaks: Rob
+Spoken line: "It looked thirsty."
+Starting expression: half-asleep, eyelids low
+Primary action: Rob shrugs
+Listener reaction: Kay folds her arms and stares
+Image prompt: Stickman Rob on the sofa holding a watering can, close-up, 9:16.
+Video prompt: 0–3 s: Rob shrugs and lifts the can. Slow push-in. Rob says: "It looked thirsty."
+Characters: Rob, Kay
+Set: Flat living room

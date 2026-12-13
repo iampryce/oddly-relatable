@@ -383,3 +383,12 @@ video.wide { aspect-ratio: 16 / 9; } video.tall { max-height: 60vh; }
 .char-card.locked { border-color: var(--good); }
 .char-picture { width: 100%; max-height: 420px; object-fit: contain; background: var(--panel-2); border-radius: 8px; }
 @media (max-width: 760px) { .char-grid { grid-template-columns: 1fr; } }
+
+/* From video: the shot card's Acting section and the Style and rules page */
+details.acting { border-top: 1px solid var(--line); padding-top: 10px; }
+details.acting summary { cursor: pointer; }
+.char-facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 0; }
+.char-facts dt { color: var(--muted); }
+.char-facts dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.text-history { margin: 0; padding: 0; list-style: none; }
+.text-history li { border-top: 1px solid var(--line); padding: 8px 0; }
