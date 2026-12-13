@@ -148,13 +148,14 @@ Fast API suite after the clean-up: the 3 known failures on main (`test_video1_pi
 `test_episode_sets`) plus the timing-flaky `test_gpu` cap test (passes alone and in serial runs).
 
 **Production dashboard plan (2026-12-13, plan only, nothing built):** `docs/production-dashboard-plan.md`, from the owner's
-private brief (`docs/inbox/`, not committed). Maps the brief's 14 menu items onto the project menu, migrations 0030 to 0037,
-acceptance criteria per screen (Flow and Grok are manual copy and upload), milestones M4 to M10, 15 flags and 6 questions.
-No local speech-to-text model exists offline (checked; nothing downloaded), so transcripts are pasted for now. Step 2 waits
-for the owner's reply.
+private brief (`docs/inbox/`, not committed), updated with the owner's 9 decisions: pasted transcripts only; one shared,
+versioned acting bible in the Library pinned per project; exports only; a shared character and set library built now (locked
+versions never change, edits and re-pastes make drafts); contact sheets "analysis only"; two locked, versioned prompt prefixes
+used only for warnings; every picture and clip records what it was made from; Approve stores an immutable production
+snapshot; ChatGPT writes every prompt. M4 is split: M4a library and locked texts (0030, 0031), M4b traceability and snapshot
+(0032 to 0034), M4c reference pack (0035), then M5 to M10 (0036 to 0040). **Do not start M4 until the owner writes "M4 go".**
 
-**Waiting on the owner:** review of the `m3-*` and `fo-*` screenshots before milestone 4 (Scenes, local) and before any deploy;
-the open question whether the acting bible should be one for every project (it is per project now; the table allows both);
+**Waiting on the owner:** "M4 go"; review of the `m3-*` and `fo-*` screenshots before any deploy;
 the Pixabay licence link for the AtlasAudio "Inspirational" track; the first real ChatGPT answers for the From video
 fixtures (the `sample-*` files are hand-made); the `motion/` decision; the "Yeah." caption decision for the v6 film (stopped
 until then); E-21; the security recovery before any push.
