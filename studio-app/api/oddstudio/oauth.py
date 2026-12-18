@@ -158,7 +158,7 @@ button{{background:#2563eb;color:#fff;border:0;font-weight:600}}.e{{color:#b91c1
 <main><h2>Connect to the studio</h2><p><b>{client}</b> is asking to run your studio: search footage, write scripts,
 render and (after you approve a video) publish.</p><small>You will be returned to {host}. Only continue if you just
 started this connection yourself.</small>{error}
-<form method=post><input name=email type=email placeholder="Owner email" required autocomplete=username>
+<form method=post><input name=email placeholder="Username" required autocomplete=username autocapitalize=none spellcheck=false>
 <input name=password type=password placeholder="Owner password" required autocomplete=current-password>
 <button>Allow access</button></form></main>"""
 
