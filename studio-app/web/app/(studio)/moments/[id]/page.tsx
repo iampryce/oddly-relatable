@@ -27,7 +27,7 @@ export default function Moments() {
   if (!data) return <><Problem error={error} /><p className="sub">Loading…</p></>;
   const current = data.videos.find((v: any) => v.id === video) || data.videos[data.videos.length - 1];
   const shots: any[] = current?.shots ? [...current.shots].sort((a, b) => lively ? b.move - a.move : a.n - b.n) : [];
-  const play = (s: any) => { setPlaying(s); const p = player.current; if (p) { p.currentTime = s.start; p.play(); p.scrollIntoView({block: 'nearest'}); } };
+  const play = (s: any) => { setPlaying(s); const p = player.current; if (p) { p.currentTime = s.start; p.play().catch(() => {}); p.scrollIntoView({block: 'nearest'}); } };
   const tick = (n: number) => setPicked(o => o.includes(n) ? o.filter(x => x !== n) : o.length < 40 ? [...o, n] : o);
   return (
     <>
