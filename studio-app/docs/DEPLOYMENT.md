@@ -58,6 +58,15 @@ ssh <admin>@<server> "cd /srv/stickman/releases && mkdir $sha && tar -xzf oddstu
 
 The first build downloads base images and packages: Debian, Node and Python packages, and Postgres and Redis images (already present). Expect about 3 GB of disk for images and roughly 10 minutes.
 
+### Automatic deploy on merge to `main`
+
+A push to `main` runs CI; when CI passes, the `Deploy` workflow connects with a key that can only run
+`/srv/stickman/ci-deploy.sh <commit>`. That script refuses commits that are not on `main`, skips a commit whose
+`studio-app/` is already live, and otherwise runs `deploy.sh` (backup, build, health check, rollback).
+
+- The script on the server is an installed copy of `deploy/ci-deploy.sh`: copy it again after changing it.
+- To pause automatic deploys, disable the `Deploy` workflow on GitHub (Actions tab).
+
 ## 4. Backups
 
 `deploy/backup.sh`, run before every deploy (and before a restore), writes `/srv/stickman/backups/<UTC stamp>-<kind>/` (kind `nightly` or `deploy`, kept separately: see MAINTENANCE.md) with:

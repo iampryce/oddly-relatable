@@ -3,6 +3,9 @@
 # /srv/stickman/ci-deploy.sh (root-owned, mode 755) and tie the key to it in /root/.ssh/authorized_keys:
 #   command="/srv/stickman/ci-deploy.sh",no-pty,no-port-forwarding,no-X11-forwarding,no-agent-forwarding ssh-ed25519 AAAA...
 # The key can then do exactly one thing: deploy a commit that is already on origin/main.
+# One-time setup of the checkout this script reads (studio-app only, with a READ access GitHub key):
+#   git clone --filter=blob:none --sparse <repo url> /srv/stickman/repo
+#   git -C /srv/stickman/repo sparse-checkout set studio-app
 #   ssh <host> <40-hex commit sha>
 set -euo pipefail
 ROOT=${STICKMAN_ROOT:-/srv/stickman}
@@ -23,15 +26,19 @@ git -C "$REPO" merge-base --is-ancestor "$sha" origin/main || { echo "ci-deploy:
 git -C "$REPO" checkout -q --detach "$sha"
 [[ -z "$(git -C "$REPO" status --porcelain)" ]] || { echo "ci-deploy: checkout is not clean" >&2; exit 6; }
 
-tree=$(git -C "$REPO" rev-parse "$sha^{tree}")
+# Named after the studio-app folder alone, so a commit that changes nothing in the studio redeploys nothing.
+tree=$(git -C "$REPO" rev-parse "$sha:studio-app")
 current=$(readlink "$ROOT/current" 2>/dev/null | xargs -r basename || true)
 if [[ "$current" == "$tree" ]]; then echo "ci-deploy: $tree is already deployed"; exit 0; fi
 
 dir="$ROOT/releases/$tree"
 if [[ ! -d "$dir" ]]; then
-  mkdir "$dir"
-  git -C "$REPO" archive "$sha" | tar -x -C "$dir"
-  chmod -R a-w "$dir"
+  tmp="$dir.partial"    # an interrupted unpack must never be mistaken for a release
+  [[ ! -d "$tmp" ]] || { chmod -R u+w "$tmp"; rm -rf "$tmp"; }
+  mkdir "$tmp"
+  git -C "$REPO" archive "$sha" studio-app | tar -x -C "$tmp"
+  chmod -R a-w "$tmp"/*
+  mv "$tmp" "$dir"
 fi
 # deploy.sh sets the deploy-time backup retention itself (DEPLOY_KEEP_BACKUPS, default 3) and checks free space first.
 "$dir/studio-app/deploy/deploy.sh" "$tree"
