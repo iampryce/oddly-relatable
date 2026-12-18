@@ -37,6 +37,7 @@ export default function EditStory() {
       <Problem error={action.error} />
       {!script ? (
         <Empty title="No script yet">
+          {s.original && <button className="btn mr-2" onClick={() => setScript({title: s.title, scenes: [{asset_id: null, visual: '', narration: '', start: 0, end: 4, transition: 'cut'}]})}>Write the first scene</button>}
           <button className="btn mr-2" disabled={!footage.length} onClick={() => action.run('outline', async () => { await api(`/stories/${id}/script/outline`, {method: 'POST'}); await story.reload(); })}>Start a blank storyboard (free)</button>
           or ask Claude from the story page.
         </Empty>
@@ -56,13 +57,15 @@ export default function EditStory() {
             <div key={i} className="card mb-3 grid gap-4 md:grid-cols-[16rem_1fr]">
               <div>
                 {a && <video key={`${a.id}-${sc.start}-${sc.end}`} src={`${a.url}#t=${sc.start},${sc.end}`} controls preload="metadata" className="aspect-video w-full rounded-lg bg-black" />}
+                {!a && <div className="grid aspect-video place-items-center rounded-lg bg-panel2 text-sm text-muted">No visual yet</div>}
                 <p className="mt-1 text-xs text-muted">Scene {i + 1} · clip {clock(sc.end - sc.start)}</p>
               </div>
               <div className="space-y-2">
+                {s.original && <input className="input" value={sc.visual || ''} onChange={e => update(i, {visual: e.target.value})} placeholder="What is on screen" aria-label={`Visual for scene ${i + 1}`} />}
                 <textarea className="input" rows={2} value={sc.narration} onChange={e => update(i, {narration: e.target.value})} placeholder="Narration" aria-label={`Narration for scene ${i + 1}`} />
                 {sc.basis && <p className="text-xs text-muted">Based on: {sc.basis}</p>}
                 <div className="grid grid-cols-2 gap-2 lg:grid-cols-5">
-                  <label><span className="label">Footage</span><select className="input" value={sc.asset_id} onChange={e => update(i, {asset_id: Number(e.target.value), start: 0, end: 4})}>{footage.map((x: any) => <option key={x.id} value={x.id}>#{x.id} {x.title}</option>)}</select></label>
+                  <label><span className="label">{s.original ? 'Visual' : 'Footage'}</span><select className="input" value={sc.asset_id || ''} onChange={e => update(i, {asset_id: Number(e.target.value) || null, start: 0, end: 4})}>{s.original && <option value="">None yet</option>}{footage.map((x: any) => <option key={x.id} value={x.id}>#{x.id} {x.title}</option>)}</select></label>
                   <label><span className="label">From (s)</span><input className="input" type="number" min={0} step={0.5} value={sc.start} onChange={e => update(i, {start: num(e.target.value)})} /></label>
                   <label><span className="label">To (s)</span><input className="input" type="number" min={0} step={0.5} value={sc.end} onChange={e => update(i, {end: num(e.target.value)})} /></label>
                   <label><span className="label">Transition</span><select className="input" value={sc.transition} onChange={e => update(i, {transition: e.target.value})}><option value="cut">Cut</option><option value="fade">Fade</option></select></label>

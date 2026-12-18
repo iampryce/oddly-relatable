@@ -8,7 +8,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from . import assets, media, net, options, render, voice, workflow, youtube
+from . import assets, formats, media, net, options, render, voice, workflow, youtube
 from .agents import analyst
 from .config import get_settings
 from .errors import StudioError
@@ -157,12 +157,13 @@ def render_video(ctx: Ctx) -> dict:
         music = fetch(edit["music_asset_id"])[1] if edit.get("music_asset_id") else None
         credits = "\n".join(dict.fromkeys(r.attribution for r in records.values() if r.attribution))
         names = ", ".join(dict.fromkeys(r.creator for r in records.values() if r.attribution and r.creator))
+        size = formats.ASPECTS[p.aspect]
         video, seconds = render.assemble(
             scenes, work, fit=edit["fit"], original_volume=edit["original_audio_volume"], music=music,
             music_volume=edit["music_volume"], show_captions=edit["captions"], caption_words=edit["caption_words"],
             intro_text=edit.get("intro_text", brand["intro_text"]), outro_text=brand["outro_text"],
-            credit_text=f"Credit: {names}"[:90] if names and brand["show_credits"] else "", progress=lambda pct, m: ctx.say(m, pct))
-        thumb = render.thumbnail(video, min(1.0, seconds / 2), p.youtube.get("thumbnail_text") or p.script["title"], work)
+            credit_text=f"Credit: {names}"[:90] if names and brand["show_credits"] else "", size=size, progress=lambda pct, m: ctx.say(m, pct))
+        thumb = render.thumbnail(video, min(1.0, seconds / 2), p.youtube.get("thumbnail_text") or p.script["title"], work, size)
         base = f"rf/renders/{p.id}-{ctx.job.id}-{ctx.job.attempts}"
         storage().put_file(base + ".mp4", video, "video/mp4")
         storage().put_file(base + ".jpg", thumb, "image/jpeg")

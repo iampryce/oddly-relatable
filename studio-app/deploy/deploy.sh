@@ -80,6 +80,13 @@ done
 echo "deploy: $rel did not become healthy" >&2
 if [[ -n "$prev" ]]; then
   echo "deploy: rolling back to $prev" >&2
+  # An older API cannot start on a newer database version (it runs `alembic upgrade head`), so step back first,
+  # with the failed release's code: only it knows how to undo its migrations.
+  old=$(compose "$prev" run --rm --no-deps -T api alembic heads 2>/dev/null | awk 'NR==1{print $1}' || true)
+  if [[ -n "$old" ]]; then
+    compose "$rel" run --rm --no-deps -T api alembic downgrade "$old" \
+      || echo "deploy: the database could not be stepped back to $old; see docs/DEPLOYMENT.md (Rollback)" >&2
+  fi
   ln -sfn "releases/$prev" "$ROOT/current"
   compose "$prev" up -d --remove-orphans
   went_live "$prev"

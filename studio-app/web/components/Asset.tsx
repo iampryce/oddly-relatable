@@ -16,7 +16,7 @@ export default function Asset({a, reload, projectId}: {a: any; reload: () => voi
       <p className="font-medium leading-snug">#{a.id} {a.title}</p>
       <p className="mb-2 text-xs text-muted">{a.kind} · {clock(a.duration)}{a.width ? ` · ${a.width}×${a.height}` : ''}</p>
       {r && <details className="mb-2 text-sm">
-        <summary className="cursor-pointer"><Badge value={r.status} /> {r.license_name}</summary>
+        <summary className="cursor-pointer"><Badge value={r.status} /> {a.origin === 'original' ? 'Made by you' : r.license_name}</summary>
         <dl className="mt-2 space-y-1 text-xs text-muted">
           <p>Creator: {r.creator || '—'}</p>
           {r.source_url && <p><a className="link" href={r.source_url} target="_blank" rel="noreferrer">Original source ↗</a></p>}

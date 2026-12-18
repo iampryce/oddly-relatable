@@ -5,9 +5,11 @@ the owner presses; no agent tool reaches them.
 """
 from __future__ import annotations
 
+from difflib import SequenceMatcher
+
 from sqlalchemy.orm import Session
 
-from . import rights
+from . import formats, rights
 from .errors import StudioError
 from .models import (Asset, Candidate, Event, Job, Project, ProjectAsset, Publication, Render, ResearchSession,
                      RightsRecord, ScriptRevision, now)
@@ -39,6 +41,8 @@ def refresh_status(db: Session, p: Project) -> str:
         status = "published"
     elif current:
         status = "ready_to_publish" if render.approved else "awaiting_final_approval"
+    elif any(not s.get("asset_id") for s in p.script.get("scenes", [])):
+        status = "awaiting_visuals"
     elif p.script.get("scenes"):
         voiced = (p.voiceover or {}).get("script_version") == p.script_version
         status = "awaiting_script_approval" if not p.script_approved else "rendering" if voiced else "voiceover_generation"
@@ -69,9 +73,18 @@ def project(db: Session, project_id: int) -> Project:
     return p
 
 
-def create_project(db: Session, title: str, prompt: str = "") -> Project:
+def create_project(db: Session, title: str, prompt: str = "", *, content_format: str = formats.DEFAULT,
+                   channel: str = "", target_seconds: int | None = None, aspect: str = "9:16") -> Project:
     title = (title or prompt or "Untitled story").strip()[:200]
-    p = Project(title=title, prompt=prompt.strip()[:4000], status="created")
+    formats.get(content_format)
+    if aspect not in formats.ASPECTS:
+        raise StudioError("aspect ratio must be one of: " + ", ".join(formats.ASPECTS))
+    if target_seconds is not None and not 10 <= target_seconds <= 180:
+        raise StudioError("duration must be between 10 and 180 seconds")
+    p = Project(title=title, prompt=prompt.strip()[:4000], status="created", content_format=content_format,
+                channel=channel.strip()[:80], target_seconds=target_seconds, aspect=aspect)
+    if target_seconds:      # narration rarely lands exactly, so the render limit leaves some room
+        p.edit = {"max_seconds": min(180, round(target_seconds * 1.25))}
     db.add(p)
     db.flush()
     log(db, p.id, "Story created")
@@ -161,7 +174,9 @@ def approve_candidate(db: Session, candidate_id: int, user: str, *, checked_sour
 
 def save_script(db: Session, p: Project, script: dict, user: str = "") -> None:
     from .agents.writer import validate
-    p.script = validate(db, p, script)
+    checked = validate(db, p, script)
+    reject_repeat(db, p, checked)
+    p.script = checked
     p.script_version += 1
     p.script_approved = False
     db.add(ScriptRevision(project_id=p.id, version=p.script_version, script=p.script, saved_by=user))
@@ -170,9 +185,24 @@ def save_script(db: Session, p: Project, script: dict, user: str = "") -> None:
     db.commit()
 
 
+def reject_repeat(db: Session, p: Project, script: dict) -> None:
+    """A guard against mass-produced sameness: narration that is nearly identical to another video's is refused."""
+    def words(s):
+        return " ".join(x.get("narration", "") for x in s.get("scenes", [])).lower().split()
+    mine = words(script)
+    if len(mine) < 12:
+        return
+    for other in db.query(Project).filter(Project.id != p.id):
+        theirs = words(other.script or {})
+        if theirs and SequenceMatcher(None, mine, theirs, autojunk=False).ratio() > 0.85:
+            raise StudioError(f"this script is almost the same as video {other.id} ({other.title}). Write something new")
+
+
 def approve_script(db: Session, p: Project, user: str, version: int) -> None:
     if not p.script.get("scenes") or version != p.script_version:
         raise StudioError("the script changed; review the latest version")
+    if any(not s.get("asset_id") for s in p.script["scenes"]):
+        raise StudioError("add a picture or video to every scene first, so you approve what will be rendered")
     if not any(s["narration"] for s in p.script["scenes"]):
         raise StudioError("the script has no narration yet")
     p.script_approved = True

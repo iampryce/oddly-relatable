@@ -29,12 +29,16 @@ class Scene:
         return round(self.voice_seconds + PAD if self.voice else self.end - self.start, 3)
 
 
-def video_filter(fit: str, focus: float, seconds: float, fade: bool) -> str:
+def video_filter(fit: str, focus: float, seconds: float, fade: bool, size: tuple[int, int] = (W, H)) -> str:
+    width, height = size
     if fit == "crop":
-        chain = f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}:(iw-{W})*{focus:.3f}:(ih-{H})/2"
+        chain = (f"[0:v]scale={width}:{height}:force_original_aspect_ratio=increase,"
+                 f"crop={width}:{height}:(iw-{width})*{focus:.3f}:(ih-{height})/2")
     else:          # whole picture over a blurred copy of itself
-        chain = (f"[0:v]split[a][b];[a]scale={W // 4}:{H // 4}:force_original_aspect_ratio=increase,crop={W // 4}:{H // 4},"
-                 f"gblur=sigma=12,scale={W}:{H},eq=brightness=-0.08[bg];[b]scale={W}:{H}:force_original_aspect_ratio=decrease[fg];"
+        small = f"{width // 4}:{height // 4}"
+        chain = (f"[0:v]split[a][b];[a]scale={small}:force_original_aspect_ratio=increase,crop={small},"
+                 f"gblur=sigma=12,scale={width}:{height},eq=brightness=-0.08[bg];"
+                 f"[b]scale={width}:{height}:force_original_aspect_ratio=decrease[fg];"
                  "[bg][fg]overlay=(W-w)/2:(H-h)/2")
     # tpad holds the last frame when the narration outlasts the clip
     chain += f",setsar=1,fps={FPS},tpad=stop_mode=clone:stop_duration={seconds:.3f},trim=duration={seconds:.3f}"
@@ -43,10 +47,10 @@ def video_filter(fit: str, focus: float, seconds: float, fade: bool) -> str:
     return chain + ",format=yuv420p[v]"
 
 
-def render_scene(scene: Scene, dst: Path, fit: str, original_volume: float) -> None:
+def render_scene(scene: Scene, dst: Path, fit: str, original_volume: float, size: tuple[int, int] = (W, H)) -> None:
     secs = scene.seconds
     args = ["-ss", f"{scene.start:.3f}", "-t", f"{scene.end - scene.start:.3f}", *media.SAFE, "-i", str(scene.source)]
-    graph = [video_filter(fit, scene.focus, secs, scene.transition == "fade")]
+    graph = [video_filter(fit, scene.focus, secs, scene.transition == "fade", size)]
     mix = []
     args += ["-f", "lavfi", "-t", f"{secs:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
     graph.append("[1:a]anull[silence]")
@@ -68,16 +72,17 @@ def render_scene(scene: Scene, dst: Path, fit: str, original_volume: float) -> N
 
 def assemble(scenes: list[Scene], work: Path, *, fit: str, original_volume: float, music: Path | None = None,
              music_volume: float = 0.18, show_captions: bool = True, caption_words: int = 3, intro_text: str = "",
-             outro_text: str = "", credit_text: str = "", progress=lambda pct, msg: None) -> tuple[Path, float]:
+             outro_text: str = "", credit_text: str = "", size: tuple[int, int] = (W, H),
+             progress=lambda pct, msg: None) -> tuple[Path, float]:
     parts = []
     for i, scene in enumerate(scenes):
         progress(5 + int(65 * i / len(scenes)), f"Scene {i + 1} of {len(scenes)}")
         dst = work / f"scene{i:02d}.mp4"
-        render_scene(scene, dst, fit, original_volume)
+        render_scene(scene, dst, fit, original_volume, size)
         parts.append(dst)
     if outro_text:
         dst = work / "outro.mp4"
-        media.ffmpeg("-f", "lavfi", "-i", f"color=c=0x0d1117:s={W}x{H}:r={FPS}:d={OUTRO}", "-f", "lavfi", "-i",
+        media.ffmpeg("-f", "lavfi", "-i", f"color=c=0x0d1117:s={size[0]}x{size[1]}:r={FPS}:d={OUTRO}", "-f", "lavfi", "-i",
                      "anullsrc=r=48000:cl=stereo", "-t", str(OUTRO), "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
                      "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000", "-b:a", "192k", str(dst))
         parts.append(dst)
@@ -85,7 +90,7 @@ def assemble(scenes: list[Scene], work: Path, *, fit: str, original_volume: floa
     media.ffmpeg("-f", "concat", "-safe", "0", "-i", "list.txt", "-c", "copy", "joined.mp4", cwd=work)
     total = media.probe(work / "joined.mp4")["duration"]
 
-    text = captions.header()
+    text = captions.header(*size)
     t = 0.0
     for scene in scenes:
         if show_captions and scene.words:
@@ -114,9 +119,9 @@ def assemble(scenes: list[Scene], work: Path, *, fit: str, original_volume: floa
     return work / "final.mp4", total
 
 
-def thumbnail(video: Path, at: float, title: str, work: Path) -> Path:
-    media.frame(video, at, work / "frame.jpg", W)
-    text = captions.header() + captions.event(0, 10, "Title", captions.clean(title).upper())
+def thumbnail(video: Path, at: float, title: str, work: Path, size: tuple[int, int] = (W, H)) -> Path:
+    media.frame(video, at, work / "frame.jpg", size[0])
+    text = captions.header(*size) + captions.event(0, 10, "Title", captions.clean(title).upper())
     (work / "thumb.ass").write_text(text, encoding="utf-8")
     media.ffmpeg("-i", "frame.jpg", "-vf", "ass=thumb.ass", "-frames:v", "1", "-q:v", "3", "thumb.jpg", cwd=work)
     return work / "thumb.jpg"

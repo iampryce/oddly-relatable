@@ -32,7 +32,7 @@ register_permission acquire_footage list_media_assets get_asset_details create_s
 update_script get_story_project generate_voiceover preview_voiceover create_video_project assemble_short render_video
 get_render_status get_render_result generate_youtube_metadata prepare_youtube_upload publish_to_youtube
 get_youtube_publish_status get_job_status cancel_job get_production_history get_video_frames record_video_observations
-approve_script""".split()
+approve_script list_formats""".split()
 
 
 class McpServer(StudioTest):
@@ -201,6 +201,33 @@ class McpServer(StudioTest):
         for word in ("shell", "exec", "delete", "secret", "setting", "confirm_permission", "approve_render", "upload_file"):
             self.assertFalse([n for n in tools if word in n], word)
         self.assertTrue(tools["publish_to_youtube"].annotations.destructive_hint)
+
+    def test_claude_can_plan_every_format(self):
+        token = self.sign_in()[1]["access_token"]
+
+        async def go(client):
+            async def call(name, **args):
+                r = await client.call_tool(name, args)
+                self.assertFalse(r.is_error, f"{name}: {r.content}")
+                return r.structured_content
+
+            listed = await call("list_formats")
+            keys = [f["content_format"] for f in listed["formats"]]
+            self.assertEqual(len(keys), 6)
+            for key in keys:
+                made = await call("create_story", title=f"A {key} idea", content_format=key, channel="Kids Animation")
+                sid = made["story_id"]
+                self.assertEqual(made["content_format"], key)
+                if key == "documentary":       # no storyboard without real footage
+                    r = await client.call_tool("generate_narration_script", {"story_id": sid})
+                    self.assertTrue(r.is_error)
+                    continue
+                await call("generate_narration_script", story_id=sid)
+                saved = await call("update_script", story_id=sid, title=key, scenes=[
+                    {"visual": f"an opening shot for {key}", "narration": f"This is the {key} one."}])
+                self.assertEqual(saved["state"], "awaiting_visuals")
+
+        self.session(token, go)
 
     def test_a_production_from_claude(self):
         self.token = self.sign_in()[1]["access_token"]

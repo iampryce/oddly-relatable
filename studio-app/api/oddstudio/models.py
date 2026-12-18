@@ -33,6 +33,10 @@ class Project(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     title: Mapped[str] = mapped_column(String(200))
     prompt: Mapped[str] = mapped_column(Text, default="")
+    content_format: Mapped[str] = mapped_column(String(32), default="documentary", server_default="documentary")
+    channel: Mapped[str] = mapped_column(String(80), default="", server_default="")      # where it is going
+    target_seconds: Mapped[int | None] = mapped_column(Integer)
+    aspect: Mapped[str] = mapped_column(String(8), default="9:16", server_default="9:16")
     status: Mapped[str] = mapped_column(String(32), default="created")   # workflow.refresh_status derives it
     error: Mapped[str] = mapped_column(Text, default="")
     research: Mapped[dict] = mapped_column(JSON, default=dict)     # queries used, provider notes
