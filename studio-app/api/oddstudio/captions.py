@@ -16,14 +16,14 @@ def clean(text: str) -> str:
     return text.replace("\\", "/").replace("{", "(").replace("}", ")").replace("\n", " ")
 
 
-def header() -> str:
+def header(width: int = W, height: int = H) -> str:
     style = "Style: {name},DejaVu Sans,{size},&H00FFFFFF,&H00FFFFFF,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,{outline},2,{align},70,70,{mv},1"
-    styles = [style.format(name="Caption", size=82, outline=7, align=2, mv=520),
-              style.format(name="Title", size=78, outline=7, align=8, mv=230),
+    styles = [style.format(name="Caption", size=82, outline=7, align=2, mv=round(520 * height / H)),
+              style.format(name="Title", size=78, outline=7, align=8, mv=round(230 * height / H)),
               style.format(name="Outro", size=96, outline=8, align=5, mv=0),
               style.format(name="Credit", size=28, outline=2, align=1, mv=60)]
     return ("[Script Info]\nScriptType: v4.00+\nWrapStyle: 0\nScaledBorderAndShadow: yes\n"
-            f"PlayResX: {W}\nPlayResY: {H}\n\n[V4+ Styles]\n"
+            f"PlayResX: {width}\nPlayResY: {height}\n\n[V4+ Styles]\n"
             "Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,"
             "StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\n"
             + "\n".join(styles) + "\n\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n")

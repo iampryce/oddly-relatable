@@ -11,7 +11,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from . import assets, options, providers, rights, secrets_store, usage, voice, workflow, youtube
+from . import assets, formats, options, providers, rights, secrets_store, usage, voice, workflow, youtube
 from .agents import publisher, research, writer
 from .auth import current_user
 from .config import get_settings
@@ -50,6 +50,7 @@ def asset_json(db: Session, a: Asset) -> dict:
     r = workflow.current_rights(db, a.id)
     return {**row(a, "id", "kind", "title", "duration", "width", "height", "has_audio", "size_bytes", "sha256", "created_at", "analysis"),
             "url": url(a.storage_key), "thumbnail": url(a.thumbnail_key),
+            "origin": "original" if r and r.status == "own" else "sourced",
             "rights": row(r, "status", "provider", "source_url", "creator", "license_name", "license_url", "commercial_use",
                           "modification", "share_alike", "attribution", "restrictions", "evidence", "confirmed_by",
                           "created_at") if r else None}
@@ -65,7 +66,10 @@ def project_json(db: Session, p: Project) -> dict:
     thumb = db.query(Asset.thumbnail_key).join(ProjectAsset, ProjectAsset.asset_id == Asset.id) \
         .filter(ProjectAsset.project_id == p.id, Asset.thumbnail_key != "").first()
     render = workflow.latest_render(db, p)
-    return {**row(p, "id", "title", "prompt", "status", "error", "script_approved", "script_version", "created_at", "updated_at"),
+    fmt = formats.get(p.content_format)
+    return {**row(p, "id", "title", "prompt", "status", "error", "script_approved", "script_version", "created_at", "updated_at",
+                  "content_format", "channel", "target_seconds", "aspect"),
+            "format_name": fmt["name"], "original": fmt["kind"] == "original",
             "thumbnail": url(render.thumbnail_key if render else (thumb[0] if thumb else ""))}
 
 
@@ -96,16 +100,29 @@ def stories(db: Session = Depends(get_db)):
     return [project_json(db, p) for p in db.query(Project).order_by(Project.updated_at.desc())]
 
 
+@router.get("/formats")
+def content_formats(db: Session = Depends(get_db)):
+    used = [c for (c,) in db.query(Project.channel).distinct() if c]
+    return {"formats": [{"key": k, **{f: v[f] for f in ("name", "about", "kind")}} for k, v in formats.FORMATS.items()],
+            "aspects": list(formats.ASPECTS), "channels": sorted({*used, "Kids Animation", "Action Animation"})}
+
+
 class NewStory(BaseModel):
     title: str = ""
     prompt: str = ""
+    content_format: str = formats.DEFAULT
+    channel: str = ""
+    target_seconds: int | None = None
+    aspect: str = "9:16"
 
 
 @router.post("/stories")
 def new_story(body: NewStory, db: Session = Depends(get_db)):
     if not (body.title.strip() or body.prompt.strip()):
         raise StudioError("describe the story first")
-    return project_json(db, workflow.create_project(db, body.title, body.prompt))
+    return project_json(db, workflow.create_project(
+        db, body.title, body.prompt, content_format=body.content_format, channel=body.channel,
+        target_seconds=body.target_seconds, aspect=body.aspect))
 
 
 @router.get("/stories/{pid}")

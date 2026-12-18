@@ -12,11 +12,20 @@ from .errors import StudioError
 from .models import Asset, RightsRecord
 from .storage import sha256_file, storage
 
+STILLS = ("png_pipe", "jpeg_pipe", "webp_pipe", "image2")
+STILL_SECONDS = 15
 FORMATS = ("mov,mp4", "matroska", "webm", "ogg", "avi", "mp3", "wav", "flac", "aac")
 
 
 def store(db: Session, path: Path, *, kind: str, title: str, record: RightsRecord, metadata: dict) -> Asset:
     info = media.probe(path)
+    if kind == "footage" and any(f in info["format"] for f in STILLS):      # a picture becomes a still clip
+        with tempfile.TemporaryDirectory() as tmp:
+            clip = Path(tmp) / "still.mp4"
+            media.ffmpeg("-loop", "1", "-framerate", "30", *media.SAFE, "-i", str(path), "-t", str(STILL_SECONDS), "-vf",
+                         "scale=trunc(min(iw\\,1920)/2)*2:-2,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast",
+                         "-crf", "18", str(clip))
+            return store(db, clip, kind=kind, title=title, record=record, metadata={**metadata, "still": True})
     if not any(f in info["format"] for f in FORMATS):
         raise StudioError(f"unsupported file type ({info['format'] or 'unknown'})")
     if kind == "footage" and not (info["has_video"] and info["duration"]):

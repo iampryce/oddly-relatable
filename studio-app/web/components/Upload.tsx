@@ -17,9 +17,9 @@ export default function Upload({candidate, projectId, onDone}: {candidate?: any;
   if (!open) return <button className="btn" onClick={() => setOpen(true)}>Import a file</button>;
   return (
     <div className="space-y-3 rounded-xl border border-line p-3 text-left">
-      <input type="file" accept="video/*,audio/*" onChange={e => { const x = e.target.files?.[0] || null; setFile(x); if (x && !f.title) setF({...f, title: x.name}); }} />
+      <input type="file" accept="video/*,audio/*,image/png,image/jpeg,image/webp" onChange={e => { const x = e.target.files?.[0] || null; setFile(x); if (x && !f.title) setF({...f, title: x.name}); }} />
       {field('title', 'Title')}
-      {!candidate && <label className="block"><span className="label">Type</span><select className="input" value={f.kind} onChange={set('kind')}><option value="footage">Footage</option><option value="music">Music</option><option value="sfx">Sound effect</option></select></label>}
+      {!candidate && <label className="block"><span className="label">Type</span><select className="input" value={f.kind} onChange={set('kind')}><option value="footage">Picture or video</option><option value="music">Music</option><option value="sfx">Sound effect</option></select></label>}
       <label className="block"><span className="label">Why you may use it</span><select className="input" value={f.basis} onChange={set('basis')}>
         <option value="own">I made it</option><option value="permission">The creator gave written permission</option><option value="licensed">It has an open licence</option></select></label>
       {f.basis !== 'own' && <>{field('creator', 'Creator')}{field('source_url', 'Original link')}</>}

@@ -50,6 +50,17 @@ Test prompts, in order:
 
 Then approve the video in the dashboard (Video Editor) before asking Claude to publish.
 
+## Content formats
+
+Each project has a `content_format` (`comedy`, `storytelling`, `action`, `education`, `facts`, `documentary`), a
+destination `channel`, a length and a shape (9:16, 16:9, 1:1). Projects made before formats existed are documentaries.
+
+- **Documentary** uses footage search, rights checks and acquisition.
+- **The other five** plan a storyboard, then use pictures or clips the owner imports (a picture becomes a 15 s still
+  clip). No footage research. The script cannot be approved until every scene has a visual.
+- The studio **does not generate** pictures, video, music or sound effects.
+- A channel is a label. Uploads go to the single connected YouTube account.
+
 ## What Claude cannot do
 
 - Run commands, read server files, delete anything, or change settings or keys: there is no tool for it.
