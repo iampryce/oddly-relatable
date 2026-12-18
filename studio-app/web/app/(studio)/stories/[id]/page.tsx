@@ -67,7 +67,7 @@ export default function Story() {
   const scenes = s.script.scenes || [];
   const render = s.render;
   // The last search first, in its own order; older results after it.
-  const latest: number[] = s.research.latest || [];
+  const latest: number[] = s.search.latest || [];
   const place = (c: any) => latest.includes(c.id) ? latest.indexOf(c.id) : latest.length;
   const ordered = [...s.candidates].sort((a: any, b: any) => place(a) - place(b));
   const candidates = all ? ordered : ordered.slice(0, 6);
@@ -83,9 +83,9 @@ export default function Story() {
       await api(`/stories/${id}/search-more`, {body: {scene}});
       if (scene === null) setAll(true); else setOpened(o => o.includes(scene) ? o : [...o, scene]);
     })}>{action.busy === `more${scene}` ? 'Asking the sources…' : 'Find more'}</button>;
-  const sources = !!s.research.report && (
+  const sources = !!s.search.report.length && (
     <ul className="card mb-3 grid gap-1 text-sm sm:grid-cols-2" aria-label="Sources searched">
-      {s.research.report.map((r: any) => <li key={r.key}><span className="font-medium">{r.name}</span> <span className="text-muted">({r.kind})</span>: {
+      {s.search.report.map((r: any) => <li key={r.key}><span className="font-medium">{r.name}</span> <span className="text-muted">({r.kind})</span>: {
         r.status === 'searched' ? `${r.results} result(s)` : r.status === 'not_asked' ? 'not asked'
           : <span className="text-bad">{r.status === 'not_set_up' ? 'not searched. ' : r.status === 'failed' ? 'failed. ' : `${r.results} result(s), then failed. `}{r.detail}</span>}</li>)}
     </ul>
@@ -144,7 +144,7 @@ export default function Story() {
         {sceneSearch}
         {!s.scene_plan.length && s.candidates.length > 6 && <button className="btn mb-3" onClick={() => setAll(!all)}>{all ? 'Show top 6' : `Show all ${s.candidates.length}`}</button>}
         {!s.scene_plan.length && !!s.candidates.length && <Candidates items={candidates} reload={reload} />}
-        {!s.scene_plan.length && !!s.research.latest && <div className="mb-3">{findMore(null)}</div>}
+        {!s.scene_plan.length && !!s.search.latest && <div className="mb-3">{findMore(null)}</div>}
         <div className="mb-3"><Upload projectId={Number(id)} onDone={reload} /></div>
         <div className="grid-cards">{footage.map((a: any) => <Asset key={a.id} a={a} reload={reload} projectId={Number(id)} />)}</div>
       </Step>
@@ -152,13 +152,13 @@ export default function Story() {
       </> : <>
       <Step n={1} title="Find footage" current={current} done={!!footage.length}>
         <Search busy={action.busy === 'search'} initial="" onSearch={(queries, providers) => post('search', '/search', {queries, providers})} />
-        {!!s.research.errors && Object.entries(s.research.errors as Record<string, string>).map(([k, v]) => <p key={k} className="sub text-bad">{k}: {v}</p>)}
+        {Object.entries(s.search.errors as Record<string, string>).map(([k, v]) => <p key={k} className="sub text-bad">{k}: {v}</p>)}
         {!!s.candidates.length && !s.scene_plan.length && <div className="mb-3 flex gap-2">
           {s.candidates.length > 6 && <button className="btn" onClick={() => setAll(!all)}>{all ? 'Show top 6' : `Show all ${s.candidates.length}`}</button>}
         </div>}
         {sceneSearch}
         {!s.scene_plan.length && <Candidates items={candidates} reload={reload} />}
-        {!s.scene_plan.length && !!s.research.latest && <div className="mt-3">{findMore(null)}</div>}
+        {!s.scene_plan.length && !!s.search.latest && <div className="mt-3">{findMore(null)}</div>}
       </Step>
 
       <Step n={2} title={original ? 'Visuals' : 'Your clips'} current={current} done={!!footage.length && current > 2}>

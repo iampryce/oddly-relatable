@@ -159,6 +159,15 @@ class MoreResults(StudioTest):
                 research.more(self.db, p, scene=1)
 
 
+class OnThePage(StudioTest):
+    def test_the_story_page_is_told_what_each_source_did(self):
+        p = workflow.create_project(self.db, "page")
+        with mock.patch.object(providers.ALL["wikimedia"], "search", return_value=[hit(1, "Flood", duration=9)]):
+            research.search(self.db, p, ["flood water"], only=["wikimedia"])
+        search = self.client().get(f"/api/stories/{p.id}").json()["search"]
+        self.assertEqual((len(search["latest"]), {r["key"]: r["status"] for r in search["report"]}["wikimedia"]), (1, "searched"))
+
+
 class Duplicates(StudioTest):
     def test_another_size_of_the_same_video_is_one_clip(self):
         self.assertEqual(discovery.same_clip("Food Safety Officer (720p) (987616).webm", 60),
