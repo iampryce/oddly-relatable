@@ -29,7 +29,7 @@ class Settings:
     # Owner's temporary choice (2026-11-17): AUTH_DISABLED=true serves every route without sign-in (anyone with the URL
     # acts as the owner). Set it back to false and restart to require sign-in again.
     auth_disabled: bool = field(default_factory=lambda: _env("AUTH_DISABLED", "false").lower() == "true")
-    session_hours: int = field(default_factory=lambda: int(_env("SESSION_HOURS", "12")))
+    session_hours: int = field(default_factory=lambda: int(_env("SESSION_HOURS", "720")))
     cookie_secure: bool = field(default_factory=lambda: _env("COOKIE_SECURE", "true").lower() != "false")
     # Where the worker keeps working files (engine projects, renders, generated art) before upload to storage.
     work_dir: Path = field(default_factory=lambda: Path(_env("ODD_WORK_DIR", str(API_ROOT / "studio-data"))))

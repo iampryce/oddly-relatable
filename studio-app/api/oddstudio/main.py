@@ -56,7 +56,7 @@ def login(body: Login, request: Request, response: Response):
     if body.email.strip().lower() != s.owner_email or not verify_password(body.password, s.owner_password_hash):
         record_failure(client)
         raise HTTPException(401, "Wrong email or password")
-    response.set_cookie(COOKIE, make_token(s.owner_email), httponly=True, samesite="strict", secure=s.cookie_secure,
+    response.set_cookie(COOKIE, make_token(s.owner_email), httponly=True, samesite="lax", secure=s.cookie_secure,
                         max_age=s.session_hours * 3600, path="/")
     return {"email": s.owner_email}
 
