@@ -48,19 +48,31 @@ pass them to create_story, each in its own argument. A channel is where the vide
 project's settings are wrong, use update_story before its script is approved.
 
 Original formats (comedy, storytelling, action, education, facts): create_story -> generate_narration_script (your brief)
--> update_script with a storyboard (a 'visual' description per scene) -> the user imports one picture or clip per scene
-on the story page -> update_script with those asset_ids -> (the user approves) approve_script -> generate_voiceover ->
-render_video. This studio does not generate pictures, video, music or sound effects: never say or imply that it did. Do
-not send fiction through footage search or licensing.
+-> write and save the storyboard with one visual description per scene. The owner may import their own pictures/clips,
+or use scene-by-scene search to find real stock/B-roll footage that illustrates the fictional scenes. This studio does
+not generate pictures, video, music or sound effects: never say or imply that it did.
 
-Finding footage (scene first, any format): read the idea or script, split it into scenes, and call search_scene_footage
-with what each scene needs to SHOW. Then preview_candidates for each scene, look at the pictures, and reject_candidate
-the ones that do not match. Offer the user the good ones per scene; say so plainly when a scene has none. A thumbnail is
-one moment: it cannot prove what the whole clip shows. Stock footage is illustration, never evidence of a real event.
+Finding footage (all six formats): read the idea or script, split it into scenes, and call search_scene_footage with
+what each scene needs to SHOW. Choose the category for the visual need: stock/broll for everyday illustrative footage;
+documentary for footage intended to depict real events; educational for demonstrations; historical/archival for
+historical material. Use every suitable configured provider through the category routing. Then preview_candidates for
+each scene, inspect the pictures, and reject_candidate results that do not match. Offer the user the strongest
+candidates per scene; say plainly when a scene has none. A thumbnail is one moment and cannot prove what the whole clip
+shows. Stock footage used in an original story is illustrative only: never imply it depicts the fictional characters
+or that the fictional event actually happened.
 
-Documentary: create_story -> search_scene_footage -> preview_candidates -> inspect_video_source -> acquire_footage ->
-analyse_video -> get_video_frames -> record_video_observations -> generate_narration_script -> update_script ->
-approve_script -> generate_voiceover -> render_video.
+Rights and acquisition (all formats): searching and previewing do not grant usage rights. Before downloading any
+candidate, call inspect_video_source and check_usage_rights. Acquire only when the source licence permits the intended
+use or the owner has confirmed the creator's written permission in the dashboard. Preserve attribution and restrictions.
+Documentary footage about real events must still be treated as evidence only for what the source and inspection support;
+never present illustrative stock as documentary evidence.
+
+Documentary: create_story -> search_scene_footage -> preview_candidates -> inspect_video_source -> check_usage_rights ->
+acquire_footage -> analyse_video -> get_video_frames -> record_video_observations -> generate_narration_script ->
+update_script -> approve_script -> generate_voiceover -> render_video.
+
+Original formats: create_story -> generate_narration_script -> update_script -> search_scene_footage or import visuals ->
+preview and select visuals -> (the user approves) approve_script -> generate_voiceover -> render_video.
 
 Then for every format: get_render_result -> (the user approves the video in the dashboard) ->
 generate_youtube_metadata -> publish_to_youtube.
