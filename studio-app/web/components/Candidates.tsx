@@ -3,6 +3,7 @@ import {useState} from 'react';
 import {api} from '@/lib/api';
 import {useAction} from '@/lib/hooks';
 import {clock} from '@/lib/format';
+import Brand, {brandName} from './Brand';
 import {Badge, Empty, Problem, Thumb} from './ui';
 import Upload from './Upload';
 
@@ -22,12 +23,22 @@ function Card({c, reload}: {c: any; reload: () => void}) {
       {open && c.preview_url
         ? <video src={c.preview_url} poster={c.thumbnail_url} controls autoPlay className="mb-3 aspect-video w-full rounded-lg bg-black" />
         : <button className="mb-3 block w-full cursor-pointer" onClick={() => setOpen(true)} disabled={!c.preview_url} aria-label="Preview"><Thumb src={c.thumbnail_url} className="aspect-video" /></button>}
-      <p className="font-medium leading-snug">{c.title}</p>
-      <p className="mb-2 text-xs text-muted">{c.provider.replace('_', ' ')} · {c.creator || 'creator not named'} · {clock(c.duration)}{c.height ? ` · ${c.height}p` : ''} · score {c.score}</p>
-      <div className="mb-2 flex flex-wrap gap-1"><Badge value={c.rights.status} /><Badge value="muted" label={c.rights.license} />{c.status !== 'found' && <Badge value={c.status} />}</div>
-      <p className="mb-2 text-sm text-muted">{c.reason}</p>
-      {[...c.rights.restrictions, ...c.rights.warnings].map((w: string) => <p key={w} className="text-xs text-accent/80">• {w}</p>)}
-      <p className="my-2 text-sm"><a className="link" href={c.source_url} target="_blank" rel="noreferrer">Open source page ↗</a></p>
+      <p className="font-semibold leading-snug">{c.title.replace(/\.(webm|ogv|mp4|mov)$/i, '')}</p>
+      <p className="mb-3 mt-1 flex items-center gap-2 text-sm text-muted"><Brand name={c.provider} size={16} />{brandName(c.provider)} · {clock(c.duration)}{c.height ? ` · ${c.height >= 720 ? 'HD' : 'low quality'}` : ''}</p>
+      <div className="mb-3 flex flex-wrap items-center gap-1.5">
+        {permitted ? <Badge value="permission" label="Permission confirmed" />
+          : allowed ? <Badge value="allowed" label="Free to use" />
+          : c.rights.status === 'prohibited' ? <Badge value="prohibited" label="Cannot be used" />
+          : <Badge value="permission_required" label="Ask the creator first" />}
+        <span className="text-sm text-muted">{c.rights.license}</span>
+      </div>
+      <p className="mb-2 line-clamp-1 text-sm text-muted">By {c.creator || 'an unnamed creator'}</p>
+      <details className="mb-2 text-sm">
+        <summary className="cursor-pointer font-medium text-muted">Why this result, and what to check</summary>
+        <p className="mt-2 text-muted">{c.reason}</p>
+        <ul className="mt-2 list-disc space-y-1 pl-5 text-muted">{[...c.rights.restrictions, ...c.rights.warnings].map((w: string) => <li key={w}>{w}</li>)}</ul>
+      </details>
+      <p className="mb-3 text-sm"><a className="link" href={c.source_url} target="_blank" rel="noreferrer">Open the original page ↗</a></p>
       <Problem error={action.error} />
       {c.status === 'found' && (
         <div className="space-y-2 border-t border-line pt-3">
@@ -44,14 +55,14 @@ function Card({c, reload}: {c: any; reload: () => void}) {
           </div>}
           {c.downloads && usable && <>
             <label className="flex gap-2 text-xs"><input type="checkbox" checked={checked} onChange={e => setChecked(e.target.checked)} />
-              I opened the source page. {allowed ? 'The uploader appears to hold the rights to license this.' : 'The creator has given me this permission.'}</label>
+              I checked the original page. {allowed ? 'The uploader seems to own this video.' : 'The creator has given me permission.'}</label>
             <button className="btn btn-primary w-full" disabled={!checked || !!action.busy}
-              onClick={() => action.run('approve', () => api(`/candidates/${c.id}/approve`, {body: {checked_source: checked}}))}>Approve and download</button>
+              onClick={() => action.run('approve', () => api(`/candidates/${c.id}/approve`, {body: {checked_source: checked}}))}>Use this clip</button>
           </>}
           {!c.downloads && <><p className="text-xs text-muted">This source does not allow downloading. Ask the creator for the file, then import it here.</p><Upload candidate={c} onDone={reload} /></>}
           <div className="flex gap-2">
-            {(!allowed || !c.downloads) && <button className="btn" onClick={() => action.run('ask', async () => setRequest((await api(`/candidates/${c.id}/permission-request`)).text))}>Draft permission request</button>}
-            <button className="btn btn-danger" onClick={() => action.run('reject', () => api(`/candidates/${c.id}/reject`, {method: 'POST'}))}>Reject</button>
+            {(!allowed || !c.downloads) && <button className="btn" onClick={() => action.run('ask', async () => setRequest((await api(`/candidates/${c.id}/permission-request`)).text))}>Write a message asking permission</button>}
+            <button className="btn btn-danger" onClick={() => action.run('reject', () => api(`/candidates/${c.id}/reject`, {method: 'POST'}))}>Not this one</button>
           </div>
           {request && <textarea className="input" rows={8} readOnly value={request} onFocus={e => e.target.select()} />}
         </div>
@@ -62,5 +73,10 @@ function Card({c, reload}: {c: any; reload: () => void}) {
 
 export default function Candidates({items, reload}: {items: any[]; reload: () => void}) {
   if (!items.length) return <Empty title="No candidates yet">Search above. If nothing fits, try other words, add a source in Settings, or import a creator&apos;s file.</Empty>;
-  return <div className="grid-cards">{items.map(c => <Card key={c.id} c={c} reload={reload} />)}</div>;
+  return (
+    <>
+      <p className="sub mb-3">Before using a clip, open its original page: licence labels are set by uploaders, and they do not cover the privacy of people shown.</p>
+      <div className="grid-cards items-start">{items.map(c => <Card key={c.id} c={c} reload={reload} />)}</div>
+    </>
+  );
 }

@@ -8,7 +8,7 @@ export default function Published() {
   const {data, error} = useData<any[]>('/published', 5000);
   return (
     <>
-      <Header title="Published Videos" sub="Upload history." />
+      <Header title="Published" sub="Upload history." />
       <Problem error={error} />
       {data && !data.length && <Empty title="Nothing published yet">Approve a finished video, then publish it from its story page.</Empty>}
       <div className="grid-cards">

@@ -4,6 +4,7 @@ import {api} from '@/lib/api';
 import {useAction, useData} from '@/lib/hooks';
 import {when} from '@/lib/format';
 import {Badge, Header, Problem} from '@/components/ui';
+import Brand from '@/components/Brand';
 
 const KEYS = [['elevenlabs_api_key', 'ElevenLabs', 'Premium voices. Paid.'],
   ['pexels_api_key', 'Pexels', 'Stock footage. Free key.'], ['pixabay_api_key', 'Pixabay', 'Stock footage. Free key.'],
@@ -44,7 +45,7 @@ export default function Settings() {
         <p className="sub">Keys are stored encrypted and never shown again.</p>
         {KEYS.map(([k, label, note]) => (
           <div key={k} className="grid items-center gap-2 sm:grid-cols-[16rem_8rem_1fr]">
-            <span className="text-sm">{label}<span className="block text-xs text-muted">{note}</span></span>
+            <span className="flex items-center gap-3 text-sm"><Brand name={k.split('_')[0]} size={20} /><span className="font-medium">{label}<span className="block text-xs font-normal text-muted">{note}</span></span></span>
             <span><Badge value={data.secrets[k].set ? 'done' : 'awaiting'} label={data.secrets[k].set ? 'key saved' : 'awaiting key'} /></span>
             <input className="input" type="password" autoComplete="off" placeholder={data.secrets[k].set ? 'Enter a new key to replace' : 'Paste key'} value={keys[k] || ''} onChange={e => setKeys({...keys, [k]: e.target.value})} aria-label={label} />
           </div>

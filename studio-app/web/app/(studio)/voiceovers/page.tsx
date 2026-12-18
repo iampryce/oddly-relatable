@@ -15,7 +15,7 @@ export default function Voiceovers() {
   const action = useAction();
   return (
     <>
-      <Header title="Voiceovers" sub="Pick and preview the narrator. Each story's audio is made on its story page." />
+      <Header title="Voices" sub="Pick and preview the narrator. Each story's audio is made on its story page." />
       <Problem error={action.error || voices.error || voices.data?.error} />
       {voices.data && (
         <div className="card mb-6 space-y-3">

@@ -13,7 +13,7 @@ export function Header({title, sub, children}: {title: string; sub?: string; chi
   return (
     <header className="mb-6 flex flex-wrap items-end justify-between gap-3">
       <div><h1 className="h1">{title}</h1>{sub && <p className="sub mt-1">{sub}</p>}</div>
-      <div className="flex flex-wrap gap-2">{children}</div>
+      <div className="flex flex-wrap items-center gap-2">{children}</div>
     </header>
   );
 }

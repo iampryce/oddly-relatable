@@ -1,10 +1,50 @@
 export const STATUS: Record<string, string> = {
-  created: 'Created', researching: 'Researching', candidates_available: 'Candidates available',
-  awaiting_footage_approval: 'Awaiting footage approval', rights_verification: 'Rights verification',
-  acquiring_footage: 'Acquiring footage', analysing_footage: 'Analysing footage', script_generation: 'Ready for script',
-  awaiting_script_approval: 'Awaiting script approval', voiceover_generation: 'Voiceover', rendering: 'Rendering',
-  awaiting_final_approval: 'Awaiting final approval', ready_to_publish: 'Ready to publish', published: 'Published',
-  failed: 'Failed', cancelled: 'Cancelled',
+  created: 'Just started', researching: 'Looking for footage', candidates_available: 'Results to check',
+  awaiting_footage_approval: 'Pick your footage', rights_verification: 'Confirm permission',
+  acquiring_footage: 'Downloading', analysing_footage: 'Studying the clip', script_generation: 'Ready for a script',
+  awaiting_script_approval: 'Approve the script', voiceover_generation: 'Ready for voiceover', rendering: 'Making the video',
+  awaiting_final_approval: 'Approve the video', ready_to_publish: 'Ready to publish', published: 'Published',
+  failed: 'Something went wrong', cancelled: 'Cancelled',
+};
+
+/** What to do next, in plain words. */
+export const NEXT: Record<string, string> = {
+  created: 'Search for real footage that fits your story.',
+  researching: 'No results yet. Try different words, or import a file you may use.',
+  candidates_available: 'Look through the results. Some need the creator\'s permission first.',
+  awaiting_footage_approval: 'Watch the results and approve the clip you want.',
+  rights_verification: 'Check the recorded permission and confirm it is true.',
+  acquiring_footage: 'The clip is downloading. This page updates by itself.',
+  analysing_footage: 'The clip is being studied. This page updates by itself.',
+  script_generation: 'Ask Claude to write the narration, or write it yourself.',
+  awaiting_script_approval: 'Read the script and approve it.',
+  voiceover_generation: 'Make the voiceover.',
+  rendering: 'Make the video.',
+  awaiting_final_approval: 'Watch the video and approve it.',
+  ready_to_publish: 'Add a title and send it to YouTube.',
+  published: 'Done. Your video is on YouTube.',
+  failed: 'See the message below, then retry.',
+  cancelled: 'Run the step again when you are ready.',
+};
+
+/** Where each state sits among the six steps of a video (1 = find footage). */
+export const STEP: Record<string, number> = {
+  created: 1, researching: 1, candidates_available: 1, awaiting_footage_approval: 1, rights_verification: 1,
+  acquiring_footage: 2, analysing_footage: 2, script_generation: 3, awaiting_script_approval: 3, voiceover_generation: 4,
+  rendering: 5, awaiting_final_approval: 5, ready_to_publish: 6, published: 7,
+};
+
+/** Claude's tool calls, said the way a person would. */
+export const TOOL: Record<string, string> = {
+  search_footage: 'Searched for footage', search_story_footage: 'Searched for footage', get_video_metadata: 'Looked at a result',
+  inspect_video_source: 'Checked where a clip came from', check_usage_rights: 'Checked usage rights',
+  register_permission: 'Recorded a permission', acquire_footage: 'Downloaded footage', analyse_video: 'Studied a clip',
+  get_video_frames: 'Looked at the frames', record_video_observations: 'Noted what is in a clip', create_story: 'Started a video',
+  generate_narration_script: 'Prepared to write a script', update_script: 'Wrote the script', approve_script: 'Recorded your script approval',
+  preview_voiceover: 'Made a voice sample', generate_voiceover: 'Made the voiceover', create_video_project: 'Set up the edit',
+  assemble_short: 'Assembled the timeline', render_video: 'Started the video', get_render_result: 'Reviewed the video',
+  generate_youtube_metadata: 'Wrote the title and description', prepare_youtube_upload: 'Checked it is ready to upload',
+  publish_to_youtube: 'Sent a video to YouTube',
 };
 
 export function tone(status: string): 'good' | 'bad' | 'busy' | 'warn' | 'muted' {

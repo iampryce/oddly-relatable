@@ -14,7 +14,7 @@ export default function Stories() {
   const action = useAction();
   return (
     <>
-      <Header title="Projects" sub="One project per video." />
+      <Header title="My videos" sub="Every video you are working on." />
       <Problem error={error || action.error} />
       <form className="mb-6 flex gap-2" onSubmit={e => { e.preventDefault(); action.run('new', async () => router.push(`/stories/${(await api('/stories', {body: {prompt}})).id}`)); }}>
         <input className="input" value={prompt} onChange={e => setPrompt(e.target.value)} placeholder="What is the story?" aria-label="New story" />

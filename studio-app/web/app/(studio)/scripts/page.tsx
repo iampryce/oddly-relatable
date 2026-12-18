@@ -7,7 +7,7 @@ export default function Scripts() {
   const {data, error} = useData<any[]>('/scripts', 6000);
   return (
     <>
-      <Header title="Story Scripts" sub="Every narration script, newest first. Nothing is voiced until you approve it." />
+      <Header title="Scripts" sub="Every narration script, newest first. Nothing is voiced until you approve it." />
       <Problem error={error} />
       {data && !data.length && <Empty title="No scripts yet">Ask Claude to write one, or write it yourself from a project.</Empty>}
       <div className="space-y-4">

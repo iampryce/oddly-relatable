@@ -4,17 +4,19 @@ import {api} from '@/lib/api';
 import {useAction, useData} from '@/lib/hooks';
 import {when} from '@/lib/format';
 import {Badge, Header, Problem} from '@/components/ui';
+import Brand from '@/components/Brand';
+import {TOOL} from '@/lib/format';
 
 export default function Integrations() {
   const {data, error, reload} = useData<any>('/integrations', 5000);
   const action = useAction(reload);
-  if (!data) return <><Header title="Integrations" /><Problem error={error} /></>;
+  if (!data) return <><Header title="Connections" /><Problem error={error} /></>;
   return (
     <>
-      <Header title="Integrations" sub="Claude runs the studio through this connector, on your own Claude subscription." />
+      <Header title="Connections" sub="Claude runs the studio through this connector, on your own Claude subscription." />
       <Problem error={action.error || error} />
       <div className="card mb-4 space-y-3">
-        <h2 className="h2 flex items-center gap-2">Claude connector
+        <h2 className="h2 flex items-center gap-2"><Brand name="claude" size={22} />Claude connector
           <Badge value={data.connections.length ? 'done' : 'awaiting'} label={data.connections.length ? 'connected' : 'not connected'} /></h2>
         <label className="block"><span className="label">Connector address</span><input className="input" readOnly value={data.mcp_url} onFocus={e => e.target.select()} /></label>
         {!data.mcp_public && <p className="text-sm text-accent">This address only works on this computer. Claude needs the public https address, set as MCP_PUBLIC_URL on the server.</p>}
@@ -32,14 +34,14 @@ export default function Integrations() {
         <h2 className="h2">Footage sources and services</h2>
         {data.providers.map((p: any) => <div key={p.key} className="flex flex-wrap items-center gap-2 text-sm">
           <Badge value={p.configured ? 'done' : 'awaiting'} label={p.configured ? (p.needs ? 'key saved' : 'no key needed') : 'awaiting key'} />
-          <span className="font-medium">{p.name}</span><span className="text-muted">{p.downloads ? '' : 'search only. '}{p.note}</span></div>)}
-        <div className="flex items-center gap-2 text-sm"><Badge value={data.elevenlabs ? 'done' : 'awaiting'} label={data.elevenlabs ? 'key saved' : 'awaiting key'} /><span className="font-medium">ElevenLabs voices (paid, optional)</span></div>
-        <div className="flex items-center gap-2 text-sm"><Badge value={data.youtube_upload ? 'done' : 'awaiting'} label={data.youtube_upload ? 'credentials saved' : 'awaiting credentials'} /><span className="font-medium">YouTube upload</span></div>
+          <Brand name={p.key} /><span className="font-medium">{p.name}</span><span className="text-muted">{p.downloads ? '' : 'search only. '}{p.note}</span></div>)}
+        <div className="flex items-center gap-2 text-sm"><Badge value={data.elevenlabs ? 'done' : 'awaiting'} label={data.elevenlabs ? 'key saved' : 'awaiting key'} /><Brand name="elevenlabs" /><span className="font-medium">ElevenLabs voices (paid, optional)</span></div>
+        <div className="flex items-center gap-2 text-sm"><Badge value={data.youtube_upload ? 'done' : 'awaiting'} label={data.youtube_upload ? 'credentials saved' : 'awaiting credentials'} /><Brand name="youtube" /><span className="font-medium">YouTube upload</span></div>
         <p className="sub">Enter keys in <Link className="link" href="/settings">Settings</Link>. A saved key shows it is present, not that it works.</p>
       </div>
       <div className="card"><h2 className="h2 mb-2">What Claude did</h2>
         {!data.operations.length ? <p className="sub">No tool calls yet.</p> : <ul className="space-y-1 text-sm">{data.operations.map((o: any) => <li key={o.id} className="flex flex-wrap gap-2">
-          <span className="text-muted">{when(o.created_at)}</span><code>{o.tool}</code>
+          <span className="text-muted">{when(o.created_at)}</span><span className="font-medium">{TOOL[o.tool] || o.tool}</span>
           {o.project_id && <Link className="link" href={`/stories/${o.project_id}`}>project {o.project_id}</Link>}
           <span className={o.ok ? 'text-muted' : 'text-bad'}>{o.ok ? `${o.milliseconds} ms` : o.error}</span></li>)}</ul>}
       </div>

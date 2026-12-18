@@ -8,7 +8,7 @@ export default function Queue() {
   const action = useAction(reload);
   return (
     <>
-      <Header title="Render Queue" sub="Downloads, analysis, voiceovers, renders and uploads. Updates live." />
+      <Header title="Progress" sub="Downloads, analysis, voiceovers, renders and uploads. Updates live." />
       <Problem error={error || action.error} />
       {data && !data.length ? <Empty title="The queue is empty" /> : <div className="card"><Jobs jobs={data || []} retry={id => action.run('retry', () => api(`/jobs/${id}/retry`, {method: 'POST'}))} /></div>}
     </>

@@ -77,6 +77,7 @@ def overview(db: Session = Depends(get_db)):
     titles = {p.id: p.title for p in projects}
     counts: dict[str, int] = {}
     for p in projects:
+        workflow.refresh_status(db, p)      # or a state saved by an older release shows as unknown
         counts[p.status] = counts.get(p.status, 0) + 1
     return {"counts": counts, "stories": [project_json(db, p) for p in projects[:6]],
             "media": db.query(Asset).count(), "published": db.query(Publication).filter(Publication.video_id != "").count(),

@@ -12,7 +12,7 @@ export default function Library() {
   const items = data?.filter(a => a.kind === kind) || [];
   return (
     <>
-      <Header title="Footage Library" sub="Every file here has a rights record.">
+      <Header title="Footage" sub="Your clips, music and sounds. Each one records why you may use it.">
         <Link className="btn" href="/discover">Search the sources</Link>
         <select className="input w-40" value={kind} onChange={e => setKind(e.target.value)} aria-label="Type"><option value="footage">Footage</option><option value="music">Music</option><option value="sfx">Sound effects</option></select>
       </Header>
