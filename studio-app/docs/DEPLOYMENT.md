@@ -94,6 +94,10 @@ A push to `main` runs CI; when CI passes, the `Deploy` workflow connects with a 
 
 ## 5. Rollback
 
+If the newer release added a database version, `deploy.sh` (automatic rollback) and `rollback.sh` step the database
+back with the newer code first, because an older API cannot start on a version it does not know. Columns that release
+added are dropped, with anything written in them.
+
 - **Code only** (normal case): `rollback.sh <previous sha>`. The previous images are still on the host, so this is a restart, not a rebuild.
 - **Code and data:** `rollback.sh <previous sha> /srv/stickman/backups/<stamp before the bad deploy>`.
 - **Migrations:**
