@@ -58,7 +58,9 @@ EXPLICIT = re.compile(r"\b(porn\w*|xxx|nsfw|sex|sexual(ly)?|f[\*u]ck\w*|nude|nud
 # (war, nazi, battle) are not here: documentaries use them.
 EXTREME = re.compile(r"\b(zog|white power|white genocide|race war|heil hitler|sieg heil|great replacement|jared taylor|"
                      r"american renaissance|wehrwolf|jihad\w*|isis (video|execution)|al[- ]?qaeda (video|message)|"
-                     r"beheading\w*|behead(ed)?|snuff|gore|massacre footage|dead bod(y|ies)|corpses?|suicide (video|footage))\b"
+                     r"beheading\w*|behead(ed)?|snuff|gore|massacre footage|dead bod(y|ies)|corpses?|suicide (video|footage)|"
+                     r"(white|black|asian|arab|jewish|muslim|mexican|indian)s?( (people|guys?|man|men|girls?|kids?))? (vs\.?|versus) "
+                     r"(white|black|asian|arab|jewish|muslim|mexican|indian)s?( (people|guys?|man|men|girls?|kids?))? (fight\w*|brawl\w*))\b"
                      r"|(\bshoot|\bkill|\btear|\btore)\w* each other|\bkill(ing)? (jews|muslims|christians|blacks|whites)\b", re.I)
 
 
@@ -76,7 +78,8 @@ def unsafe(*texts: str) -> str:
 
 NEWS = re.compile(r"\b(news|president|prime minister|minister|parliament|congress(man|woman)?|senator|senate|election|campaign "
                   r"rally|press (briefing|conference)|briefing|white house|oval office|bilateral|spokesperson|remarks|statement|"
-                  r"address to|interview|broadcast|voa|cgtn|xinhua|governor|mayor|protests?|protesters?)\b", re.I)
+                  r"address to|interview|broadcast|voa|cgtn|xinhua|governor|mayor|protests?|protesters?|"
+                  r"gunman|gunshot|shot victim|police seek|stabb(ed|ing)|murder\w*)\b", re.I)
 TALK = re.compile(r"\b(webinar|lecture|seminar|podcast|commission meeting|council meeting|hearing|session|panel|keynote|"
                   r"conference|presentation|vlog)\b", re.I)
 

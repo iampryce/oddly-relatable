@@ -51,11 +51,11 @@ class Words(StudioTest):
     def test_unsafe_material_is_refused_but_history_is_not(self):
         for text in ("Couples Are Too Sore To F*ck Each Other", "ZOG Enforcement Waging War", "Kids shooting each other",
                      "XXX collection", "How They Kill Each Other",
-                     "The Pickup (Stag Film)"):
+                     "The Pickup (Stag Film)", "White people Vs Black people fighting"):
             self.assertTrue(discovery.unsafe(text), text)
         self.assertTrue(discovery.unsafe("A harmless title", "", "", "Jared Taylor"))       # from the creator
         for text in ("War production: Nazi Germany defeated, 1945", "Essex flood 1953", "Middlesex county fair",
-                     "Volunteers helping each other"):
+                     "Volunteers helping each other", "Black and white film of a boxing fight", "Black dog vs white cat"):
             self.assertEqual(discovery.unsafe(text), "", text)
 
 
