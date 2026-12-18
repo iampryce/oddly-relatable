@@ -9,7 +9,9 @@ def compose(project: Project, render: Render | None, *, title: str = "", descrip
     narration = " ".join(s["narration"] for s in project.script.get("scenes", []))
     title = title.strip() or project.script.get("title") or project.title
     tags = ["#" + t.lstrip("#").replace(" ", "") for t in (hashtags or ["#shorts", "#truestories"]) if t.strip("# ")][:8]
-    body = [(description.strip() or narration[:300]), " ".join(tags), "Narration uses an AI-generated voice."]
+    body = [(description.strip() or narration[:300]), " ".join(tags)]
+    if narration.strip():
+        body.append("Narration uses an AI-generated voice.")
     if render and render.credits:
         body.append("Footage and audio credits:\n" + render.credits)
     if render and render.share_alike:

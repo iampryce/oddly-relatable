@@ -11,7 +11,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import ConfigDict, BaseModel, Field
 from sqlalchemy.orm import Session
 
-from . import assets, discovery, formats, options, providers, rights, secrets_store, timeline, usage, voice, workflow, youtube
+from . import assets, discovery, formats, moments, net, options, providers, rights, secrets_store, timeline, usage, voice, workflow, youtube
 from .agents import publisher, research, writer
 from .auth import current_user
 from .config import get_settings
@@ -331,6 +331,7 @@ def timeline_json(db: Session, p: Project) -> dict:
             "needs_voice": timeline.needs_voice(p, data),
             "script_changed": bool(saved) and data.get("script_version") != p.script_version,
             "title": p.title, "aspect": p.aspect, "script_version": p.script_version, "script_approved": p.script_approved,
+            "has_script": bool(p.script.get("scenes")),
             "has_narration": any(s.get("narration") for s in p.script.get("scenes", [])),
             "voice_current": bool(vo) and vo.get("script_version") == p.script_version,
             "footage": [asset_json(db, a) for a in writer.footage(db, p)],
@@ -458,6 +459,60 @@ def retry(jid: int, db: Session = Depends(get_db)):
     if j is None or j.status not in ("failed", "cancelled"):
         raise StudioError("only a failed or cancelled job can be retried")
     return job_json(enqueue(db, j.kind, project_id=j.project_id, payload=j.payload))
+
+
+# ---- moments from long videos ----------------------------------------------------------------------------------------
+
+@router.get("/films")
+def films(q: str = ""):
+    with net.client() as http:
+        return moments.films(http, q[:100])
+
+
+class Film(BaseModel):
+    identifier: str = Field(pattern=moments.IDENTIFIER.pattern)
+    checked: bool = False
+
+
+@router.post("/stories/{pid}/films")
+def add_film(pid: int, body: Film, db: Session = Depends(get_db), user: str = Depends(current_user)):
+    workflow.project(db, pid)
+    if not body.checked:
+        raise StudioError("open the film's page and check that it really is public domain first")
+    return job_json(enqueue(db, "film", project_id=pid, payload={"identifier": body.identifier, "user": user}))
+
+
+@router.get("/stories/{pid}/moments")
+def list_moments(pid: int, db: Session = Depends(get_db)):
+    p = workflow.project(db, pid)
+    videos = [{"id": a.id, "title": a.title, "duration": a.duration, "url": url(a.storage_key),
+               "shots": None if (found := moments.read(a)) is None else
+               [{"n": s["n"], "start": s["start"], "end": s["end"], "move": s["move"], "picture": url(s["picture"])} for s in found]}
+              for a in moments.long_videos(db, p)]
+    jobs = db.query(Job).filter(Job.project_id == pid, Job.kind.in_(["film", "shots"])).order_by(Job.id.desc()).limit(3)
+    return {"title": p.title, "videos": videos, "jobs": [job_json(j) for j in jobs],
+            "clips": len(timeline.current(db, p)["clips"])}
+
+
+class Cut(BaseModel):
+    asset_id: int
+
+
+@router.post("/stories/{pid}/moments/cut")
+def cut_moments(pid: int, body: Cut, db: Session = Depends(get_db)):
+    if body.asset_id not in [a.id for a in moments.long_videos(db, workflow.project(db, pid))]:
+        raise StudioError("choose a long video that is part of this story")
+    return job_json(enqueue(db, "shots", project_id=pid, payload={"asset_id": body.asset_id}))
+
+
+class Picked(BaseModel):
+    asset_id: int
+    shots: list[int] = Field(min_length=1, max_length=40)
+
+
+@router.post("/stories/{pid}/moments")
+def add_moments(pid: int, body: Picked, db: Session = Depends(get_db), user: str = Depends(current_user)):
+    return {"added": moments.add(db, workflow.project(db, pid), body.asset_id, body.shots, user)}
 
 
 # ---- media library -------------------------------------------------------------------------------------------------

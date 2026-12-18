@@ -246,7 +246,7 @@ export default function TimelinePage() {
           {view.has_narration && !view.script_approved && <button className="btn" disabled={!!action.busy} onClick={() => run('approve', '/script/approve', {version: view.script_version})}>Approve script</button>}
           {view.needs_voice && <button className="btn" disabled={!view.script_approved || view.voice_current || !!working || !!action.busy} onClick={() => run('voice', '/voiceover')}>{view.voice_current ? 'Voiceover ready' : 'Generate voiceover'}</button>}
           <button className="btn" disabled={!clips.length || !!working || !!action.busy} onClick={() => run('preview', '/timeline/preview')}>Preview full video</button>
-          <button className="btn btn-primary" disabled={!view.script_approved || (view.needs_voice && !view.voice_current) || !!view.problems.length || !!working || !!action.busy} onClick={() => run('render', '/render')}>Render final video</button>
+          <button className="btn btn-primary" disabled={(view.has_script && !view.script_approved) || (view.needs_voice && !view.voice_current) || !!view.problems.length || !!working || !!action.busy} onClick={() => run('render', '/render')}>Render final video</button>
         </div>
         {working && <div className="mb-3"><p className="mb-1 text-sm text-muted">{job.kind === 'preview' ? 'Making the preview' : job.kind === 'render' ? 'Rendering' : 'Working'}…</p><Progress value={job.progress} /></div>}
         {job?.status === 'failed' && <p className="mb-3 text-sm text-bad">{job.error}</p>}

@@ -131,6 +131,7 @@ export default function Story() {
       <Header title={s.title} sub={s.prompt !== s.title ? s.prompt : undefined}>
         <span className="text-sm text-muted">{s.format_name}{s.channel && ` · ${s.channel}`} · {s.aspect}</span>
         <Badge value={s.status} />
+        <Link className="btn" href={`/moments/${id}`}>Cut moments from a long video</Link>
         <button className="btn btn-danger" onClick={() => confirm('Delete this story? Downloaded media stays in the library.') && action.run('del', async () => { await api(`/stories/${id}`, {method: 'DELETE'}); router.push('/stories'); })}>Delete video</button>
       </Header>
       <Problem error={action.error || error || s.error} />
