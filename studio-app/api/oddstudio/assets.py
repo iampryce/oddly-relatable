@@ -1,0 +1,50 @@
+"""Media acquisition: verify, hash, thumbnail and store a file, always together with its rights record."""
+from __future__ import annotations
+
+import tempfile
+import uuid
+from pathlib import Path
+
+from sqlalchemy.orm import Session
+
+from . import media
+from .errors import StudioError
+from .models import Asset, RightsRecord
+from .storage import sha256_file, storage
+
+FORMATS = ("mov,mp4", "matroska", "webm", "ogg", "avi", "mp3", "wav", "flac", "aac")
+
+
+def store(db: Session, path: Path, *, kind: str, title: str, record: RightsRecord, metadata: dict) -> Asset:
+    info = media.probe(path)
+    if not any(f in info["format"] for f in FORMATS):
+        raise StudioError(f"unsupported file type ({info['format'] or 'unknown'})")
+    if kind == "footage" and not (info["has_video"] and info["duration"]):
+        raise StudioError("that file is not a playable video")
+    if kind != "footage" and not info["has_audio"]:
+        raise StudioError("that file has no audio")
+    digest = sha256_file(path)
+    existing = db.query(Asset).filter_by(sha256=digest, kind=kind).first()
+    if existing:                  # the same file again: keep one copy, add the newer rights decision
+        record.asset_id = existing.id
+        db.add(record)
+        db.commit()
+        return existing
+    main = info["format"].split(",")[0]
+    ext = {"mov": "mp4", "matroska": "webm"}.get(main, main)
+    token = uuid.uuid4().hex
+    asset = Asset(kind=kind, title=title[:500], storage_key=f"rf/media/{token}.{ext}", sha256=digest,
+                  size_bytes=path.stat().st_size, duration=info["duration"], width=info["width"], height=info["height"],
+                  has_audio=info["has_audio"], source_metadata=metadata, analysis={})
+    storage().put_file(asset.storage_key, path)
+    if kind == "footage":
+        with tempfile.TemporaryDirectory() as tmp:
+            thumb = media.frame(path, info["duration"] * 0.3, Path(tmp) / "t.jpg", 480)
+            asset.thumbnail_key = f"rf/thumbs/{token}.jpg"
+            storage().put_file(asset.thumbnail_key, thumb, "image/jpeg")
+    db.add(asset)
+    db.flush()
+    record.asset_id = asset.id
+    db.add(record)
+    db.commit()
+    return asset

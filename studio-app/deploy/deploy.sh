@@ -12,8 +12,8 @@
 # start (the API applies database migrations on start) -> health check. On a failed health check it rolls back to
 # the previous release's images automatically (see rollback.sh). With public HTTPS (PUBLIC_HOST), the new Caddyfile is
 # validated before anything changes, and the health check also goes THROUGH Caddy: the dashboard's /api/health and the
-# direct media-upload route (an upload to episode 0 without credentials must be answered BY THE API: its JSON error,
-# 401 with sign-in on, 404 with AUTH_DISABLED=true; a proxy error such as 502 is not). A proxy that does not serve
+# direct media-upload route (an empty upload without credentials must be answered BY THE API: its JSON error,
+# 401 with sign-in on, 409 with AUTH_DISABLED=true; a proxy error such as 502 is not). A proxy that does not serve
 # both counts as unhealthy, so a bad proxy config is rolled back like any other failed deploy.
 set -euo pipefail
 ROOT=${STICKMAN_ROOT:-/srv/stickman}
@@ -41,7 +41,14 @@ public=0
 if grep -q "^PUBLIC_HOST=." "$ROOT/shared/.env"; then
   public=1
   env_value() { sed -n "s/^$1=//p" "$ROOT/shared/.env" | tail -n 1 | tr -d "\"'"; }
-  host=$(env_value PUBLIC_HOST); port=$(env_value PUBLIC_PORT); port=${port:-8443}
+  host=$(env_value PUBLIC_HOST); port=$(env_value PUBLIC_PORT); port=${port:-443}
+  # If something else on the host already has the HTTPS port, stop before changing anything (once our proxy is
+  # running, the listener is ours).
+  if [[ -z $(docker ps -q --filter "publish=$port" --filter label=com.docker.compose.project=oddstudio) ]] \
+      && [[ -n $(ss -ltnH "sport = :$port" 2>/dev/null) ]]; then
+    echo "deploy: port $port is already used on this server; free it (claude.ai can only connect on 443). Nothing was changed." >&2
+    exit 1
+  fi
 fi
 compose "$rel" build
 if (( public )); then
@@ -57,9 +64,12 @@ healthy() {
   local via=(-k -s --max-time 10 --resolve "$host:$port:127.0.0.1")
   curl -f "${via[@]}" -o /dev/null "https://$host:$port/api/health" || return 1
   local out code
-  out=$(curl "${via[@]}" -w '\n%{http_code}' -X PUT "https://$host:$port/api/episodes/0/audio") || return 1
+  out=$(curl "${via[@]}" -w '\n%{http_code}' -X PUT "https://$host:$port/api/media/upload?title=x&basis=own") || return 1
   code=${out##*$'\n'}
-  [[ "$code" == 401 || "$code" == 404 ]] && [[ "${out%$'\n'*}" == *'"detail"'* ]]
+  [[ "$code" == 401 || "$code" == 409 ]] && [[ "${out%$'\n'*}" == *'"detail"'* ]] || return 1
+  # the Claude connector answers, and refuses a caller who has not signed in
+  code=$(curl -k -s --max-time 10 --resolve "$host:$port:127.0.0.1" -o /dev/null -w '%{http_code}' -X POST "https://$host:$port/mcp") || return 1
+  [[ "$code" == 401 ]]
 }
 # releases.log: one line per release that went live (UTC time, release), the deploy order maintenance.sh keeps by
 went_live() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $1" >> "$ROOT/releases.log" || true; }

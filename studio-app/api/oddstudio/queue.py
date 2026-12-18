@@ -1,8 +1,7 @@
-"""Job queue: PostgreSQL holds the job (status, attempts, logs, results); Redis only carries job IDs to workers.
+"""Job queue: the database holds each job (status, progress, result); Redis only carries job IDs to the worker.
 
-Because the database is the source of truth, nothing is lost if Redis restarts: a worker re-announces queued jobs on
-start (`recover`). A worker claims a job with a conditional UPDATE (queued -> running), so a job ID delivered twice
-still runs once.
+Because the database is the source of truth, nothing is lost if Redis restarts: the worker re-announces queued jobs on
+start. A job is claimed with a conditional UPDATE (queued -> running), so an ID delivered twice still runs once.
 """
 from __future__ import annotations
 
@@ -10,17 +9,9 @@ from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from .config import get_settings
-from .models import Event, Job, now
+from .models import Job, now
 
-QUEUE_KEY = "oddstudio:jobs"
-# Job kinds that must NOT run in the default worker (they need a heavy dependency): each has its own queue and its own worker container
-# (python -m oddstudio.worker --queue blender). The default worker never sees them, so a missing dependency cannot fail them there.
-QUEUES = {"blender_director": "oddstudio:jobs:blender", "kit_final": "oddstudio:jobs:blender", "kit_preview": "oddstudio:jobs:preview"}
-QUEUE_NAMES = {"default": QUEUE_KEY, "blender": "oddstudio:jobs:blender", "preview": "oddstudio:jobs:preview"}
-
-
-def queue_key(kind: str | None = None) -> str:
-    return QUEUES.get(kind or "", QUEUE_KEY)
+QUEUE_KEY = "oddstudio:studio-jobs"
 _redis = None
 
 
@@ -40,42 +31,40 @@ def reset_queue() -> None:
     _redis = None
 
 
-def enqueue(db: Session, kind: str, *, episode_id=None, scene_id=None, character_id=None, revision=1, payload=None) -> Job:
-    job = Job(kind=kind, episode_id=episode_id, scene_id=scene_id, character_id=character_id, revision=revision,
-              payload=payload or {}, status="queued")
+def enqueue(db: Session, kind: str, *, project_id: int | None = None, payload: dict | None = None) -> Job:
+    """Queue a job. The same job already waiting or running for the same project is returned instead of a second one."""
+    payload = payload or {}
+    for j in db.query(Job).filter(Job.kind == kind, Job.project_id == project_id, Job.status.in_(["queued", "running"])):
+        if j.payload == payload:
+            return j
+    job = Job(kind=kind, project_id=project_id, payload=payload, status="queued")
     db.add(job)
-    db.flush()
-    db.add(Event(episode_id=episode_id, kind="job", message=f"Queued {kind} (job {job.id})"))
     db.commit()
-    announce(job.id, kind)
+    announce(job.id)
     return job
 
 
-def announce(job_id: int, kind: str | None = None) -> bool:
+def announce(job_id: int) -> None:
     r = redis_client()
-    if r is None:
-        return False
-    r.lpush(queue_key(kind), job_id)
-    return True
+    if r is not None:
+        r.lpush(QUEUE_KEY, job_id)
 
 
 def claim(db: Session, job_id: int) -> Job | None:
     res = db.execute(update(Job).where(Job.id == job_id, Job.status == "queued")
                      .values(status="running", started_at=now(), attempts=Job.attempts + 1, error=""))
     db.commit()
-    if res.rowcount != 1:
-        return None
-    return db.get(Job, job_id)
+    return db.get(Job, job_id) if res.rowcount == 1 else None
 
 
-def recover(db: Session, queue: str | None = None) -> int:
-    """On worker start: jobs left 'running' by a stopped worker become failed (retryable); queued jobs are re-announced. A worker that serves ONE
-    queue (`queue` = its key) only touches the jobs of that queue."""
-    stale = [j for j in db.query(Job).filter(Job.status == "running").all() if queue is None or queue_key(j.kind) == queue]
-    for j in stale:
+def recover(db: Session) -> int:
+    """On worker start: jobs left 'running' by a stopped worker become failed (retryable); queued ones are re-announced."""
+    for j in db.query(Job).filter(Job.status == "running"):
         j.status, j.error, j.finished_at = "failed", "The worker stopped while this job was running. Retry it.", now()
+    for j in db.query(Job).filter(Job.status == "cancelling"):
+        j.status, j.finished_at = "cancelled", now()
     db.commit()
-    queued = [j for j in db.query(Job).filter(Job.status == "queued").order_by(Job.id) if queue is None or queue_key(j.kind) == queue]
+    queued = db.query(Job).filter(Job.status == "queued").order_by(Job.id).all()
     for j in queued:
-        announce(j.id, j.kind)
+        announce(j.id)
     return len(queued)

@@ -1,11 +1,27 @@
 'use client';
-import StageList from '@/components/StageList';
+import Link from 'next/link';
+import {useData} from '@/lib/hooks';
+import {Badge, Empty, Header, Problem} from '@/components/ui';
 
 export default function Scripts() {
-  return <StageList title="Scripts" sub="Generate, edit, regenerate sections, and approve or reject scripts." groups={[
-    ['From audio: upload, transcription and speaker labels', 'audio_upload,audio_transcribing,audio_labelling', 'No audio-first episodes in progress.'],
-    ['Awaiting your approval', 'script_review,outline_review', 'No scripts or outlines are waiting for approval.'],
-    ['Being written', 'script_pending,outline_generating,outline_approved,script_generating', 'No scripts in progress.'],
-    ['Approved', 'script_approved', 'No approved scripts waiting for a storyboard.'],
-  ]} />;
+  const {data, error} = useData<any[]>('/scripts', 6000);
+  return (
+    <>
+      <Header title="Scripts" sub="Every narration script, newest first. Nothing is voiced until you approve it." />
+      <Problem error={error} />
+      {data && !data.length && <Empty title="No scripts yet">Ask Claude to write one, or write it yourself from a project.</Empty>}
+      <div className="space-y-4">
+        {data?.map(s => (
+          <div key={s.story_id} className="card">
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <Link className="h2 link" href={`/stories/${s.story_id}`}>{s.title}</Link>
+              <span className="text-xs text-muted">version {s.version}</span>
+              <Badge value={s.approved ? 'approved' : 'awaiting'} label={s.approved ? 'approved' : 'awaiting your approval'} />
+            </div>
+            <ol className="list-decimal space-y-1 pl-5 text-sm">{s.scenes.map((t: string, i: number) => <li key={i}>{t || <em className="text-muted">no narration</em>}</li>)}</ol>
+          </div>
+        ))}
+      </div>
+    </>
+  );
 }

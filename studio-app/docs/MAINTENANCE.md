@@ -40,7 +40,6 @@ What `maintenance.sh` keeps; everything else of these kinds is listed by the dry
 
 - **"Previous" means the deploy order**, not the folders' dates. `deploy.sh` and `rollback.sh` add a line to `/srv/stickman/releases.log` for each release that goes live. Until that log has entries (the first deploys after this change), the order the release images were built stands in for it.
 - **Never touched:** Docker volumes, the database, media, running containers, `incoming/`, `shared/` and `repo/`.
-- **Listed only, never removed (owner decision 2026-11-23):** upload leftovers in `work/uploads` older than 24 hours, and Bin items older than 30 days. Both are listed by the dry run and by `--apply`, but neither removes them. Remove Bin items with the Bin page's Delete forever or Empty Bin.
 - **Rollback after `--apply`:** `rollback.sh` works for the previous release. For an older release, its images are gone, so it says "run deploy.sh" (the images are rebuilt from the release folder, if it is still kept).
 
 ## The disk report and the Overview page
@@ -109,13 +108,9 @@ sed -i 's#deploy/maintenance.sh >>#deploy/maintenance.sh --apply >>#' /etc/cron.
 - **Check the next morning:** `ls -l /srv/stickman/backups` should show a new folder.
 - **Undo:** `rm /etc/cron.d/oddstudio`. Releases, images and backups that were already removed cannot be restored, which is why the job stays a dry run unless step 4 is done deliberately.
 
-## The Bin and cleared jobs
 
-- **Delete moves an item to the Bin** (Characters, single poses, Settings › Sets, an episode's page, comparison clips). The item is hidden everywhere and can be restored for 30 days.
   - **Refused, with the reason:** anything another non-deleted episode uses, locked artwork, and rendered or published episodes.
   - Deleting an episode never deletes its characters or sets.
-- **Bin page:** Restore, Delete forever and Empty Bin. The confirm lists exactly what goes and the space freed. Rows and files are removed, only inside the studio's storage and work folders.
-- **No automatic purge (2026-11-23):** `maintenance.sh` only lists items that have been in the Bin for more than 30 days (`BIN_DAYS`), even with `--apply`. To remove them, use Delete forever or Empty Bin on the Bin page. `python -m oddstudio.bin purge` still exists to run by hand inside the API container.
 - **Backups:** until purged, binned items are still in the database and storage, so backups cover them as before.
 - **Bulk actions** show the list and count first:
   - Characters: "Delete all rejected / never-approved poses";

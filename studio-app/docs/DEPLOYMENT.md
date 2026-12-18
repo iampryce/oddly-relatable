@@ -1,6 +1,6 @@
 # Deploying Oddly Relatable Studio
 
-**Status (2026-11-16):** the owner has approved deployment under `/srv/stickman` **in principle**. The conditions are isolated containers, access by SSH tunnel only, nothing public, and no change to the Kids project. **Nothing is deployed yet**; this document is the procedure for when the owner says go.
+**This release replaces the animation studio.** See [REBUILD.md](REBUILD.md) before deploying: it changes what is on the live server. To try it first, see [STAGING.md](STAGING.md).
 
 ## 1. What runs where
 
@@ -9,8 +9,9 @@
 | PostgreSQL 16 | `oddstudio-postgres-1` | no host port |
 | Redis 7 (job dispatch only, AOF) | `oddstudio-redis-1` | no host port |
 | API (FastAPI; runs migrations on start) | `oddstudio-api-1` | no host port (dashboard → API on the private network) |
-| Worker (engine, FFmpeg, providers) | `oddstudio-worker-1` | none; limited to 3 CPUs / 4 GB |
+| Worker (FFmpeg, Whisper, providers) | `oddstudio-worker-1` | none; limited to 3 CPUs / 4 GB |
 | Dashboard (Next.js) | `oddstudio-web-1` | `127.0.0.1:3000` only |
+| Claude connector (`barnaby-studio-mcp`) | `oddstudio-mcp-1` | only through the proxy, port 443 (`/mcp` and its sign-in) |
 
 **Isolation from the Kids project:**
 - Compose project `oddstudio`, so container, network and volume names are all prefixed `oddstudio_`.
@@ -28,7 +29,7 @@
 1. **Directories:** `mkdir -p /srv/stickman/{releases,shared,backups} && chmod 700 /srv/stickman/shared /srv/stickman/backups`.
 2. **Secrets:** create `/srv/stickman/shared/.env` from `studio-app/deploy/.env.example` (mode 600).
    - `POSTGRES_PASSWORD` and `SESSION_SECRET`: random strings.
-   - `OWNER_EMAIL`, and `OWNER_PASSWORD_HASH` from `python -m oddstudio.auth hash`.
+   - `OWNER_EMAIL`, and `OWNER_PASSWORD_HASH` from `python -m oddstudio.auth hash`, in single quotes (it contains `$`).
    - Leave `COOKIE_SECURE=false` while access is by SSH tunnel over plain HTTP.
    - Optional provider keys (see `VOICE-AND-CASTING.md`).
 3. **Scheduled jobs:** install `deploy/cron.d-oddstudio` as `/etc/cron.d/oddstudio` (weekly housekeeping). There is no nightly backup since 2026-11-23: backups are made before every deploy. MAINTENANCE.md says how to add a nightly one back.
@@ -92,31 +93,3 @@ The first build downloads base images and packages: Debian, Node and Python pack
   - A future migration that removes or renames something must say so in its docstring. Rolling back past it then needs the pre-deploy backup, which `deploy.sh` always takes.
 - **Old releases:** keep the last 3 release folders and images. `docker image prune` only removes untagged images.
 
-## 6. Operations
-
-| Task | Command (on the server) |
-|---|---|
-| Status | `docker compose -p oddstudio ps` |
-| Logs | `docker compose -p oddstudio logs -f --tail=200 api worker` |
-| Restart the worker after a provider change | `docker compose -p oddstudio restart worker` |
-| Disk | `docker system df`, `du -sh /srv/stickman/backups` |
-| Stop everything | `docker compose -p oddstudio stop` (data stays in volumes) |
-
-## 7. Optional: a worker on the owner's workstation (Codex CLI)
-
-Codex CLI runs only where it is installed and signed in, which is the owner's PC, not the containers. To use Codex for scripts and poses from the server deployment, run a worker on the PC that reaches PostgreSQL and Redis through the SSH tunnel. That needs three things:
-1. **Ports:** a Compose override binding Postgres and Redis to `127.0.0.1` on the server.
-2. **Tunnels:** `ssh -L 5432:127.0.0.1:5432 -L 6379:127.0.0.1:6379`.
-3. **S3 storage:** `STORAGE_BACKEND=s3`, so both workers see the same media; local storage is per machine.
-
-Until then, use an API provider (OpenAI or Anthropic) on the server.
-
-## 8. Going public later (not approved)
-
-Going public needs:
-- a domain and a TLS reverse proxy that sets `X-Forwarded-For` itself, overwriting anything the client sent;
-- `COOKIE_SECURE=true`;
-- the SSH hardening above;
-- an owner security sign-off.
-
-See `SECURITY-REVIEW.md`.

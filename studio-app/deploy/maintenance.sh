@@ -21,8 +21,7 @@
 #             $KEEP_NIGHTLY nightly ones (none are made since 2026-11-23); the newest backup is never removed.
 #   also      database dumps older than $DUMP_DAYS days (never the newest) and deploy logs older than $LOG_DAYS days.
 #   listed only (never removed, not even with --apply; owner decision 2026-11-23): upload leftovers in the media
-#             volume's work/uploads older than $UPLOAD_HOURS h, and Bin items older than $BIN_DAYS days (the Bin page's
-#             Delete forever / Empty Bin removes those, by hand).
+#             volume's work/uploads older than $UPLOAD_HOURS h.
 # Never touches: Docker volumes, the database, media, running containers, $ROOT/incoming, $ROOT/shared, $ROOT/repo.
 # --apply holds the deploy lock ($ROOT/.ci-deploy.lock, the one ci-deploy.sh takes). If a deploy is running, the
 #   releases, images and build-cache steps are skipped; the rest still runs.
@@ -45,7 +44,6 @@ UPLOAD_HOURS=${UPLOAD_HOURS:-24}
 MEDIA_VOLUME=${MEDIA_VOLUME:-oddstudio_work_data}
 DB_VOLUME=${DB_VOLUME:-oddstudio_postgres_data}
 KEEP_IMAGES=${KEEP_IMAGES:-alpine:3.20}
-BIN_DAYS=${BIN_DAYS:-30}
 REPORT_DIR=${REPORT_DIR:-$ROOT/reports}
 LOG_DIR=${LOG_DIR:-/var/log}
 APPLY=0
@@ -226,17 +224,6 @@ if docker volume inspect "$MEDIA_VOLUME" >/dev/null 2>&1; then
              find /data/work/uploads -mindepth 1 -maxdepth 1 -mmin +$(( UPLOAD_HOURS * 60 )) -exec basename {} \; 2>/dev/null | sort)
 else
   echo "  media volume $MEDIA_VOLUME not found; skipped"
-fi
-
-# ---------------------------------------------------------------- the Bin (items deleted in the studio > BIN_DAYS ago)
-# Listed only, never purged (owner decision 2026-11-23: housekeeping never touches the database or media). The list
-# comes from the API container (it has the database) with --dry-run, in both modes; the Bin page removes items by hand.
-echo "bin: items deleted in the studio more than $BIN_DAYS days ago (listed only; never purged by this script)"
-api=$(docker ps --format '{{.Names}}' | grep -E '(^|[-_])api([-_][0-9]+)?$' | head -n 1 || true)
-if [[ -n "$api" ]]; then
-  docker exec "$api" python -m oddstudio.bin purge --days "$BIN_DAYS" --dry-run | sed 's/^/  /' || true
-else
-  echo "  the API container is not running; skipped"
 fi
 
 # ---------------------------------------------------------------- logs and the journal

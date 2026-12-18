@@ -12,7 +12,7 @@ trap 'rm -rf "$SIM"' EXIT
 export STICKMAN_ROOT="$SIM/root"
 R="$STICKMAN_ROOT"
 mkdir -p "$R"/{backups,shared,releases} "$SIM/bin"
-printf 'PUBLIC_HOST=studio.example.test\nPUBLIC_PORT=8443\nPOSTGRES_PASSWORD=x\n' > "$R/shared/.env"
+printf 'PUBLIC_HOST=studio.example.test\nPUBLIC_PORT=443\nPOSTGRES_PASSWORD=x\n' > "$R/shared/.env"
 for rel in old new; do
   mkdir -p "$R/releases/$rel/studio-app/deploy"
   cp "$HERE"/*.sh "$HERE"/*.yml "$HERE/Caddyfile" "$R/releases/$rel/studio-app/deploy/"
@@ -32,10 +32,12 @@ EOF
 cat > "$SIM/bin/curl" <<'EOF'
 #!/usr/bin/env bash
 args="$*"
+if [[ "$args" == *"-X POST"* ]]; then printf '%s' "${MCP_CODE:-401}"; exit 0; fi
 if [[ "$args" == *"-X PUT"* ]]; then printf '%s\n%s' "${UPLOAD_BODY-{\"detail\":\"Sign in required\"}}" "${UPLOAD_CODE:-401}"; exit 0; fi
 exit 0
 EOF
 printf '#!/usr/bin/env bash\nexit 0\n' > "$SIM/bin/sleep"
+printf '#!/usr/bin/env bash\necho "${PORT_TAKEN:-}"\n' > "$SIM/bin/ss"
 chmod +x "$SIM/bin/"*
 export PATH="$SIM/bin:$PATH"
 
@@ -71,10 +73,20 @@ echo "3. a page from the dashboard instead of the API is not good enough"
 rc=$(run UPLOAD_CODE=404 UPLOAD_BODY="<html>not found</html>")
 check '[[ $rc == 1 && "$(readlink "$R/current")" == releases/old ]]' "an HTML 404 (not the API) is rolled back"
 
-echo "4. sign-in turned off (AUTH_DISABLED=true): the API answers 404 for episode 0"
-rc=$(run UPLOAD_CODE=404 UPLOAD_BODY='{"detail":"episode not found"}')
+echo "4. sign-in turned off (AUTH_DISABLED=true): the API answers 409 (nothing to import)"
+rc=$(run UPLOAD_CODE=409 UPLOAD_BODY='{"detail":"confirm that you have the right to use this file"}')
 check '[[ $rc == 0 && "$(readlink "$R/current")" == releases/new ]]' "deploy succeeds"
 ln -sfn releases/old "$R/current"
+
+echo "4b. the HTTPS port taken by something else stops the deploy before anything changes"
+: > "$SIM/docker.log"
+rc=$(run PORT_TAKEN=LISTEN)
+check '[[ $rc == 1 && "$(readlink "$R/current")" == releases/old ]]' "deploy fails, the old release stays"
+check '! grep -q " build\| up -d" "$SIM/docker.log"' "nothing was built or started"
+
+echo "4c. a connector that lets an anonymous caller in (or does not answer) is rolled back"
+rc=$(run MCP_CODE=200)
+check '[[ $rc == 1 && "$(readlink "$R/current")" == releases/old ]]' "rolled back"
 
 echo "5. a good deploy passes through the proxy"
 rc=$(run UPLOAD_CODE=401)

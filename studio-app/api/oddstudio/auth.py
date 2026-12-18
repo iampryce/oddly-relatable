@@ -2,7 +2,7 @@
 
 - The password is stored only as a PBKDF2-SHA256 hash (OWNER_PASSWORD_HASH). Make one with:
       python -m oddstudio.auth hash
-- The session token is "<email>|<expiry>|<HMAC>", signed with SESSION_SECRET, sent as an httpOnly, SameSite=Strict
+- The session token is "<email>|<expiry>|<HMAC>", signed with SESSION_SECRET, sent as an httpOnly, SameSite=Lax
   cookie (Secure unless COOKIE_SECURE=false for a plain-HTTP SSH tunnel). It never reaches JavaScript.
 - Failed logins are rate-limited per client address.
 """

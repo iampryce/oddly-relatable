@@ -1,10 +1,5 @@
-**/node_modules
+*
+!studio-app/api
 **/__pycache__
 **/.venv
-.git
-studio-work
-studio
-studio-app/web
-**/*.mp4
-studio-app/kit/reference
-**/tests/fixtures/*.mp4
+**/*.db

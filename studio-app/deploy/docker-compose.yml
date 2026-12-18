@@ -16,16 +16,17 @@ x-app-env: &app-env
   COOKIE_SECURE: ${COOKIE_SECURE:-false}
   AUTH_DISABLED: ${AUTH_DISABLED:-false}
   PUBLIC_URL: ${PUBLIC_URL:-}
+  MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-http://localhost:8001}
   STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
   S3_BUCKET: ${S3_BUCKET:-}
   S3_PREFIX: ${S3_PREFIX:-oddly-relatable/}
   AWS_REGION: ${AWS_REGION:-}
   AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
   AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
-  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
   ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
-  FISH_API_KEY: ${FISH_API_KEY:-}
+  PEXELS_API_KEY: ${PEXELS_API_KEY:-}
+  PIXABAY_API_KEY: ${PIXABAY_API_KEY:-}
+  YOUTUBE_API_KEY: ${YOUTUBE_API_KEY:-}
   YOUTUBE_CLIENT_ID: ${YOUTUBE_CLIENT_ID:-}
   YOUTUBE_CLIENT_SECRET: ${YOUTUBE_CLIENT_SECRET:-}
   YOUTUBE_REFRESH_TOKEN: ${YOUTUBE_REFRESH_TOKEN:-}
@@ -56,14 +57,11 @@ services:
       retries: 6
 
   api:
-    build: {context: ../.., dockerfile: studio-app/api/Dockerfile, target: app}
+    build: {context: ../.., dockerfile: studio-app/api/Dockerfile}
     image: oddstudio-api:${RELEASE:-dev}
     restart: unless-stopped
     environment: *app-env
-    # The housekeeping report (deploy/maintenance.sh writes it) for the Overview page's disk card: read-only.
-    volumes:
-      - work_data:/data
-      - ${STICKMAN_REPORTS:-/srv/stickman/reports}:/srv/reports:ro
+    volumes: [work_data:/data]
     depends_on:
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
@@ -87,35 +85,23 @@ services:
       resources:
         limits: {cpus: "3.0", memory: 4g}
 
-  # The kit video pipeline and the Blender director (queue "blender"): the app image plus Blender, one job at a time, no port.
-  blender-worker:
-    build: {context: ../.., dockerfile: studio-app/api/Dockerfile, target: blender}
-    image: oddstudio-blender:${RELEASE:-dev}
+  # barnaby-studio-mcp: the tools Claude uses. Reached from outside only through the HTTPS proxy.
+  mcp:
+    image: oddstudio-api:${RELEASE:-dev}
     restart: unless-stopped
     environment: *app-env
-    command: ["python", "-m", "oddstudio.worker", "--queue", "blender"]
+    command: ["python", "-m", "oddstudio.mcp_server"]
     volumes: [work_data:/data]
     depends_on:
       api: {condition: service_started}
+    expose: ["8001"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8001/health')"]
+      interval: 30s
+      retries: 5
     deploy:
       resources:
-        limits: {cpus: "2.0", memory: 2g}
-
-  # Kit previews have their own worker so one never waits behind a final render. It is idle between previews and may use almost the
-  # whole host while one runs (about a minute).
-  kit-preview-worker:
-    image: oddstudio-blender:${RELEASE:-dev}
-    restart: unless-stopped
-    environment:
-      <<: *app-env
-      KIT_WORKERS: "4"
-    command: ["python", "-m", "oddstudio.worker", "--queue", "preview"]
-    volumes: [work_data:/data]
-    depends_on:
-      blender-worker: {condition: service_started}
-    deploy:
-      resources:
-        limits: {cpus: "3.5", memory: 2g}
+        limits: {cpus: "1.0", memory: 1g}
 
   web:
     build: {context: ../web, args: {API_URL: "http://api:8000"}}

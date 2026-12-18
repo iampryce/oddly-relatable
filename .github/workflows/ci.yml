@@ -14,14 +14,8 @@ permissions:
 
 jobs:
   api:
-    # The fast API tests run in 4 parallel shards (tests/run_shard.py deals the files out by size). Files in tests/slow_tests.txt run in the
-    # separate "Slow tests" workflow, which does not gate the Deploy.
-    name: API tests (shard ${{ matrix.shard }} of 4)
+    name: API tests and deploy script simulations
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3]
     defaults:
       run:
         working-directory: studio-app/api
@@ -29,32 +23,23 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.13"   # as studio-app/api/Dockerfile
           cache: pip
           cache-dependency-path: studio-app/api/requirements.txt
-      # One apt call (the runner's package lists are fresh enough; update only if the install cannot find a package): this step took 30 s to 190 s
-      # as two calls with an `apt-get update` in front.
-      - name: Install ffmpeg and cairo
+      - name: Install ffmpeg
         run: |
-          sudo apt-get install -y --no-install-recommends ffmpeg libcairo2-dev pkg-config \
-            || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libcairo2-dev pkg-config; }
-      - name: Install dependencies (pip is cached by requirements.txt)
-        run: pip install -r requirements.txt pycairo==1.27.0
-      - name: Code engine label font (Poppins Bold, as the server image installs it; the Video 1 pixel guard needs it)
-        run: |
-          mkdir -p ~/.local/share/fonts/poppins && cp oddstudio/code_engine/fonts/* ~/.local/share/fonts/poppins/ && fc-cache -f
-      - name: Unit and workflow tests (this shard, without the slow files)
-        run: python tests/run_shard.py --shard ${{ matrix.shard }} --of 4 --exclude-slow
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core \
+            || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core; }
+      - run: pip install -r requirements.txt
+      - name: API, connector and production-path tests
+        run: python -m unittest discover -s tests -t .
       - name: Backup, restore and housekeeping scripts (simulation)
-        if: matrix.shard == 0
         working-directory: .
         run: bash studio-app/deploy/tests/simulate-backups.sh
       - name: Deploy with the HTTPS proxy checks (simulation)
-        if: matrix.shard == 1
         working-directory: .
         run: bash studio-app/deploy/tests/simulate-deploy.sh
       - name: Housekeeping keep-limits and the disk report (simulation)
-        if: matrix.shard == 2
         working-directory: .
         run: bash studio-app/deploy/tests/simulate-maintenance.sh
 
