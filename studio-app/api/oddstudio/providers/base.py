@@ -52,6 +52,7 @@ class Provider:
     cache_seconds = 24 * 3600
     downloads = True     # False: discovery only; the file must come from the creator
     note = ""
+    kind = "Stock footage"      # what sort of source it is, shown beside every result
 
     def configured(self) -> bool:
         if not self.needs:

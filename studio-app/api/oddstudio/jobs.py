@@ -8,7 +8,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from . import assets, formats, media, net, options, render, voice, workflow, youtube
+from . import assets, formats, media, net, options, render, timeline, voice, workflow, youtube
 from .agents import analyst
 from .config import get_settings
 from .errors import StudioError
@@ -115,17 +115,19 @@ def voiceover(ctx: Ctx) -> dict:
     return {"scenes": len(order)}
 
 
-def render_video(ctx: Ctx) -> dict:
+def build_video(ctx: Ctx, p, *, preview: bool) -> dict:
+    """Renders the story's timeline: the final video, or a small preview made by the same engine."""
     db = ctx.db
-    p = workflow.project(db, ctx.job.project_id)
-    vo = p.voiceover or {}
-    if not p.script_approved:
-        raise StudioError("approve the script before rendering")
-    if vo.get("script_version") != p.script_version:
-        raise StudioError("generate the voiceover for the current script first")
     edit = {**options.get(db, "edit"), **(p.edit or {})}
     brand = options.get(db, "brand")
-    version = p.script_version
+    data = timeline.current(db, p)
+    plan = timeline.layout(p, data)
+    if not plan["clips"]:
+        raise StudioError("put at least one clip on the timeline first")
+    if not preview and plan["problems"]:
+        raise StudioError(" ".join(plan["problems"]))
+    spoken = [x for x in plan["lines"] if not x["muted"] and x["start"] is not None]
+    voiceover = p.voiceover or {}
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         records, files = {}, {}
@@ -138,39 +140,71 @@ def render_video(ctx: Ctx) -> dict:
             return asset, files[asset.id]
 
         scenes = []
-        for i, s in enumerate(p.script["scenes"]):
-            asset, path = fetch(s["asset_id"])
-            scene = render.Scene(source=path, start=s["start"], end=s["end"], has_audio=asset.has_audio,
-                                 focus=s.get("focus", 0.5), transition=s.get("transition", "cut"))
-            mark = vo["scenes"][i]
-            if mark:
-                clip = vo["clips"][mark]
-                scene.voice = storage().get_to_file(clip["key"], work / f"voice{i}{Path(clip['key']).suffix}")
-                scene.words, scene.voice_seconds = clip["words"], clip["seconds"]
-            if s.get("sfx_asset_id"):
-                scene.sfx = fetch(s["sfx_asset_id"])[1]
+        for c in plan["clips"]:
+            asset, path = fetch(c["asset_id"])
+            scene = render.Scene(source=path, start=c["in"], end=c["out"], has_audio=asset.has_audio,
+                                 focus=c["focus"], transition=c["transition"], fit=c.get("fit"))
+            if c.get("sfx_asset_id"):
+                scene.sfx = fetch(c["sfx_asset_id"])[1]
             scenes.append(scene)
-        length = sum(s.seconds for s in scenes) + (render.OUTRO if brand["outro_text"] else 0)
+        lines = []
+        for x in spoken:
+            if x["mark"]:
+                clip = voiceover["clips"][x["mark"]]
+                audio = storage().get_to_file(clip["key"], work / f"voice{x['scene']}{Path(clip['key']).suffix}")
+                lines.append(render.Line(audio=audio, at=x["start"], words=clip["words"]))
+        length = plan["total"] + (render.OUTRO if brand["outro_text"] else 0)
         limit = min(float(edit["max_seconds"]), 180)
         if length > limit:
-            raise StudioError(f"the video would be {length:.0f}s; the limit is {limit:.0f}s. Shorten the narration or remove a scene.")
+            raise StudioError(f"the video would be {length:.0f}s; the limit is {limit:.0f}s. Shorten or remove a clip.")
         music = fetch(edit["music_asset_id"])[1] if edit.get("music_asset_id") else None
         credits = "\n".join(dict.fromkeys(r.attribution for r in records.values() if r.attribution))
         names = ", ".join(dict.fromkeys(r.creator for r in records.values() if r.attribution and r.creator))
-        size = formats.ASPECTS[p.aspect]
+        full = formats.ASPECTS[p.aspect]
+        size = (full[0] // 2, full[1] // 2) if preview else full
         video, seconds = render.assemble(
-            scenes, work, fit=edit["fit"], original_volume=edit["original_audio_volume"], music=music,
-            music_volume=edit["music_volume"], show_captions=edit["captions"], caption_words=edit["caption_words"],
+            scenes, work, lines=lines, fit=data.get("fit") or edit["fit"], original_volume=edit["original_audio_volume"], music=music,
+            music_volume=edit["music_volume"], show_captions=edit["captions"] if data.get("captions") is None else data["captions"], caption_words=edit["caption_words"],
             intro_text=edit.get("intro_text", brand["intro_text"]), outro_text=brand["outro_text"],
-            credit_text=f"Credit: {names}"[:90] if names and brand["show_credits"] else "", size=size, progress=lambda pct, m: ctx.say(m, pct))
-        thumb = render.thumbnail(video, min(1.0, seconds / 2), p.youtube.get("thumbnail_text") or p.script["title"], work, size)
-        base = f"rf/renders/{p.id}-{ctx.job.id}-{ctx.job.attempts}"
+            credit_text=f"Credit: {names}"[:90] if names and brand["show_credits"] else "", size=size, text_size=full,
+            progress=lambda pct, m: ctx.say(m, pct))
+        base = f"rf/{'previews' if preview else 'renders'}/{p.id}-{ctx.job.id}-{ctx.job.attempts}"
         storage().put_file(base + ".mp4", video, "video/mp4")
-        storage().put_file(base + ".jpg", thumb, "image/jpeg")
-    r = Render(project_id=p.id, script_version=version, video_key=base + ".mp4", thumbnail_key=base + ".jpg", duration=seconds,
-               credits=credits, share_alike=any(x.share_alike for x in records.values()))
+        if not preview:
+            title = p.youtube.get("thumbnail_text") or p.script.get("title") or p.title
+            storage().put_file(base + ".jpg", render.thumbnail(video, min(1.0, seconds / 2), title, work, size), "image/jpeg")
+    silent = [x["scene"] + 1 for x in spoken if not x["mark"]]
+    notes = plan["problems"] + ([f"No voiceover yet for line(s) {', '.join(map(str, silent))}."] if silent else [])
+    return {"key": base, "seconds": seconds, "credits": credits, "notes": notes,
+            "share_alike": any(x.share_alike for x in records.values())}
+
+
+def preview_video(ctx: Ctx) -> dict:
+    p = workflow.project(ctx.db, ctx.job.project_id)
+    revision = timeline.revision(ctx.db, p)
+    made = build_video(ctx, p, preview=True)
+    # one preview per story: the one before is only a working copy and can always be made again
+    for old in ctx.db.query(Job).filter(Job.project_id == p.id, Job.kind == "preview", Job.id != ctx.job.id, Job.status == "done"):
+        if old.result.get("video_key"):
+            storage().delete(old.result["video_key"])
+            old.result = {**old.result, "video_key": ""}
+    return {"video_key": made["key"] + ".mp4", "seconds": made["seconds"], "revision": revision, "notes": made["notes"]}
+
+
+def render_video(ctx: Ctx) -> dict:
+    db = ctx.db
+    p = workflow.project(db, ctx.job.project_id)
+    if not p.script_approved:
+        raise StudioError("approve the script before rendering")
+    if timeline.needs_voice(p, timeline.current(db, p)) and (p.voiceover or {}).get("script_version") != p.script_version:
+        raise StudioError("generate the voiceover for the current script first")
+    version, revision = p.script_version, timeline.revision(db, p)
+    made = build_video(ctx, p, preview=False)
+    r = Render(project_id=p.id, script_version=version, timeline_revision=revision, video_key=made["key"] + ".mp4",
+               thumbnail_key=made["key"] + ".jpg", duration=made["seconds"], credits=made["credits"],
+               share_alike=made["share_alike"])
     db.add(r)
-    workflow.log(db, p.id, f"Video rendered ({seconds:.0f}s), waiting for your approval")
+    workflow.log(db, p.id, f"Video rendered ({made['seconds']:.0f}s), waiting for your approval")
     db.commit()
     return {"render_id": r.id}
 
@@ -205,7 +239,7 @@ def publish(ctx: Ctx) -> dict:
     return {"video_id": vid}
 
 
-HANDLERS = {"acquire": acquire, "analyze": analyze, "voiceover": voiceover, "render": render_video, "publish": publish}
+HANDLERS = {"acquire": acquire, "analyze": analyze, "voiceover": voiceover, "render": render_video, "preview": preview_video, "publish": publish}
 
 
 def run_job(db: Session, job_id: int) -> Job | None:

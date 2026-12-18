@@ -47,7 +47,7 @@ def get_json(http: httpx.Client, url: str, **kw) -> dict:
 
 
 THUMB_HOSTS = ("upload.wikimedia.org", "thumb.wikimedia.org", "commons.wikimedia.org", "archive.org", "images.pexels.com",
-               "cdn.pixabay.com", "cdn.coverr.co", "storage.coverr.co", "i.ytimg.com")
+               "cdn.pixabay.com", "cdn.coverr.co", "storage.coverr.co", "i.ytimg.com", "dmcdn.net")
 
 
 def allowed(url: str, hosts: tuple = MEDIA_HOSTS) -> bool:

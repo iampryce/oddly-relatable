@@ -23,6 +23,7 @@ class Wikimedia(Provider):
     key, name = "wikimedia", "Wikimedia Commons"
     note = "Freely licensed files. No key needed."
     min_interval = 1.5
+    kind = "Public archive"
 
     def search(self, http, query, limit):
         data = ask(http, {

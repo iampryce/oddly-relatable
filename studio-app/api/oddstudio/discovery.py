@@ -19,10 +19,6 @@ INSTRUCTION = re.compile(r"(free to (re)?use|real footage only|before (any )?dow
                          r"\b\d+[ -]?(second|sec|s)\b|\b(9:16|16:9|1:1)\b|\bchannel\b)", re.I)
 
 CATEGORIES = ("stock", "broll", "documentary", "educational", "historical", "archival")
-ROUTES = {"stock": ("pexels", "pixabay", "coverr"), "broll": ("pexels", "pixabay", "coverr"), "documentary": ("wikimedia",),
-          "educational": ("wikimedia", "pexels", "pixabay", "coverr"), "historical": ("internet_archive", "wikimedia"),
-          "archival": ("internet_archive", "wikimedia")}
-FALLBACK = ("wikimedia",)       # asked when none of a category's own sources is set up
 
 
 def keywords(text: str) -> list[str]:
@@ -62,7 +58,9 @@ EXPLICIT = re.compile(r"\b(porn\w*|xxx|nsfw|sex|sexual(ly)?|f[\*u]ck\w*|nude|nud
 # (war, nazi, battle) are not here: documentaries use them.
 EXTREME = re.compile(r"\b(zog|white power|white genocide|race war|heil hitler|sieg heil|great replacement|jared taylor|"
                      r"american renaissance|wehrwolf|jihad\w*|isis (video|execution)|al[- ]?qaeda (video|message)|"
-                     r"beheading\w*|behead(ed)?|snuff|gore|massacre footage|dead bod(y|ies)|corpses?|suicide (video|footage))\b"
+                     r"beheading\w*|behead(ed)?|snuff|gore|massacre footage|dead bod(y|ies)|corpses?|suicide (video|footage)|"
+                     r"(white|black|asian|arab|jewish|muslim|mexican|indian)s?( (people|guys?|man|men|girls?|kids?))? (vs\.?|versus) "
+                     r"(white|black|asian|arab|jewish|muslim|mexican|indian)s?( (people|guys?|man|men|girls?|kids?))? (fight\w*|brawl\w*))\b"
                      r"|(\bshoot|\bkill|\btear|\btore)\w* each other|\bkill(ing)? (jews|muslims|christians|blacks|whites)\b", re.I)
 
 
@@ -80,7 +78,8 @@ def unsafe(*texts: str) -> str:
 
 NEWS = re.compile(r"\b(news|president|prime minister|minister|parliament|congress(man|woman)?|senator|senate|election|campaign "
                   r"rally|press (briefing|conference)|briefing|white house|oval office|bilateral|spokesperson|remarks|statement|"
-                  r"address to|interview|broadcast|voa|cgtn|xinhua|governor|mayor|protests?|protesters?)\b", re.I)
+                  r"address to|interview|broadcast|voa|cgtn|xinhua|governor|mayor|protests?|protesters?|"
+                  r"gunman|gunshot|shot victim|police seek|stabb(ed|ing)|murder\w*)\b", re.I)
 TALK = re.compile(r"\b(webinar|lecture|seminar|podcast|commission meeting|council meeting|hearing|session|panel|keynote|"
                   r"conference|presentation|vlog)\b", re.I)
 
@@ -90,9 +89,10 @@ def need_from_words(words: list[str]) -> dict:
             "news_ok": False, "aspect": ""}
 
 
-def rank(need: dict, *, title: str, description: str = "", tags: str = "", creator: str = "", provider: str = "",
-         rights_status: str = "", duration=None, width=None, height=None) -> tuple[float, str]:
-    """Visual relevance first (up to about 75), then technical fit (20), then the licence (10)."""
+def rank(need: dict, *, title: str, description: str = "", tags: str = "", creator: str = "",
+         duration=None, width=None, height=None) -> tuple[float, str]:
+    """Visual relevance first (up to about 75), then technical fit (20). The licence plays no part: rights are shown beside
+    a result and enforced when a clip is acquired (rights.acquisition), never while searching."""
     head, rest = words_of(title + " " + tags), words_of(description)
     score, hits, why = 0.0, [], []
     for part, weight in (("subject", 40), ("action", 20), ("setting", 15)):
@@ -117,8 +117,6 @@ def rank(need: dict, *, title: str, description: str = "", tags: str = "", creat
     if not need.get("news_ok") and TALK.search(f"{title} {tags}"):
         score -= 20
         why.append("looks like a talk or meeting recording")
-    if provider in ROUTES.get(need.get("category") or "", ()):
-        score += 6
     if duration:
         if 4 <= duration <= 120:
             score += 8
@@ -131,11 +129,6 @@ def rank(need: dict, *, title: str, description: str = "", tags: str = "", creat
     if width and height and need.get("aspect"):
         wide, want_wide = width > height, need["aspect"] == "16:9"
         score += 6 if wide == want_wide else 0
-    score += {"allowed": 10, "prohibited": -20}.get(rights_status, 0)
-    if rights_status == "prohibited":
-        why.append("licence forbids this use")
-    elif rights_status == "permission_required":
-        why.append("needs the creator's permission")
     return round(score, 1), "; ".join(why)
 
 
@@ -148,11 +141,9 @@ def same_clip(title: str, duration) -> tuple[str, int] | None:
     return (name, round(duration)) if name and duration else None
 
 
-def route(category: str, configured: set[str]) -> tuple[list[str], list[str]]:
-    """(sources to ask, preferred sources that are not set up)."""
-    wanted = ROUTES.get(category, FALLBACK)
-    use = [k for k in wanted if k in configured]
-    return use or [k for k in FALLBACK if k in configured], [k for k in wanted if k not in configured]
+def route(configured: set[str], known) -> tuple[list[str], list[str]]:
+    """(every configured source; sources that are not set up). No source is preferred."""
+    return sorted(k for k in known if k in configured), sorted(k for k in known if k not in configured)
 
 
 def shown(candidate) -> bool:

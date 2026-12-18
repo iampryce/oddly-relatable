@@ -58,6 +58,8 @@ export default function Story() {
   const {data: s, error, reload} = useData<any>(`/stories/${id}`);
   const busyJobs = s?.jobs.some((j: any) => j.status === 'queued' || j.status === 'running');
   const [all, setAll] = useState(false);
+  const [opened, setOpened] = useState<number[]>([]);      // scenes showing every result
+  const [none, setNone] = useState<number | null>();         // where the sources had nothing further
   const action = useAction(reload);
   usePoll(!!busyJobs, reload);    // live progress while a task runs
   if (!s) return <><Problem error={error} /><p className="sub">Loading…</p></>;
@@ -65,15 +67,34 @@ export default function Story() {
   const footage = s.footage.filter((a: any) => a.kind === 'footage');
   const scenes = s.script.scenes || [];
   const render = s.render;
-  const candidates = all ? s.candidates : s.candidates.slice(0, 6);
+  // The last search first, in its own order; older results after it.
+  const latest: number[] = s.search.latest || [];
+  const place = (c: any) => latest.includes(c.id) ? latest.indexOf(c.id) : latest.length;
+  const ordered = [...s.candidates].sort((a: any, b: any) => place(a) - place(b));
+  const candidates = all ? ordered : ordered.slice(0, 6);
   const original = s.original;
   const current = original
     ? ORIGINAL_STEP[s.status] ?? (render || s.voiceover.current ? 4 : s.script_approved ? 3 : 1)
     : STEP[s.status] ?? (render ? 5 : s.voiceover.current ? 5 : s.script_approved ? 4 : scenes.length ? 3 : footage.length ? 2 : 1);
   const at = original ? {voice: 3, video: 4, youtube: 5} : {voice: 4, video: 5, youtube: 6};
   // Search results, scene by scene. Every format shows them here, whoever searched (this button or Claude).
+  // None of these will do: ask the sources for further results, keeping what is here.
+  const findMore = (scene: number | null) => <button type="button" className="btn" disabled={!!action.busy}
+    onClick={() => action.run(`more${scene}`, async () => {
+      const {added} = await api(`/stories/${id}/search-more`, {body: {scene}});
+      setNone(added ? undefined : scene);
+      if (scene === null) setAll(true); else setOpened(o => o.includes(scene) ? o : [...o, scene]);
+    })}>{action.busy === `more${scene}` ? 'Asking the sources…' : none === scene ? 'Nothing further, try other words' : 'Find more'}</button>;
+  const sources = !!s.search.report.length && (
+    <ul className="card mb-3 grid gap-1 text-sm sm:grid-cols-2" aria-label="Sources searched">
+      {s.search.report.map((r: any) => <li key={r.key}><span className="font-medium">{r.name}</span> <span className="text-muted">({r.kind})</span>: {
+        r.status === 'searched' ? `${r.results} result(s)` : r.status === 'not_asked' ? 'not asked'
+          : <span className="text-bad">{r.status === 'not_set_up' ? 'not searched. ' : r.status === 'failed' ? 'failed. ' : `${r.results} result(s), then failed. `}{r.detail}</span>}</li>)}
+    </ul>
+  );
   const sceneSearch = (
     <>
+    {sources}
     <div className="mb-3"><button type="button" className="btn" disabled={!!action.busy} onClick={() => post('scenes', '/search-scenes')}>{action.busy === 'scenes' ? 'Searching each scene…' : scenes.length ? 'Find footage for each scene' : 'Find footage for this idea'}</button></div>
     {s.scene_plan.map((plan: any) => {
       const found = plan.results.map((r: any) => s.candidates.find((c: any) => c.id === r.candidate_id)).filter((c: any) => c && c.status !== 'rejected');
@@ -81,7 +102,12 @@ export default function Story() {
         <div key={plan.scene} className="mb-6">
           <h3 className="h2">Scene {plan.scene}</h3>
           <p className="sub mb-3">{plan.description || plan.queries.join(', ')}</p>
-          {found.length ? <Candidates items={found.slice(0, all ? 20 : 3)} reload={reload} /> : <p className="sub">Nothing suitable found for this scene.</p>}
+          {found.length ? <Candidates items={opened.includes(plan.scene) ? found : found.slice(0, 3)} reload={reload} /> : <p className="sub">Nothing was found for this scene.</p>}
+          <div className="mt-3 flex flex-wrap gap-2">
+            {found.length > 3 && <button type="button" className="btn" onClick={() => setOpened(opened.includes(plan.scene) ? opened.filter(n => n !== plan.scene) : [...opened, plan.scene])}>
+              {opened.includes(plan.scene) ? 'Show top 3' : `Show all ${found.length}`}</button>}
+            {findMore(plan.scene)}
+          </div>
         </div>
       );
     })}
@@ -118,7 +144,9 @@ export default function Story() {
       <Step n={2} title={original ? 'Visuals' : 'Your clips'} current={current} done={!!footage.length && current > 2}>
         {original && <p className="sub mb-3">Find footage below or add your own picture or video for each scene, then choose it for that scene under <Link className="link" href={`/editor/${id}`}>Edit scenes</Link> (or ask Claude to). The studio does not generate pictures.</p>}
         {sceneSearch}
+        {!s.scene_plan.length && s.candidates.length > 6 && <button className="btn mb-3" onClick={() => setAll(!all)}>{all ? 'Show top 6' : `Show all ${s.candidates.length}`}</button>}
         {!s.scene_plan.length && !!s.candidates.length && <Candidates items={candidates} reload={reload} />}
+        {!s.scene_plan.length && !!s.search.latest && <div className="mb-3">{findMore(null)}</div>}
         <div className="mb-3"><Upload projectId={Number(id)} onDone={reload} /></div>
         <div className="grid-cards">{footage.map((a: any) => <Asset key={a.id} a={a} reload={reload} projectId={Number(id)} />)}</div>
       </Step>
@@ -126,12 +154,13 @@ export default function Story() {
       </> : <>
       <Step n={1} title="Find footage" current={current} done={!!footage.length}>
         <Search busy={action.busy === 'search'} initial="" onSearch={(queries, providers) => post('search', '/search', {queries, providers})} />
-        {!!s.research.errors && Object.entries(s.research.errors as Record<string, string>).map(([k, v]) => <p key={k} className="sub text-bad">{k}: {v}</p>)}
+        {Object.entries(s.search.errors as Record<string, string>).map(([k, v]) => <p key={k} className="sub text-bad">{k}: {v}</p>)}
         {!!s.candidates.length && !s.scene_plan.length && <div className="mb-3 flex gap-2">
           {s.candidates.length > 6 && <button className="btn" onClick={() => setAll(!all)}>{all ? 'Show top 6' : `Show all ${s.candidates.length}`}</button>}
         </div>}
         {sceneSearch}
         {!s.scene_plan.length && <Candidates items={candidates} reload={reload} />}
+        {!s.scene_plan.length && !!s.search.latest && <div className="mt-3">{findMore(null)}</div>}
       </Step>
 
       <Step n={2} title={original ? 'Visuals' : 'Your clips'} current={current} done={!!footage.length && current > 2}>
@@ -169,8 +198,10 @@ export default function Story() {
         <div className="card flex flex-wrap items-start gap-5">
           {render && <video key={render.url} src={render.url} poster={render.thumbnail} controls className="w-64 rounded-xl bg-black" />}
           <div className="space-y-3">
+            {!!footage.length && <Link className="btn btn-primary" href={`/timeline/${id}`}>Open the video editor</Link>}
+            {!!s.timeline_revision && <p className="text-sm text-muted">Rendering uses your saved timeline.</p>}
             <button className="btn" disabled={!s.voiceover.current || !s.script_approved || !!action.busy} onClick={() => post('render', '/render')}>{render ? 'Render again' : 'Render video'}</button>
-            {render && !render.current && <p className="text-sm text-accent">This video is from an older script.</p>}
+            {render && !render.current && <p className="text-sm text-accent">This video is from an older script or timeline.</p>}
             {render?.credits && <p className="max-w-md whitespace-pre-line text-xs text-muted">{render.credits}</p>}
             {render?.current && !render.approved && <button className="btn btn-primary block" onClick={() => post('ok', '/render/approve', {render_id: render.id})}>Approve this video</button>}
             {render && <a className="btn" href={render.url} download>Download MP4</a>}

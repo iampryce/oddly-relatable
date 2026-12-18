@@ -7,8 +7,9 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from oddstudio import config, db, options, secrets_store, storage, queue
+from oddstudio import config, db, options, providers, secrets_store, storage, queue
 from oddstudio.auth import hash_password
 
 PASSWORD = "a-test-password-123"
@@ -34,6 +35,10 @@ class StudioTest(unittest.TestCase):
                           SESSION_SECRET="t" * 40, OWNER_EMAIL="owner@example.com", COOKIE_SECURE="false",
                           OWNER_PASSWORD_HASH=hash_password(PASSWORD, iterations=1000), REDIS_URL="", AUTH_DISABLED="false")
         self._reset()
+        # Dailymotion needs no key, so it would be asked for real: tests never use the network.
+        offline = mock.patch.object(providers.ALL["dailymotion"], "search", return_value=[])
+        offline.start()
+        self.addCleanup(offline.stop)
         db.Base.metadata.create_all(db.engine())
         self.db = db.new_session()
 

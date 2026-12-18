@@ -1,0 +1,147 @@
+"""The video editor's timeline: what gets rendered.
+
+A clip is a window (`in` to `out`, seconds) into a stored file; the file itself is never changed. Clips play one after
+another. A narration line starts with the first clip of its scene (or when the line before it ends) and never changes a
+clip's length: a line that does not fit is reported, and the final render is refused.
+
+    {"clips": [{id, asset_id, in, out, scene, focus, fit, transition, sfx_asset_id}], "muted": [scene, ...],
+     "fit": "crop" | "blur" | None, "captions": bool | None, "script_version": n}
+
+`fit` is how a picture fills the frame: "crop" is full screen, "blur" the whole picture over a blurred copy of itself. A
+clip's own choice wins over the video's, which wins over the studio setting. None means "not chosen here".
+
+`scene` is the 0-based script scene whose narration the clip belongs to (or None).
+"""
+from __future__ import annotations
+
+from sqlalchemy.orm import Session
+
+from .agents import writer
+from .errors import StudioError
+from .models import Asset, Project, Timeline, TimelineRevision, now
+
+FPS = 30
+MIN_CLIP = 0.2
+MAX_STILL = 60.0        # a picture has no length of its own
+FITS = ("crop", "blur")
+
+
+def row(db: Session, p: Project) -> Timeline | None:
+    return db.get(Timeline, p.id)
+
+
+def revision(db: Session, p: Project) -> int:
+    saved = row(db, p)
+    return saved.revision if saved else 0
+
+
+def from_script(p: Project) -> dict:
+    clips = [{"id": f"s{i + 1}", "asset_id": s["asset_id"], "in": s["start"], "out": s["end"], "scene": i,
+              "focus": s.get("focus", 0.5), "transition": s.get("transition", "cut"), "sfx_asset_id": s.get("sfx_asset_id")}
+             for i, s in enumerate(p.script.get("scenes", [])) if s.get("asset_id")]
+    return {"clips": clips, "muted": [], "script_version": p.script_version}
+
+
+def current(db: Session, p: Project) -> dict:
+    """The saved timeline, or the one the script describes until something is edited."""
+    saved = row(db, p)
+    return saved.data if saved else from_script(p)
+
+
+def check(db: Session, p: Project, data: dict) -> dict:
+    footage = {a.id: a for a in writer.footage(db, p)}
+    scenes = len(p.script.get("scenes", []))
+    clips, seen = [], set()
+    items = data.get("clips")
+    if not isinstance(items, list) or len(items) > 100:
+        raise StudioError("a timeline holds up to 100 clips")
+    for n, c in enumerate(items, 1):
+        try:
+            cid, asset = str(c["id"])[:40], footage[c["asset_id"]]
+            start, end = round(float(c["in"]), 3), round(float(c["out"]), 3)
+            focus = min(max(float(c.get("focus", 0.5)), 0.0), 1.0)
+        except KeyError:
+            raise StudioError(f"clip {n} uses footage that is not part of this story")
+        except (TypeError, ValueError):
+            raise StudioError(f"clip {n} needs numeric start and end times")
+        longest = asset.duration or MAX_STILL
+        end = min(end, round(longest, 3))
+        if not cid or cid in seen:
+            raise StudioError(f"clip {n} needs its own id")
+        if not (0 <= start and end - start >= MIN_CLIP - 1e-6):
+            raise StudioError(f"clip {n} must be at least {MIN_CLIP} s long and inside its file")
+        scene = c.get("scene")
+        if scene is not None and not (isinstance(scene, int) and 0 <= scene < scenes):
+            scene = None
+        seen.add(cid)
+        clips.append({"id": cid, "asset_id": asset.id, "in": start, "out": end, "scene": scene, "focus": focus,
+                      "transition": "fade" if c.get("transition") == "fade" else "cut",
+                      "sfx_asset_id": c.get("sfx_asset_id") or None, "fit": c.get("fit") if c.get("fit") in FITS else None})
+    muted = sorted({m for m in data.get("muted", []) if isinstance(m, int) and 0 <= m < scenes})
+    captions = data.get("captions")
+    return {"clips": clips, "muted": muted, "script_version": p.script_version,
+            "fit": data.get("fit") if data.get("fit") in FITS else None,
+            "captions": captions if isinstance(captions, bool) else None}
+
+
+def needs_voice(p: Project, data: dict) -> bool:
+    """Whether any narration line is to be heard. A video with every line left out is a video without voiceover."""
+    return any(s.get("narration") and i not in data.get("muted", []) for i, s in enumerate(p.script.get("scenes", [])))
+
+
+def save(db: Session, p: Project, data: dict, base: int, user: str) -> None:
+    """`base` is the revision the edit started from: an older one is refused rather than silently overwriting."""
+    saved = row(db, p)
+    if base != (saved.revision if saved else 0):
+        raise StudioError("the timeline was changed elsewhere: reload it and make your edit again")
+    clean = check(db, p, data)
+    if saved is None:
+        saved = Timeline(project_id=p.id, revision=0, data=clean, updated_by=user)
+        db.add(saved)
+    saved.revision, saved.data, saved.updated_by, saved.updated_at = saved.revision + 1, clean, user, now()
+    db.add(TimelineRevision(project_id=p.id, revision=saved.revision, data=clean, saved_by=user))
+    db.commit()
+
+
+def frames(seconds: float) -> float:
+    """Video is whole frames, so positions are worked out from what will actually be rendered."""
+    return round(seconds * FPS) / FPS
+
+
+def layout(p: Project, data: dict) -> dict:
+    """Where every clip and narration line lands, and what is wrong."""
+    clips, t = [], 0.0
+    for c in data["clips"]:
+        length = frames(c["out"] - c["in"])
+        clips.append({**c, "start": round(t, 3), "length": round(length, 3)})
+        t += length
+    total = round(t, 3)
+
+    scenes = p.script.get("scenes", [])
+    vo = p.voiceover or {}
+    voiced = bool(vo) and vo.get("script_version") == p.script_version
+    lines = []
+    for i, scene in enumerate(scenes):
+        if not scene.get("narration"):
+            continue
+        mark = vo["scenes"][i] if voiced and i < len(vo["scenes"]) else None
+        seconds = vo["clips"][mark]["seconds"] if mark else len(scene["narration"].split()) / 2.5
+        anchor = next((c for c in clips if c["scene"] == i), None)
+        lines.append({"scene": i, "text": scene["narration"], "seconds": round(seconds, 3), "voiced": bool(mark),
+                      "mark": mark, "muted": i in data.get("muted", []), "start": anchor["start"] if anchor else None})
+    free = 0.0
+    for line in sorted((x for x in lines if x["start"] is not None and not x["muted"]), key=lambda x: x["start"]):
+        line["start"] = round(max(line["start"], free), 3)
+        free = line["start"] + line["seconds"]
+
+    problems = [] if clips else ["The timeline has no clips."]
+    for line in lines:
+        if line["muted"] or not clips:
+            continue
+        if line["start"] is None:
+            problems.append(f"Line {line['scene'] + 1} has no clip. Add a clip for its scene, or leave the line out.")
+        elif line["start"] + line["seconds"] > total + 0.05:
+            over = line["start"] + line["seconds"] - total
+            problems.append(f"Line {line['scene'] + 1} runs {over:.1f} s past the end of the video. Lengthen a clip, "
+                            "shorten the line, or leave it out.")
+    return {"clips": clips, "lines": lines, "total": total, "problems": problems}

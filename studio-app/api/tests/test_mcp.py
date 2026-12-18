@@ -326,7 +326,7 @@ class McpServer(StudioTest):
             # A permission Claude records is not a permission until the owner confirms it in the dashboard.
             self.call("register_permission", candidate_id=bad["candidate_id"], granted_by="Bo",
                       evidence="Bo agreed by message on 2026-12-01 to editing and monetised use.")
-            self.assertIn("confirmed", self.refused("acquire_footage", candidate_id=bad["candidate_id"], checked_source=True))
+            self.assertIn("confirm it in the dashboard", self.refused("acquire_footage", candidate_id=bad["candidate_id"], checked_source=True))
             self.assertEqual(self.client().post(f"/api/candidates/{bad['candidate_id']}/permission/confirm").status_code, 200)
             self.assertTrue(self.call("check_usage_rights", candidate_id=bad["candidate_id"])["can_be_acquired"])
 

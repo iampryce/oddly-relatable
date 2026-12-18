@@ -1,5 +1,5 @@
 /** The services' own logos (Simple Icons), so people recognise them at a glance. */
-import {siClaude, siElevenlabs, siInternetarchive, siPexels, siPixabay, siWikimediacommons, siYoutube} from 'simple-icons';
+import {siClaude, siDailymotion, siElevenlabs, siInternetarchive, siPexels, siPixabay, siWikimediacommons, siYoutube} from 'simple-icons';
 import {Film, HardDriveUpload, Mic} from 'lucide-react';
 
 const BRANDS: Record<string, {name: string; icon: {path: string; hex: string}}> = {
@@ -9,6 +9,7 @@ const BRANDS: Record<string, {name: string; icon: {path: string; hex: string}}> 
   pexels: {name: 'Pexels', icon: siPexels},
   pixabay: {name: 'Pixabay', icon: siPixabay},
   youtube: {name: 'YouTube', icon: siYoutube},
+  dailymotion: {name: 'Dailymotion', icon: siDailymotion},
   elevenlabs: {name: 'ElevenLabs', icon: siElevenlabs},
 };
 

@@ -11,13 +11,13 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import ConfigDict, BaseModel, Field
 from sqlalchemy.orm import Session
 
-from . import assets, discovery, formats, options, providers, rights, secrets_store, usage, voice, workflow, youtube
+from . import assets, discovery, formats, options, providers, rights, secrets_store, timeline, usage, voice, workflow, youtube
 from .agents import publisher, research, writer
 from .auth import current_user
 from .config import get_settings
 from .db import get_db
 from .errors import StudioError
-from .models import (ApiUsage, Asset, Candidate, Event, Job, McpOperation, Project, ProjectAsset, Publication, Render,
+from .models import (ApiUsage, Asset, Candidate, Event, Job, McpOperation, Project, ProjectAsset, Publication, Render, Timeline, TimelineRevision,
                      ResearchSession, ScriptRevision,
                      OAuthRecord)
 from .queue import enqueue
@@ -40,10 +40,14 @@ def job_json(j: Job, titles: dict | None = None) -> dict:
 
 
 def candidate_json(c: Candidate) -> dict:
+    p = providers.ALL.get(c.provider)
+    downloads = bool(p) and rights.downloadable(p.downloads, c.license_name)
+    permitted = bool((c.permission or {}).get("confirmed_by"))
+    gate = rights.acquisition(p.name if p else c.provider, bool(p) and p.downloads, c.rights, c.license_name, permitted)
     return {**row(c, "id", "project_id", "provider", "title", "description", "creator", "source_url", "thumbnail_url",
                   "preview_url", "duration", "width", "height", "license_name", "license_url", "rights", "score", "reason", "status",
                   "permission"),
-            "downloads": providers.ALL[c.provider].downloads if c.provider in providers.ALL else False}
+            "downloads": downloads, "acquisition": gate, "source_type": p.kind if p else ""}
 
 
 def asset_json(db: Session, a: Asset) -> dict:
@@ -56,9 +60,9 @@ def asset_json(db: Session, a: Asset) -> dict:
                           "created_at") if r else None}
 
 
-def render_json(r: Render, p: Project) -> dict:
+def render_json(db: Session, r: Render, p: Project) -> dict:
     return {**row(r, "id", "script_version", "duration", "credits", "share_alike", "approved", "created_at"),
-            "url": url(r.video_key), "thumbnail": url(r.thumbnail_key), "current": r.script_version == p.script_version}
+            "url": url(r.video_key), "thumbnail": url(r.thumbnail_key), "current": workflow.is_current(db, p, r)}
 
 
 def project_json(db: Session, p: Project) -> dict:
@@ -158,10 +162,12 @@ def story(pid: int, db: Session = Depends(get_db)):
             "voiceover": {"current": bool(vo) and vo.get("script_version") == p.script_version, "provider": vo.get("provider", ""),
                           "clips": clips},
             "youtube": p.youtube, "footage": [asset_json(db, a) for a in footage],
+            # the last search: what each source did, and its results in order ("research" above is the history)
+            "search": {k: (p.research or {}).get(k, empty) for k, empty in (("report", []), ("latest", []), ("errors", {}))},
             "candidates": [candidate_json(c) for c in db.query(Candidate).filter_by(project_id=pid).order_by(Candidate.score.desc())
                            if discovery.shown(c)],
             "scene_plan": (p.research or {}).get("scene_plan", []),
-            "render": render_json(render, p) if render else None,
+            "render": render_json(db, render, p) if render else None, "timeline_revision": timeline.revision(db, p),
             "publications": [row(x, "id", "status", "privacy", "publish_at", "video_id", "error", "created_at")
                              for x in db.query(Publication).filter_by(project_id=pid).order_by(Publication.id.desc())],
             "jobs": [job_json(j) for j in db.query(Job).filter_by(project_id=pid).order_by(Job.id.desc()).limit(10)],
@@ -176,7 +182,7 @@ def delete_story(pid: int, db: Session = Depends(get_db)):
     if db.query(Publication).filter_by(project_id=pid).count():
         raise StudioError("a published story is kept as a record and cannot be deleted")
     db.query(ProjectAsset).filter_by(project_id=pid).delete()
-    for model in (Candidate, Render, Job, ResearchSession, ScriptRevision):
+    for model in (Candidate, Render, Job, ResearchSession, ScriptRevision, Timeline, TimelineRevision):
         db.query(model).filter_by(project_id=pid).delete()
     db.delete(p)
     db.commit()
@@ -227,6 +233,16 @@ def search_scenes(pid: int, db: Session = Depends(get_db)):
     p = workflow.project(db, pid)
     plan = discovery.auto_plan(p.prompt or p.title, p.script.get("scenes", []), p.content_format)
     return research.search_scenes(db, p, plan)
+
+
+class More(BaseModel):
+    scene: int | None = None
+
+
+@router.post("/stories/{pid}/search-more")
+def search_more(pid: int, body: More, db: Session = Depends(get_db)):
+    """Further results when none of those shown will do."""
+    return research.more(db, workflow.project(db, pid), body.scene)
 
 
 @router.post("/candidates/{cid}/reject")
@@ -301,6 +317,70 @@ class Edit(BaseModel):
 @router.put("/stories/{pid}/edit")
 def put_edit(pid: int, body: Edit, db: Session = Depends(get_db)):
     return workflow.set_edit(db, workflow.project(db, pid), body.model_dump(exclude_unset=True))
+
+
+def timeline_json(db: Session, p: Project) -> dict:
+    data = timeline.current(db, p)
+    saved = timeline.row(db, p)
+    vo = p.voiceover or {}
+    preview = db.query(Job).filter_by(project_id=p.id, kind="preview").order_by(Job.id.desc()).first()
+    render = workflow.latest_render(db, p)
+    return {**timeline.layout(p, data), "revision": saved.revision if saved else 0, "muted": data.get("muted", []),
+            "fit": data.get("fit") or (p.edit or {}).get("fit") or options.get(db, "edit")["fit"],
+            "captions": data["captions"] if data.get("captions") is not None else (p.edit or {}).get("captions", options.get(db, "edit")["captions"]),
+            "needs_voice": timeline.needs_voice(p, data),
+            "script_changed": bool(saved) and data.get("script_version") != p.script_version,
+            "title": p.title, "aspect": p.aspect, "script_version": p.script_version, "script_approved": p.script_approved,
+            "has_narration": any(s.get("narration") for s in p.script.get("scenes", [])),
+            "voice_current": bool(vo) and vo.get("script_version") == p.script_version,
+            "footage": [asset_json(db, a) for a in writer.footage(db, p)],
+            "preview": preview and {"status": preview.status, "progress": preview.progress, "error": preview.error,
+                                    "url": url(preview.result.get("video_key", "")), "notes": preview.result.get("notes", []),
+                                    "current": preview.payload.get("revision") == (saved.revision if saved else 0)
+                                    and preview.payload.get("script") == p.script_version and preview.payload.get("edit") == (p.edit or {})},
+            "render": render_json(db, render, p) if render else None,
+            "jobs": [job_json(j) for j in db.query(Job).filter_by(project_id=p.id).order_by(Job.id.desc()).limit(3)]}
+
+
+@router.get("/stories/{pid}/timeline")
+def get_timeline(pid: int, db: Session = Depends(get_db)):
+    return timeline_json(db, workflow.project(db, pid))
+
+
+class TimelineSave(BaseModel):
+    revision: int
+    clips: list[dict]
+    muted: list[int] = []
+    fit: str | None = None
+    captions: bool | None = None
+
+
+@router.put("/stories/{pid}/timeline")
+def put_timeline(pid: int, body: TimelineSave, db: Session = Depends(get_db), user: str = Depends(current_user)):
+    p = workflow.project(db, pid)
+    timeline.save(db, p, body.model_dump(exclude={"revision"}), body.revision, user)
+    workflow.refresh_status(db, p)      # an earlier render is out of date from now
+    db.commit()
+    return timeline_json(db, p)
+
+
+class Revision(BaseModel):
+    revision: int
+
+
+@router.post("/stories/{pid}/timeline/rebuild")
+def rebuild_timeline(pid: int, body: Revision, db: Session = Depends(get_db), user: str = Depends(current_user)):
+    """Start again from the script's clips. The edits replaced stay in the saved revisions."""
+    p = workflow.project(db, pid)
+    timeline.save(db, p, timeline.from_script(p), body.revision, user)
+    workflow.refresh_status(db, p)
+    db.commit()
+    return timeline_json(db, p)
+
+
+@router.post("/stories/{pid}/timeline/preview")
+def preview_timeline(pid: int, db: Session = Depends(get_db)):
+    return job_json(workflow.request_preview(db, workflow.project(db, pid)))
 
 
 @router.post("/stories/{pid}/voiceover")

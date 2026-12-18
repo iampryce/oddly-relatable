@@ -57,7 +57,7 @@ class Workflow(StudioTest):
         script = api.get(f"/api/stories/{pid}").json()["script"]
         script["scenes"] = [
             {"asset_id": asset["id"], "start": 0, "end": 2, "narration": "Somebody stopped {to} help.", "transition": "fade"},
-            {"asset_id": asset["id"], "start": 2, "end": 2.5, "narration": "It was a small thing.", "fit": "crop"}]
+            {"asset_id": asset["id"], "start": 2, "end": 4, "narration": "It was a small thing.", "fit": "crop"}]
         self.assertEqual(api.put(f"/api/stories/{pid}/script", json=script).status_code, 200)
         version = api.get(f"/api/stories/{pid}").json()["script_version"]
         self.assertEqual(api.post(f"/api/stories/{pid}/script/approve", json={"version": version - 1}).status_code, 409)
@@ -74,7 +74,7 @@ class Workflow(StudioTest):
         render = self.db.query(Render).one()
         info = probe(storage().local_path(render.video_key))
         self.assertEqual((info["width"], info["height"], info["has_audio"]), (1080, 1920, True))
-        self.assertAlmostEqual(info["duration"], 2 * 1.8 + 2.0, delta=0.4)
+        self.assertAlmostEqual(info["duration"], 2 + 2 + 2.0, delta=0.2)   # the chosen windows and the outro
         self.assertIn("Ann", render.credits)
         self.assertEqual(self.db.get(Project, pid).status, "awaiting_final_approval")
 

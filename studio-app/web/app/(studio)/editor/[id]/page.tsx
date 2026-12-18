@@ -32,6 +32,7 @@ export default function EditStory() {
     <>
       <Header title={`Edit: ${s.title}`} sub="Saving a changed script asks for your approval again.">
         <Link className="btn" href={`/stories/${id}`}>Back to story</Link>
+        <Link className="btn" href={`/timeline/${id}`}>Video editor</Link>
         {script && <button className="btn btn-primary" disabled={!!action.busy} onClick={save}>Save</button>}
       </Header>
       <Problem error={action.error} />

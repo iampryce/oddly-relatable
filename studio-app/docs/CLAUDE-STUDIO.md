@@ -1,5 +1,11 @@
 # Claude-powered studio: setup and reference
 
+## Rights policy
+
+Rights checks never filter discovery. Every set-up source is searched whatever its licences, all results are kept, and
+rights are shown beside each one. They are enforced when a clip is acquired: a blocked clip says why and what would
+resolve it. A reusable-only filter applies only when asked for.
+
 ## How it fits together
 
     Claude app (your subscription) ── HTTPS :443 /mcp, OAuth ──► Caddy ──► mcp  (barnaby-studio-mcp)
@@ -88,7 +94,7 @@ Then `preview_candidates` shows Claude each result's thumbnail beside its scene,
 Stock footage is marked illustrative: never present it as evidence of a real event.
 
 - **Ranking:** whole-word matches of subject, action and setting in the title, description and tags; then shot type,
-  source, length, resolution, shape, and licence last. News and political material is pushed down unless a scene asks.
+  source, length, resolution and shape. The licence plays no part. News and political material is pushed down unless a scene asks.
 - **Safety:** sexually explicit and extremist material is refused by its published text (title, description, creator,
   tags), for every source. Pixabay is also asked for safe results. Pictures are not classified automatically.
 - **Politeness:** one request at a time per source, with a pause; a source that fails is left alone for that search.
