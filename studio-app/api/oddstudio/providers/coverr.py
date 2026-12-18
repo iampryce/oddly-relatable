@@ -1,12 +1,12 @@
 """Coverr stock video (free key: 50 searches an hour). AI-made and premium (watermarked) clips are left out.
 
-The key goes in a header, never in the address. Download addresses are signed and expire after about a day, so they
+The key goes in a header, never in the address. Coverr's docs say file addresses may be signed and expire, so they
 are fetched again when a clip is approved. https://api.coverr.co/docs/
 """
 from ..errors import StudioError
 from ..net import get_json
 from ..secrets_store import secret
-from .base import Hit, Provider
+from .base import Hit, Provider, number
 from .stock import STAGED
 
 API = "https://api.coverr.co/videos"
@@ -31,7 +31,7 @@ class Coverr(Provider):
                    description=v.get("description") or "", tags=" ".join(map(str, tags)), creator="Coverr",
                    source_url=f"https://coverr.co/videos/{v.get('slug') or v['id']}", download_url=file,
                    preview_url=urls.get("mp4_preview") or file, thumbnail_url=v.get("thumbnail") or v.get("poster", ""),
-                   duration=v.get("duration"), width=v.get("max_width"), height=v.get("max_height"),
+                   duration=number(v.get("duration")), width=v.get("max_width"), height=v.get("max_height"),
                    license_name=LICENCE, license_url="https://coverr.co/license")
 
     def search(self, http, query, limit):

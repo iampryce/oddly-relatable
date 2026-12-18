@@ -93,9 +93,9 @@ class Sources(StudioTest):
 
     def test_coverr_leaves_out_ai_and_premium_clips_and_asks_for_its_credit(self):
         seen = []
-        item = lambda n, **kw: {"id": n, "title": f"Clip {n}", "duration": 8, "max_width": 1920, "max_height": 1080,
-                                "thumbnail": f"https://storage.coverr.co/t/{n}",
-                                "urls": {"mp4": f"https://storage.coverr.co/videos/{n}?token=t"}, **kw}
+        item = lambda n, **kw: {"id": n, "slug": f"clip-{n}", "title": f"Clip {n}", "duration": "8.5", "max_width": 1920, "max_height": 1080,
+                                "thumbnail": f"https://cdn.coverr.co/videos/{n}/thumbnail",
+                                "urls": {"mp4": f"https://cdn.coverr.co/videos/{n}/1080p.mp4"}, **kw}
 
         def reply(request):
             seen.append(request)
@@ -105,6 +105,8 @@ class Sources(StudioTest):
             secrets_store._cache = None
             found = providers.ALL["coverr"].search(http, "couple", 5)
         self.assertEqual([h.external_id for h in found], ["a"])
+        self.assertEqual((found[0].duration, found[0].source_url), (8.5, "https://coverr.co/videos/clip-a"))
+        self.assertTrue(net.allowed(found[0].download_url) and net.allowed(found[0].thumbnail_url, net.THUMB_HOSTS))
         self.assertEqual(seen[0].headers["x-api-key"], "k-123")
         self.assertNotIn("k-123", str(seen[0].url))
         assessed = rights.assess("coverr", found[0].license_name)

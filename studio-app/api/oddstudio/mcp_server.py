@@ -197,7 +197,8 @@ class ScenePlan(BaseModel):
     shot_type: str = Field("", max_length=40, description="wide, medium, close-up, aerial, time-lapse")
     category: Literal["stock", "broll", "documentary", "educational", "historical", "archival"] = Field(
         description="stock/broll: everyday illustration. documentary: real events. historical/archival: old film")
-    queries: list[str] = Field(min_length=1, max_length=3, description="searches of 2-3 words each, most specific first")
+    queries: list[str] = Field(min_length=1, max_length=3, description="searches of 1-3 words, most specific first. Stock sources need every word to match, "
+                                                           "so make the last one a single broad word, e.g. 'couple' or 'angry'")
     news_ok: bool = Field(False, description="true only if this scene really calls for news or political footage")
 
 
