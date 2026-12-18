@@ -10,6 +10,7 @@ import Upload from './Upload';
 function Card({c, reload}: {c: any; reload: () => void}) {
   const [open, setOpen] = useState(false);
   const [checked, setChecked] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [evidence, setEvidence] = useState('');
   const [grantedBy, setGrantedBy] = useState('');
   const [request, setRequest] = useState('');
@@ -24,24 +25,23 @@ function Card({c, reload}: {c: any; reload: () => void}) {
         ? <video src={c.preview_url} poster={c.thumbnail_url} controls autoPlay className="mb-3 aspect-video w-full rounded-lg bg-black" />
         : <button className="mb-3 block w-full cursor-pointer" onClick={() => setOpen(true)} disabled={!c.preview_url} aria-label="Preview"><Thumb src={c.thumbnail_url} className="aspect-video" /></button>}
       <p className="font-semibold leading-snug">{c.title.replace(/\.(webm|ogv|mp4|mov)$/i, '')}</p>
-      <p className="mb-3 mt-1 flex items-center gap-2 text-sm text-muted"><Brand name={c.provider} size={16} />{brandName(c.provider)} · {clock(c.duration)}{c.height ? ` · ${c.height >= 720 ? 'HD' : 'low quality'}` : ''}</p>
-      <div className="mb-3 flex flex-wrap items-center gap-1.5">
+      <p className="mb-3 mt-1 flex items-center gap-2 text-sm text-muted"><Brand name={c.provider} size={15} />{brandName(c.provider)} · {clock(c.duration)}</p>
+      <div className="mb-3">
         {permitted ? <Badge value="permission" label="Permission confirmed" />
           : allowed ? <Badge value="allowed" label="Free to use" />
           : c.rights.status === 'prohibited' ? <Badge value="prohibited" label="Cannot be used" />
           : <Badge value="permission_required" label="Ask the creator first" />}
-        <span className="text-sm text-muted">{c.rights.license}</span>
+        {c.status !== 'found' && <span className="ml-2"><Badge value={c.status} /></span>}
       </div>
-      <p className="mb-2 line-clamp-1 text-sm text-muted">By {c.creator || 'an unnamed creator'}</p>
-      <details className="mb-2 text-sm">
-        <summary className="cursor-pointer font-medium text-muted">Why this result, and what to check</summary>
-        <p className="mt-2 text-muted">{c.reason}</p>
+      <details className="mb-3 text-sm">
+        <summary className="min-h-11 cursor-pointer py-2.5 text-muted md:min-h-8 md:py-1">Details</summary>
+        <p className="mt-2 text-muted">By {c.creator || 'an unnamed creator'} · {c.rights.license}{c.height ? ` · ${c.height}p` : ''}</p>
+        <p className="mt-1 text-muted">{c.reason}</p>
         <ul className="mt-2 list-disc space-y-1 pl-5 text-muted">{[...c.rights.restrictions, ...c.rights.warnings].map((w: string) => <li key={w}>{w}</li>)}</ul>
       </details>
-      <p className="mb-3 text-sm"><a className="link" href={c.source_url} target="_blank" rel="noreferrer">Open the original page ↗</a></p>
       <Problem error={action.error} />
       {c.status === 'found' && (
-        <div className="space-y-2 border-t border-line pt-3">
+        <div className="space-y-3">
           {pending && <div className="rounded-lg border border-accent/40 bg-accent/10 p-3 text-xs">
             <p className="font-medium text-accent">{c.permission.recorded_by} recorded a permission. Check it before confirming.</p>
             <p className="mt-1">From {c.permission.granted_by}: {c.permission.evidence}</p>
@@ -53,16 +53,18 @@ function Card({c, reload}: {c: any; reload: () => void}) {
             <button className="btn" disabled={grantedBy.trim().length < 2 || evidence.trim().length < 30 || !!action.busy}
               onClick={() => action.run('perm', () => api(`/candidates/${c.id}/permission`, {body: {granted_by: grantedBy, evidence}}))}>Record written permission</button>
           </div>}
-          {c.downloads && usable && <>
-            <label className="flex gap-2 text-xs"><input type="checkbox" checked={checked} onChange={e => setChecked(e.target.checked)} />
+          {c.downloads && usable && !picking && <button className="btn btn-primary w-full" onClick={() => setPicking(true)}>Use this clip</button>}
+          {c.downloads && usable && picking && <>
+            <label className="flex min-h-11 items-center gap-3 text-sm"><input type="checkbox" className="size-5 shrink-0" checked={checked} onChange={e => setChecked(e.target.checked)} />
               I checked the original page. {allowed ? 'The uploader seems to own this video.' : 'The creator has given me permission.'}</label>
             <button className="btn btn-primary w-full" disabled={!checked || !!action.busy}
-              onClick={() => action.run('approve', () => api(`/candidates/${c.id}/approve`, {body: {checked_source: checked}}))}>Use this clip</button>
+              onClick={() => action.run('approve', () => api(`/candidates/${c.id}/approve`, {body: {checked_source: checked}}))}>Yes, download it</button>
           </>}
           {!c.downloads && <><p className="text-xs text-muted">This source does not allow downloading. Ask the creator for the file, then import it here.</p><Upload candidate={c} onDone={reload} /></>}
-          <div className="flex gap-2">
-            {(!allowed || !c.downloads) && <button className="btn" onClick={() => action.run('ask', async () => setRequest((await api(`/candidates/${c.id}/permission-request`)).text))}>Write a message asking permission</button>}
-            <button className="btn btn-danger" onClick={() => action.run('reject', () => api(`/candidates/${c.id}/reject`, {method: 'POST'}))}>Not this one</button>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <a className="link tap" href={c.source_url} target="_blank" rel="noreferrer">Original page ↗</a>
+            {(!allowed || !c.downloads) && <button className="link tap text-accent" onClick={() => action.run('ask', async () => setRequest((await api(`/candidates/${c.id}/permission-request`)).text))}>Ask permission</button>}
+            <button className="tap text-muted hover:text-bad" onClick={() => action.run('reject', () => api(`/candidates/${c.id}/reject`, {method: 'POST'}))}>Not this one</button>
           </div>
           {request && <textarea className="input" rows={8} readOnly value={request} onFocus={e => e.target.select()} />}
         </div>

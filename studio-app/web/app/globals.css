@@ -17,15 +17,17 @@
 body { @apply bg-ink text-text antialiased; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
 
 @layer components {
-  .card { @apply rounded-2xl border border-line bg-panel p-5 shadow-sm; }
-  .btn { @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-line bg-panel px-4 py-2.5 text-sm font-semibold transition hover:border-accent/50 hover:bg-panel2 disabled:cursor-not-allowed disabled:opacity-45; }
+  .card { @apply rounded-xl border border-line bg-panel p-5; }
+  .btn { @apply inline-flex cursor-pointer items-center justify-center min-h-12 gap-2 rounded-xl border border-line bg-panel px-5 py-2 text-base font-semibold md:min-h-10 md:px-4 md:text-sm transition hover:border-accent/50 hover:bg-panel2 disabled:cursor-not-allowed disabled:opacity-45; }
   .btn-primary { @apply border-accent bg-accent text-white hover:bg-accent hover:brightness-110; }
   .btn-danger { @apply border-bad/30 text-bad hover:border-bad/60 hover:bg-bad/5; }
-  .input { @apply w-full rounded-xl border border-line bg-panel px-3.5 py-2.5 text-[15px] outline-none focus:border-accent focus:ring-2 focus:ring-accent/20; }
+  .input { @apply min-h-12 w-full rounded-xl border border-line bg-panel px-3.5 py-2.5 text-base md:min-h-10 md:text-[15px] outline-none focus:border-accent focus:ring-2 focus:ring-accent/20; }
   .label { @apply mb-1.5 block text-sm font-medium text-muted; }
   .h1 { @apply text-3xl font-bold tracking-tight; }
   .h2 { @apply text-lg font-semibold; }
   .sub { @apply text-[15px] text-muted; }
   .grid-cards { @apply grid gap-4 sm:grid-cols-2 xl:grid-cols-3; }
+  /* Small text actions still need a finger-sized target on a phone. */
+  .tap { @apply inline-flex min-h-11 cursor-pointer items-center md:min-h-8; }
   a.link { @apply font-medium text-accent underline-offset-2 hover:underline; }
 }

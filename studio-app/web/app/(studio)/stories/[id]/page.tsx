@@ -111,7 +111,7 @@ export default function Story() {
 
       <Step n={6} current={current} done={s.publications.some((p: any) => p.video_id)}><Publish s={s} reload={reload} /></Step>
 
-      <details className="card"><summary className="cursor-pointer h2">History</summary>
+      <details className="card"><summary className="h2 min-h-11 cursor-pointer py-2 md:min-h-8 md:py-0.5">History</summary>
         <ul className="mt-3 space-y-1 text-sm">{s.events.map((e: any) => <li key={e.id}><span className="text-muted">{when(e.created_at)}</span> {e.message}</li>)}</ul></details>
     </>
   );

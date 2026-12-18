@@ -16,9 +16,9 @@ export default function Stories() {
     <>
       <Header title="My videos" sub="Every video you are working on." />
       <Problem error={error || action.error} />
-      <form className="mb-6 flex gap-2" onSubmit={e => { e.preventDefault(); action.run('new', async () => router.push(`/stories/${(await api('/stories', {body: {prompt}})).id}`)); }}>
+      <form className="mb-6 flex flex-col gap-2 sm:flex-row" onSubmit={e => { e.preventDefault(); action.run('new', async () => router.push(`/stories/${(await api('/stories', {body: {prompt}})).id}`)); }}>
         <input className="input" value={prompt} onChange={e => setPrompt(e.target.value)} placeholder="What is the story?" aria-label="New story" />
-        <button className="btn btn-primary" disabled={!prompt.trim()}>Create</button>
+        <button className="btn btn-primary shrink-0" disabled={!prompt.trim()}>Create</button>
       </form>
       {data && !data.length && <Empty title="No projects yet">Describe one above, or ask Claude to start one (<Link className="link" href="/integrations">connect Claude</Link>).</Empty>}
       <div className="grid-cards">
