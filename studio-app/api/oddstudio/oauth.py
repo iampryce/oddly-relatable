@@ -151,10 +151,10 @@ class Provider:
 
 PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Connect Claude | Barnaby Blinks Studio</title>
-<style>body{{background:#0d0f14;color:#e8e6e1;font:16px/1.5 system-ui;display:grid;place-items:center;min-height:100vh;margin:0}}
-main{{width:min(92vw,380px);background:#161a22;border:1px solid #2a303c;border-radius:14px;padding:28px}}
-input,button{{width:100%;box-sizing:border-box;margin-top:10px;padding:11px;border-radius:8px;border:1px solid #2a303c;background:#0d0f14;color:inherit;font:inherit}}
-button{{background:#f0b44c;color:#161208;border:0;font-weight:600}}.e{{color:#ff8a80}}small{{color:#9aa0ab}}</style>
+<style>body{{background:#f7f9fc;color:#111827;font:16px/1.5 system-ui;display:grid;place-items:center;min-height:100vh;margin:0}}
+main{{width:min(92vw,380px);background:#fff;border:1px solid #dfe5ee;border-radius:16px;padding:28px}}
+input,button{{width:100%;box-sizing:border-box;margin-top:10px;padding:11px;border-radius:10px;border:1px solid #dfe5ee;background:#fff;color:inherit;font:inherit}}
+button{{background:#2563eb;color:#fff;border:0;font-weight:600}}.e{{color:#b91c1c}}small{{color:#5b6474}}</style>
 <main><h2>Connect to the studio</h2><p><b>{client}</b> is asking to run your studio: search footage, write scripts,
 render and (after you approve a video) publish.</p><small>You will be returned to {host}. Only continue if you just
 started this connection yourself.</small>{error}

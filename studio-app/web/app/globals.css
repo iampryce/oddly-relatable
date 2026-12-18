@@ -1,17 +1,17 @@
 @import "tailwindcss";
 
-/* Light, warm and roomy: large targets, readable text, one clear accent. */
+/* Light and roomy: large targets, readable text, one blue accent. */
 @theme {
-  --color-ink: #faf7f2;
+  --color-ink: #f7f9fc;
   --color-panel: #ffffff;
-  --color-panel2: #f3eee6;
-  --color-line: #e7e0d4;
-  --color-text: #221d16;
-  --color-muted: #6d665b;
-  --color-accent: #b4530a;
-  --color-good: #1c7a4f;
-  --color-bad: #b42318;
-  --color-busy: #1d5fbf;
+  --color-panel2: #eef2f8;
+  --color-line: #dfe5ee;
+  --color-text: #111827;
+  --color-muted: #5b6474;
+  --color-accent: #2563eb;
+  --color-good: #15803d;
+  --color-bad: #b91c1c;
+  --color-busy: #0369a1;
 }
 
 body { @apply bg-ink text-text antialiased; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
