@@ -55,9 +55,15 @@ Then approve the video in the dashboard (Video Editor) before asking Claude to p
 Each project has a `content_format` (`comedy`, `storytelling`, `action`, `education`, `facts`, `documentary`), a
 destination `channel`, a length and a shape (9:16, 16:9, 1:1). Projects made before formats existed are documentaries.
 
-- **Documentary** uses footage search (below), rights checks and acquisition.
-- **The other five** plan a storyboard, then use footage found by scene search or pictures and clips the owner imports
-  (a picture becomes a 15 s still clip). The script cannot be approved until every scene has a visual.
+- **All six formats** can use scene-by-scene footage search, preview and selection.
+- **Original formats** (comedy, storytelling, action, education, facts) may use stock/B-roll as illustrative visuals,
+  or pictures and clips the owner imports (a picture becomes a 15 s still clip). Stock must never be represented as
+  footage of the fictional characters or as evidence that fictional events happened.
+- **Documentary** may use documentary, historical and archival sources to depict real events, but claims must be
+  supported by what the source and inspection establish.
+- **All formats** retain source inspection, rights verification and acquisition safeguards. Search or preview does
+  not grant permission to use a clip; acquire only when the licence permits the intended use or the owner confirms
+  written permission in the dashboard. Preserve attribution and restrictions.
 - The studio **does not generate** pictures, video, music or sound effects.
 - A channel is a label. Uploads go to the single connected YouTube account.
 - `create_story` requires `content_format`. Every tool refuses arguments it does not know, and the call log holds what
