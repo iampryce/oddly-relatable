@@ -8,7 +8,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, Field
+from pydantic import ConfigDict, BaseModel, Field
 from sqlalchemy.orm import Session
 
 from . import assets, formats, options, providers, rights, secrets_store, usage, voice, workflow, youtube
@@ -108,6 +108,7 @@ def content_formats(db: Session = Depends(get_db)):
 
 
 class NewStory(BaseModel):
+    model_config = ConfigDict(extra="forbid")      # a misnamed setting must not be silently replaced by a default
     title: str = ""
     prompt: str = ""
     content_format: str = formats.DEFAULT
@@ -123,6 +124,21 @@ def new_story(body: NewStory, db: Session = Depends(get_db)):
     return project_json(db, workflow.create_project(
         db, body.title, body.prompt, content_format=body.content_format, channel=body.channel,
         target_seconds=body.target_seconds, aspect=body.aspect))
+
+
+class StorySettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    content_format: str | None = None
+    channel: str | None = None
+    target_seconds: int | None = None
+    aspect: str | None = None
+
+
+@router.patch("/stories/{pid}/settings")
+def story_settings(pid: int, body: StorySettings, db: Session = Depends(get_db), user: str = Depends(current_user)):
+    p = workflow.project(db, pid)
+    workflow.update_settings(db, p, user, **body.model_dump())
+    return project_json(db, p)
 
 
 @router.get("/stories/{pid}")

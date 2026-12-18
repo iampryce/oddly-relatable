@@ -73,18 +73,51 @@ def project(db: Session, project_id: int) -> Project:
     return p
 
 
-def create_project(db: Session, title: str, prompt: str = "", *, content_format: str = formats.DEFAULT,
-                   channel: str = "", target_seconds: int | None = None, aspect: str = "9:16") -> Project:
-    title = (title or prompt or "Untitled story").strip()[:200]
+def check_settings(content_format: str, target_seconds: int | None, aspect: str) -> None:
     formats.get(content_format)
     if aspect not in formats.ASPECTS:
         raise StudioError("aspect ratio must be one of: " + ", ".join(formats.ASPECTS))
     if target_seconds is not None and not 10 <= target_seconds <= 180:
         raise StudioError("duration must be between 10 and 180 seconds")
+
+
+def render_limit(target_seconds: int) -> int:
+    return min(180, round(target_seconds * 1.25))     # narration rarely lands exactly, so leave some room
+
+
+def update_settings(db: Session, p: Project, user: str, *, content_format: str | None = None, channel: str | None = None,
+                    target_seconds: int | None = None, aspect: str | None = None) -> None:
+    """Format, channel, length and shape can change until the current script is approved."""
+    new = {"content_format": content_format, "channel": None if channel is None else channel.strip()[:80],
+           "target_seconds": target_seconds, "aspect": aspect}
+    new = {k: v for k, v in new.items() if v is not None}
+    if not new:
+        raise StudioError("say which setting to change")
+    if p.script_approved:
+        raise StudioError("the script is approved, so the settings are locked. Save the script again to reopen them")
+    check_settings(new.get("content_format", p.content_format), new.get("target_seconds"), new.get("aspect", p.aspect))
+    if not formats.is_original(new.get("content_format", p.content_format)) \
+            and any(not s.get("asset_id") for s in p.script.get("scenes", [])):
+        raise StudioError("this storyboard has scenes with no footage, which a documentary cannot have")
+    changed = [f"{k}: {getattr(p, k) or 'none'} -> {v or 'none'}" for k, v in new.items() if getattr(p, k) != v]
+    for k, v in new.items():
+        setattr(p, k, v)
+    if "target_seconds" in new:
+        p.edit = {**(p.edit or {}), "max_seconds": render_limit(new["target_seconds"])}
+    if changed:
+        log(db, p.id, f"{user} changed the settings ({', '.join(changed)})")
+    refresh_status(db, p)
+    db.commit()
+
+
+def create_project(db: Session, title: str, prompt: str = "", *, content_format: str = formats.DEFAULT,
+                   channel: str = "", target_seconds: int | None = None, aspect: str = "9:16") -> Project:
+    title = (title or prompt or "Untitled story").strip()[:200]
+    check_settings(content_format, target_seconds, aspect)
     p = Project(title=title, prompt=prompt.strip()[:4000], status="created", content_format=content_format,
                 channel=channel.strip()[:80], target_seconds=target_seconds, aspect=aspect)
-    if target_seconds:      # narration rarely lands exactly, so the render limit leaves some room
-        p.edit = {"max_seconds": min(180, round(target_seconds * 1.25))}
+    if target_seconds:
+        p.edit = {"max_seconds": render_limit(target_seconds)}
     db.add(p)
     db.flush()
     log(db, p.id, "Story created")

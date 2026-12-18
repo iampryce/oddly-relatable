@@ -20,7 +20,7 @@ from mcp.client.client import Client
 from mcp.client.streamable_http import streamable_http_client
 
 from oddstudio import config, mcp_server, oauth, options, rights, voice, workflow, youtube
-from oddstudio.models import Candidate, Job, McpOperation, OAuthRecord, Publication
+from oddstudio.models import Candidate, Job, McpOperation, OAuthRecord, Project, Publication
 from oddstudio.providers import ALL, Hit
 
 from .helpers import PASSWORD, StudioTest, make_clip
@@ -32,7 +32,7 @@ register_permission acquire_footage list_media_assets get_asset_details create_s
 update_script get_story_project generate_voiceover preview_voiceover create_video_project assemble_short render_video
 get_render_status get_render_result generate_youtube_metadata prepare_youtube_upload publish_to_youtube
 get_youtube_publish_status get_job_status cancel_job get_production_history get_video_frames record_video_observations
-approve_script list_formats""".split()
+approve_script list_formats update_story""".split()
 
 
 class McpServer(StudioTest):
@@ -228,6 +228,49 @@ class McpServer(StudioTest):
                 self.assertEqual(saved["state"], "awaiting_visuals")
 
         self.session(token, go)
+
+    def test_settings_are_never_silently_replaced(self):
+        """Story 3: comedy, 30 s and 16:9 were asked for, and a documentary with no length at 9:16 was stored."""
+        self.token = self.sign_in()[1]["access_token"]
+        asked = {"title": "The Muted Presentation", "brief": "Comedy, 30 seconds, 16:9 wide.",
+                 "channel": "Action Animation"}
+        self.assertIn("content_format", self.refused("create_story", **asked))                  # format left out
+        self.assertIn("does not accept: aspect_ratio, duration, format", self.refused(
+            "create_story", **asked, format="comedy", duration=30, aspect_ratio="16:9"))         # wrong names
+        self.assertEqual(self.db.query(Project).count(), 0)
+        sent = self.db.query(McpOperation).order_by(McpOperation.id.desc()).first()
+        self.assertFalse(sent.ok)
+        self.assertEqual((sent.arguments["format"], sent.arguments["duration"]), ("comedy", 30))
+        self.assertNotIn("content_format", sent.arguments)                                       # nothing filled in
+
+        right = {"content_format": "comedy", "target_seconds": 30, "aspect": "16:9"}
+        made = self.call("create_story", **asked, **right)
+        stored = self.call("get_story_project", story_id=made["story_id"])
+        for key, value in {**right, "channel": "Action Animation"}.items():
+            self.assertEqual((made[key], stored[key]), (value, value), key)
+
+    def test_settings_can_be_corrected_until_the_script_is_approved(self):
+        self.token = self.sign_in()[1]["access_token"]
+        sid = self.call("create_story", title="Muted", content_format="documentary",       # story 3 as it was stored
+                        channel="Action Animation")["story_id"]
+        fixed = self.call("update_story", story_id=sid, content_format="comedy", target_seconds=30,
+                          aspect="16:9")
+        self.assertEqual((fixed["content_format"], fixed["channel"], fixed["target_seconds"], fixed["aspect"]),
+                         ("comedy", "Action Animation", 30, "16:9"))
+        self.db.expire_all()
+        self.assertEqual(self.db.get(Project, sid).edit["max_seconds"], 38)
+        self.assertIn("which setting", self.refused("update_story", story_id=sid))
+        self.call("update_script", story_id=sid, title="Muted", scenes=[{"visual": "a muted man", "narration": "Hi."}])
+        self.assertIn("cannot have", self.refused("update_story", story_id=sid, content_format="documentary"))
+
+        p = self.db.get(Project, sid)
+        self.db.refresh(p)
+        p.script_approved = True
+        self.db.commit()
+        self.assertIn("locked", self.refused("update_story", story_id=sid, aspect="1:1"))
+        api = self.client()
+        self.assertEqual(api.patch(f"/api/stories/{sid}/settings", json={"aspect": "1:1"}).status_code, 409)
+        self.assertEqual(api.patch(f"/api/stories/{sid}/settings", json={"ratio": "1:1"}).status_code, 422)
 
     def test_a_production_from_claude(self):
         self.token = self.sign_in()[1]["access_token"]
