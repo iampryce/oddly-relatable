@@ -19,10 +19,12 @@ INSTRUCTION = re.compile(r"(free to (re)?use|real footage only|before (any )?dow
                          r"\b\d+[ -]?(second|sec|s)\b|\b(9:16|16:9|1:1)\b|\bchannel\b)", re.I)
 
 CATEGORIES = ("stock", "broll", "documentary", "educational", "historical", "archival")
-ROUTES = {"stock": ("pexels", "pixabay", "coverr"), "broll": ("pexels", "pixabay", "coverr"), "documentary": ("wikimedia",),
-          "educational": ("wikimedia", "pexels", "pixabay", "coverr"), "historical": ("internet_archive", "wikimedia"),
-          "archival": ("internet_archive", "wikimedia")}
-FALLBACK = ("wikimedia",)       # asked when none of a category's own sources is set up
+# Search every configured, downloadable source for every visual category. The category describes the
+# scene's purpose, not a provider allow-list: stock can illustrate fiction and archival sources can
+# sometimes contain useful everyday footage. Results retain their source and rights metadata.
+ALL_FOOTAGE_SOURCES = ("wikimedia", "internet_archive", "pexels", "pixabay", "coverr")
+ROUTES = {category: ALL_FOOTAGE_SOURCES for category in CATEGORIES}
+FALLBACK = ALL_FOOTAGE_SOURCES
 
 
 def keywords(text: str) -> list[str]:
@@ -152,7 +154,8 @@ def route(category: str, configured: set[str]) -> tuple[list[str], list[str]]:
     """(sources to ask, preferred sources that are not set up)."""
     wanted = ROUTES.get(category, FALLBACK)
     use = [k for k in wanted if k in configured]
-    return use or [k for k in FALLBACK if k in configured], [k for k in wanted if k not in configured]
+    # Do not fall back to a single provider: that would silently narrow discovery.
+    return use, [k for k in wanted if k not in configured]
 
 
 def shown(candidate) -> bool:
