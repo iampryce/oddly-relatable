@@ -60,6 +60,9 @@ destination `channel`, a length and a shape (9:16, 16:9, 1:1). Projects made bef
   clip). No footage research. The script cannot be approved until every scene has a visual.
 - The studio **does not generate** pictures, video, music or sound effects.
 - A channel is a label. Uploads go to the single connected YouTube account.
+- `create_story` requires `content_format`. Every tool refuses arguments it does not know, and the call log holds what
+  was sent. (`search_footage` without a story still starts a documentary.)
+- `update_story` (and "Video settings" on the story page) change them until the script is approved.
 
 ## What Claude cannot do
 

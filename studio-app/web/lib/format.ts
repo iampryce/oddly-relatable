@@ -53,7 +53,7 @@ export const TOOL: Record<string, string> = {
   search_footage: 'Searched for footage', search_story_footage: 'Searched for footage', get_video_metadata: 'Looked at a result',
   inspect_video_source: 'Checked where a clip came from', check_usage_rights: 'Checked usage rights',
   register_permission: 'Recorded a permission', acquire_footage: 'Downloaded footage', analyse_video: 'Studied a clip',
-  get_video_frames: 'Looked at the frames', record_video_observations: 'Noted what is in a clip', create_story: 'Started a video',
+  get_video_frames: 'Looked at the frames', record_video_observations: 'Noted what is in a clip', create_story: 'Started a video', update_story: 'Changed the video settings',
   generate_narration_script: 'Prepared to write a script', update_script: 'Wrote the script', approve_script: 'Recorded your script approval',
   preview_voiceover: 'Made a voice sample', generate_voiceover: 'Made the voiceover', create_video_project: 'Set up the edit',
   assemble_short: 'Assembled the timeline', render_video: 'Started the video', get_render_result: 'Reviewed the video',

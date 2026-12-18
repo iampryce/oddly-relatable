@@ -43,7 +43,8 @@ log = logging.getLogger("oddstudio.mcp")
 INSTRUCTIONS = """This is the owner's entertainment video studio. You plan, judge and write; the tools do the work.
 
 Every video has a content format (list_formats). Ask which format and channel the user wants if they have not said, then
-pass them to create_story. A channel is where the video is going; it is not a format.
+pass them to create_story, each in its own argument. A channel is where the video is going; it is not a format. If a
+project's settings are wrong, use update_story before its script is approved.
 
 Original formats (comedy, storytelling, action, education, facts): create_story -> generate_narration_script (your brief)
 -> update_script with a storyboard (a 'visual' description per scene) -> the user imports one picture or clip per scene
@@ -98,16 +99,40 @@ def _limit() -> None:
 
 
 def _record(tool: str, args: dict, ok: bool, error: str, started: float, result: Any) -> None:
-    short = {k: (v[:200] if isinstance(v, str) else v if isinstance(v, (int, float, bool, type(None))) else "…")
-             for k, v in args.items()}
-    project_id = args.get("story_id") or (result.get("story_id") if isinstance(result, dict) else None)
+    """One row per call, holding what the caller actually sent (not the values after defaults were filled in)."""
+    short = {k[:40]: (v[:200] if isinstance(v, str) else v if isinstance(v, (int, float, bool, type(None))) else "…")
+             for k, v in list(args.items())[:30]}
+    data = getattr(result, "structured_content", None) or {}
+    story = data.get("story_id") or args.get("story_id")
     try:
         with session_scope() as db:
-            db.add(McpOperation(tool=tool, arguments=short, project_id=project_id, ok=ok, error=error[:1000],
-                                milliseconds=int((time.time() - started) * 1000)))
+            db.add(McpOperation(tool=tool[:64], arguments=short, project_id=story if isinstance(story, int) else None,
+                                ok=ok, error=error[:1000], milliseconds=int((time.time() - started) * 1000)))
     except Exception:
         log.exception("could not record the call to %s", tool)
-    log.info("tool=%s ok=%s %s", tool, ok, error)
+    log.info("tool=%s ok=%s sent=%s %s", tool, ok, sorted(short), error)
+
+
+class StudioServer(MCPServer):
+    """The library drops arguments it does not know and fills in defaults, so a misnamed setting vanished without a
+    word. Here such a call is refused before anything runs."""
+
+    async def call_tool(self, name, arguments, context=None):
+        started, result = time.time(), None
+        try:
+            tool = self._tool_manager.get_tool(name)
+            if tool:
+                known = list(tool.parameters.get("properties", {}))
+                unknown = sorted(set(arguments) - set(known))
+                if unknown:
+                    raise ToolError(f"{name} does not accept: {', '.join(unknown)[:200]}. It accepts: "
+                                    f"{', '.join(known) or 'nothing'}. Nothing was done.")
+            result = await super().call_tool(name, arguments, context)
+        except Exception as e:
+            _record(name, arguments, False, str(e), started, None)
+            raise
+        _record(name, arguments, not getattr(result, "is_error", False), "", started, result)
+        return result
 
 
 def _media_url(key: str) -> str:
@@ -117,7 +142,7 @@ def _media_url(key: str) -> str:
 
 def build() -> MCPServer:
     s = get_settings()
-    server = MCPServer(
+    server = StudioServer(
         "barnaby-studio-mcp", title="Barnaby Studio", instructions=INSTRUCTIONS, version="1.0.0",
         auth_server_provider=oauth.Provider(),
         auth=AuthSettings(issuer_url=s.mcp_public_url, resource_server_url=oauth.resource_url(), validate_token_resource=True,
@@ -163,6 +188,7 @@ class Moment(BaseModel):
     visible: str = Field(max_length=400)
 
 
+Format = Literal["comedy", "storytelling", "action", "education", "facts", "documentary"]
 Text = Annotated[str, Field(min_length=1, max_length=4000)]
 Count = Annotated[int, Field(ge=1, le=50)]
 Page = Annotated[int, Field(ge=1, le=1000)]
@@ -220,6 +246,11 @@ def candidate_view(c: Candidate, full: bool = False) -> dict:
     return out
 
 
+def settings_view(p: Project) -> dict:
+    return {"content_format": p.content_format, "channel": p.channel, "target_seconds": p.target_seconds,
+            "aspect": p.aspect}
+
+
 def asset_view(db: Session, a: Asset, full: bool = False) -> dict:
     record = workflow.current_rights(db, a.id)
     out = {"asset_id": a.id, "kind": a.kind, "title": a.title, "duration": a.duration, "width": a.width, "height": a.height,
@@ -265,19 +296,14 @@ def register(server: MCPServer) -> None:
         def wrap(fn):
             @functools.wraps(fn)
             def run(**kwargs):
-                started, result = time.time(), None
                 try:
                     _limit()
                     with session_scope() as db:
-                        result = fn(db, **kwargs)
-                    _record(fn.__name__, kwargs, True, "", started, result)
-                    return result
+                        return fn(db, **kwargs)
                 except (StudioError, ToolError) as e:
-                    _record(fn.__name__, kwargs, False, str(e), started, None)
                     raise ToolError(str(e))
                 except Exception as e:
-                    log.exception("tool %s crashed", fn.__name__)
-                    _record(fn.__name__, kwargs, False, f"{type(e).__name__}: {e}", started, None)
+                    log.exception("tool %s crashed: %s", fn.__name__, type(e).__name__)
                     raise ToolError("the studio hit an unexpected error; it has been logged")
             import inspect
             sig = inspect.signature(fn, eval_str=True)
@@ -289,6 +315,7 @@ def register(server: MCPServer) -> None:
             del run.__wrapped__
             server.tool(name=fn.__name__, description=inspect.getdoc(fn), annotations=annotations,
                         structured_output=False if images else None)(run)
+            server._tool_manager.get_tool(fn.__name__).parameters["additionalProperties"] = False
             return run
         return wrap
 
@@ -446,17 +473,28 @@ def register(server: MCPServer) -> None:
                             for k, v in formats.FORMATS.items()], "aspects": list(formats.ASPECTS)}
 
     @tool(WRITE)
-    def create_story(db, title: Annotated[str, Field(min_length=1, max_length=200)], brief: str = "",
-                     content_format: Literal["comedy", "storytelling", "action", "education", "facts",
-                                             "documentary"] = "documentary",
+    def create_story(db, title: Annotated[str, Field(min_length=1, max_length=200)], content_format: Format,
+                     brief: str = "",
                      channel: Annotated[str, Field(max_length=80)] = "",
                      target_seconds: Annotated[int, Field(ge=10, le=180)] | None = None,
                      aspect: Literal["9:16", "16:9", "1:1"] = "9:16"):
-        """Start a video project. content_format decides the workflow (list_formats); channel is where it is going."""
+        """Start a video project. content_format is required and decides the workflow (list_formats). Put the channel,
+        length and shape in their own arguments: text in the brief does not set them. Check the returned settings."""
         p = workflow.create_project(db, title, brief, content_format=content_format, channel=channel,
                                     target_seconds=target_seconds, aspect=aspect)
-        return {"story_id": p.id, "title": p.title, "content_format": p.content_format, "channel": p.channel,
-                "state": p.status}
+        return {"story_id": p.id, "title": p.title, **settings_view(p), "state": p.status}
+
+    @tool(WRITE)
+    def update_story(db, story_id: int, content_format: Format | None = None,
+                                channel: Annotated[str, Field(max_length=80)] | None = None,
+                                target_seconds: Annotated[int, Field(ge=10, le=180)] | None = None,
+                                aspect: Literal["9:16", "16:9", "1:1"] | None = None):
+        """Change a project's format, channel, length or shape. Only the values you pass change. Refused once the
+        current script is approved."""
+        p = _story(db, story_id)
+        workflow.update_settings(db, p, _who(), content_format=content_format, channel=channel,
+                                 target_seconds=target_seconds, aspect=aspect)
+        return {"story_id": p.id, **settings_view(p), "state": p.status}
 
     @tool(READ)
     def generate_narration_script(db, story_id: int):

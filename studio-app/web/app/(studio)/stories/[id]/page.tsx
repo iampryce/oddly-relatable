@@ -29,6 +29,29 @@ function Step({n, title, done, current, children}: {n: number; title: string; do
   );
 }
 
+function Settings({s, reload}: {s: any; reload: () => void}) {
+  const options = useData<any>('/formats');
+  const [draft, setDraft] = useState<any>({});
+  const action = useAction(reload);
+  const value = (k: string) => draft[k] ?? s[k] ?? '';
+  const set = (k: string, v: unknown) => setDraft({...draft, [k]: v});
+  return (
+    <details className="card mb-5">
+      <summary className="min-h-11 cursor-pointer py-2 font-semibold md:min-h-8 md:py-0.5">Video settings</summary>
+      {s.script_approved ? <p className="sub mt-2">Locked because the script is approved. Saving a changed script reopens them.</p> : (
+        <form className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4" onSubmit={e => { e.preventDefault(); action.run('settings', async () => { await api(`/stories/${s.id}/settings`, {method: 'PATCH', body: draft}); setDraft({}); }); }}>
+          <label><span className="label">Format</span><select className="input" value={value('content_format')} onChange={e => set('content_format', e.target.value)}>{options.data?.formats.map((f: any) => <option key={f.key} value={f.key}>{f.name}</option>)}</select></label>
+          <label><span className="label">Channel</span><input className="input" maxLength={80} value={value('channel')} onChange={e => set('channel', e.target.value)} /></label>
+          <label><span className="label">Length (seconds)</span><input className="input" type="number" min={10} max={180} value={value('target_seconds')} onChange={e => set('target_seconds', Number(e.target.value) || undefined)} /></label>
+          <label><span className="label">Shape</span><select className="input" value={value('aspect')} onChange={e => set('aspect', e.target.value)}>{options.data?.aspects.map((a: string) => <option key={a}>{a}</option>)}</select></label>
+          <button className="btn btn-primary sm:w-fit" disabled={!Object.keys(draft).length || !!action.busy}>Save settings</button>
+          <div className="sm:col-span-2 lg:col-span-3"><Problem error={action.error} /></div>
+        </form>
+      )}
+    </details>
+  );
+}
+
 export default function Story() {
   const {id} = useParams<{id: string}>();
   const router = useRouter();
@@ -60,6 +83,7 @@ export default function Story() {
         <ArrowRight className="mt-0.5 shrink-0 text-accent" aria-hidden />
         <p><span className="font-semibold">Next: </span>{nextStep(s)}</p>
       </div>
+      <Settings s={s} reload={reload} />
       {!!s.jobs.length && <div className="card mb-6"><Jobs jobs={s.jobs.slice(0, 3)} retry={jid => action.run('retry', () => api(`/jobs/${jid}/retry`, {method: 'POST'}))} /></div>}
 
       {original ? <>
