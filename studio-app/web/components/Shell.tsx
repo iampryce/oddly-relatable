@@ -1,60 +1,38 @@
 'use client';
-// The studio frame (owner's UX standard, 2026-12-01): a simple menu: Home, Library, Archive, Settings. Studios are switched from the
-// top. Characters (the old house cast) sit inside Library and Chat inside Settings. Everything else (Overview, Ideas, Scripts, Storyboards,
-// Production, Lab, Video Library, Publishing, Bin) is still at its own address and listed under Settings › Advanced; nothing was removed.
 import Link from 'next/link';
-import {usePathname, useRouter} from 'next/navigation';
+import {usePathname} from 'next/navigation';
+import {useState} from 'react';
 import {api} from '@/lib/api';
-import StudioSwitcher from '@/components/StudioSwitcher';
 
-const NAV = [['/', 'Home'], ['/explainer/library', 'Library'], ['/archive', 'Archive'], ['/settings', 'Settings']] as const;
-
-// the pages reached from Settings › Advanced keep Settings highlighted
-export const ADVANCED = [
-  ['/chat', 'Chat', 'Ask the studio questions'],
-  ['/overview', 'Overview', 'Studio totals, disk use and recent activity'], ['/ideas', 'Ideas', 'Script-first ideas and audio uploads'],
-  ['/scripts', 'Scripts', 'Scripts waiting for approval'], ['/storyboards', 'Storyboards', 'Storyboards waiting for approval'],
-  ['/production', 'Production', 'Every job: running, failed, retry'], ['/lab', 'Lab', 'Shot and model comparisons'],
-  ['/library', 'Video Library', 'Finished videos'], ['/publishing', 'Publishing', 'YouTube uploads'],
-  ['/bin', 'Bin', 'Deleted episodes, characters and sets'],
-] as const;
-
-function active(path: string, href: string): boolean {
-  if (href === '/') return path === '/' || path.startsWith('/episodes') || path.startsWith('/kit') || (path.startsWith('/voiced') && !path.startsWith('/voiced/library')) ||
-    (path.startsWith('/explainer') && !path.startsWith('/explainer/library'));
-  if (href === '/explainer/library') return path.startsWith('/explainer/library') || path.startsWith('/characters') || path.startsWith('/voiced/library');
-  if (href === '/settings') return path.startsWith('/settings') || ADVANCED.some(([h]) => path.startsWith(h));
-  return path.startsWith(href);
-}
+const NAV = [
+  ['/', 'Overview'], ['/stories', 'Projects'], ['/library', 'Footage Library'], ['/scripts', 'Story Scripts'],
+  ['/voiceovers', 'Voiceovers'], ['/editor', 'Video Editor'], ['/queue', 'Render Queue'], ['/published', 'Published Videos'],
+  ['/integrations', 'Integrations'], ['/settings', 'Settings'],
+];
 
 export default function Shell({children}: {children: React.ReactNode}) {
   const path = usePathname();
-  const router = useRouter();
-  const toggle = () => {
-    const el = document.documentElement;
-    const dark = el.dataset.theme ? el.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
-    el.dataset.theme = dark ? 'light' : 'dark';
-    try { localStorage.setItem('odd-theme', el.dataset.theme); } catch {}
-  };
-  const logout = async () => { await api('/auth/logout', {method: 'POST'}).catch(() => {}); router.push('/login'); };
+  const [open, setOpen] = useState(false);
+  const active = (href: string) => (href === '/' ? path === '/' : path.startsWith(href));
   return (
-    <div className="app">
-      <header className="appbar">
-        <Link href="/" className="brand"><span className="brand-mark" aria-hidden>R</span><span>Rivet AI Studio</span></Link>
-        <StudioSwitcher />
-        <nav className="topnav" aria-label="Main">
-          {NAV.map(([href, label]) => <Link key={href} href={href} className={active(path, href) ? 'on' : ''}
-            aria-current={active(path, href) ? 'page' : undefined}>{label}</Link>)}
-        </nav>
-        <details className="usermenu">
-          <summary aria-label="Menu" title="Menu">⋯</summary>
-          <div className="usermenu-panel">
-            <button className="btn sm" onClick={toggle}>Switch light / dark</button>
-            <button className="btn sm" onClick={logout}>Sign out</button>
-          </div>
-        </details>
-      </header>
-      <main className="main">{children}</main>
+    <div className="min-h-screen md:flex">
+      <div className="flex items-center justify-between border-b border-line px-4 py-3 md:hidden">
+        <span className="font-semibold">Barnaby Blinks Studio</span>
+        <button className="btn" onClick={() => setOpen(!open)} aria-expanded={open}>Menu</button>
+      </div>
+      <nav className={`${open ? 'block' : 'hidden'} shrink-0 border-line bg-panel p-4 md:sticky md:top-0 md:flex md:h-screen md:w-60 md:flex-col md:border-r`}>
+        <div className="mb-6 hidden items-center gap-3 md:flex">
+          <span className="grid size-9 place-items-center rounded-xl bg-accent font-bold text-ink">B</span>
+          <span className="leading-tight"><span className="block font-semibold">Barnaby Blinks</span><span className="text-xs text-muted">Studio</span></span>
+        </div>
+        {NAV.map(([href, label]) => (
+          <Link key={href} href={href} onClick={() => setOpen(false)}
+            className={`block rounded-lg px-3 py-2 text-sm ${active(href) ? 'bg-panel2 font-medium text-accent' : 'text-muted hover:text-text'}`}>{label}</Link>
+        ))}
+        <button className="mt-auto px-3 py-2 text-left text-sm text-muted hover:text-text"
+          onClick={async () => { await api('/auth/logout', {method: 'POST'}); window.location.href = '/login'; }}>Sign out</button>
+      </nav>
+      <main className="min-w-0 flex-1 p-4 md:p-8"><div className="mx-auto max-w-6xl">{children}</div></main>
     </div>
   );
 }

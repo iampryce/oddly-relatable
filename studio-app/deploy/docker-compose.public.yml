@@ -3,17 +3,30 @@
 # deploy.sh includes this file when /srv/stickman/shared/.env sets PUBLIC_HOST. Without it the stack stays
 # tunnel-only (dashboard on 127.0.0.1:3000).
 # Note: Docker-published ports bypass ufw, so publish nothing else here.
+# The proxy also serves the Claude connector (barnaby-studio-mcp) on MCP_PORT (443).
+x-public: &public
+  PUBLIC_URL: ${PUBLIC_URL:-https://${PUBLIC_HOST}:${PUBLIC_PORT:-8443}}
+  MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-https://${PUBLIC_HOST}}
+
 services:
+  api:
+    environment: *public
+  worker:
+    environment: *public
+  mcp:
+    environment: *public
   proxy:
     image: caddy:2.10-alpine
     restart: unless-stopped
-    depends_on: [web, api]
+    depends_on: [web, api, mcp]
     environment:
       PUBLIC_HOST: ${PUBLIC_HOST:?set PUBLIC_HOST in .env}
       PUBLIC_PORT: ${PUBLIC_PORT:-8443}
+      MCP_PORT: ${MCP_PORT:-443}
     ports:
       - "80:80"
       - "${PUBLIC_PORT:-8443}:${PUBLIC_PORT:-8443}"
+      - "${MCP_PORT:-443}:${MCP_PORT:-443}"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

@@ -11,7 +11,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-REPO_ROOT = Path(os.environ.get("ODD_REPO_ROOT", Path(__file__).resolve().parents[3]))
+API_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _env(name: str, default: str = "") -> str:
@@ -32,26 +32,21 @@ class Settings:
     session_hours: int = field(default_factory=lambda: int(_env("SESSION_HOURS", "12")))
     cookie_secure: bool = field(default_factory=lambda: _env("COOKIE_SECURE", "true").lower() != "false")
     # Where the worker keeps working files (engine projects, renders, generated art) before upload to storage.
-    work_dir: Path = field(default_factory=lambda: Path(_env("ODD_WORK_DIR", str(REPO_ROOT / "studio-work" / "studio-app"))))
+    work_dir: Path = field(default_factory=lambda: Path(_env("ODD_WORK_DIR", str(API_ROOT / "studio-data"))))
     # Storage: "local" (files under work_dir/storage, served through HMAC-signed URLs) or "s3" (presigned URLs).
     storage_backend: str = field(default_factory=lambda: _env("STORAGE_BACKEND", "local"))
     s3_bucket: str = field(default_factory=lambda: _env("S3_BUCKET"))
     s3_region: str = field(default_factory=lambda: _env("AWS_REGION", _env("AWS_DEFAULT_REGION")))
     s3_prefix: str = field(default_factory=lambda: _env("S3_PREFIX", "oddly-relatable/"))
     presign_seconds: int = field(default_factory=lambda: int(_env("PRESIGN_SECONDS", "3600")))
-    # Production engine (the existing Node toolkit in production/).
-    node_bin: str = field(default_factory=lambda: _env("NODE_BIN", "node"))
-    ffmpeg: str = field(default_factory=lambda: _env("FFMPEG"))
-    ffprobe: str = field(default_factory=lambda: _env("FFPROBE"))
-    # Provider credentials (secrets): presence is reported, values never are.
-    openai_api_key: str = field(default_factory=lambda: _env("OPENAI_API_KEY"))
-    anthropic_api_key: str = field(default_factory=lambda: _env("ANTHROPIC_API_KEY"))
-    codex_bin: str = field(default_factory=lambda: _env("CODEX_BIN", "codex"))
-    elevenlabs_api_key: str = field(default_factory=lambda: _env("ELEVENLABS_API_KEY"))
+    ffmpeg: str = field(default_factory=lambda: _env("FFMPEG", "ffmpeg"))
+    ffprobe: str = field(default_factory=lambda: _env("FFPROBE", "ffprobe"))
     piper_bin: str = field(default_factory=lambda: _env("PIPER_BIN", "piper"))
-    youtube_client_id: str = field(default_factory=lambda: _env("YOUTUBE_CLIENT_ID"))
-    youtube_client_secret: str = field(default_factory=lambda: _env("YOUTUBE_CLIENT_SECRET"))
-    youtube_refresh_token: str = field(default_factory=lambda: _env("YOUTUBE_REFRESH_TOKEN"))
+    piper_voices_dir: str = field(default_factory=lambda: _env("PIPER_VOICES_DIR"))
+    whisper_cache: str = field(default_factory=lambda: _env("WHISPER_CACHE"))
+    max_upload_bytes: int = field(default_factory=lambda: int(_env("MAX_UPLOAD_MB", "500")) * 1024 * 1024)
+    public_url: str = field(default_factory=lambda: _env("PUBLIC_URL"))
+    mcp_public_url: str = field(default_factory=lambda: _env("MCP_PUBLIC_URL", "http://localhost:8001").rstrip("/"))
     job_timeout_seconds: int = field(default_factory=lambda: int(_env("JOB_TIMEOUT_SECONDS", "1800")))
     max_job_attempts: int = field(default_factory=lambda: int(_env("MAX_JOB_ATTEMPTS", "3")))
 

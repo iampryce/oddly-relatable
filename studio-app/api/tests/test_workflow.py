@@ -1,138 +1,149 @@
-"""Workflow and approval gates through the HTTP API (no engine rendering; runs in seconds)."""
-import unittest
+"""The whole production path with real FFmpeg: import with a rights record -> script -> voice -> render -> approve ->
+publish. Only the voice and YouTube are stand-ins (no paid calls, nothing is uploaded)."""
+import subprocess
+from pathlib import Path
+from unittest import mock
 
-from helpers import Env, sample_script
+from oddstudio import voice, workflow, youtube
+from oddstudio.models import Project, Publication, Render, RightsRecord
+from oddstudio.media import probe
+from oddstudio.storage import storage
 
-from oddstudio import providers
+from .helpers import StudioTest, make_clip
 
 
-class WorkflowTest(unittest.TestCase):
-    def setUp(self):
-        self.env = Env().login()
-        self.c = self.env.client
-        providers.set_test_text_responder(lambda system, prompt: sample_script())
+def tone_voice(db, text, cfg, out, project_id):
+    wav = out.with_suffix(".wav")
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=500:duration=1.5", str(wav)], check=True)
+    return wav, voice.spread_words(text, 1.5)
 
-    def tearDown(self):
-        providers.set_test_text_responder(None)
-        self.env.close()
 
-    def idea(self, **kw):
-        body = {"title": "Group chat", "premise": "A man panics over a text.", "characters": ["character-01"], "status": "submitted", **kw}
-        r = self.c.post("/api/ideas", json=body)
-        self.assertEqual(r.status_code, 201, r.text)
-        return r.json()
+class Workflow(StudioTest):
+    def upload(self, api, path, **params):
+        params = {"title": "Clip", "basis": "own", "confirm": "true", **params}
+        return api.put("/api/media/upload", params=params, content=path.read_bytes())
 
-    def test_auth_is_required(self):
-        anon = Env()
-        try:
-            self.assertEqual(anon.client.get("/api/episodes").status_code, 401)
-            self.assertEqual(anon.client.post("/api/auth/login", json={"email": "owner@example.com", "password": "nope"}).status_code, 401)
-            self.assertEqual(anon.client.get("/api/health").status_code, 200)
-        finally:
-            anon.close()
+    def test_sign_in_is_required(self):
+        api = self.client(signed_in=False)
+        for method, path in [("get", "/api/stories"), ("get", "/api/settings"), ("put", "/api/media/upload?title=a&basis=own")]:
+            self.assertEqual(getattr(api, method)(path).status_code, 401, path)
+        self.assertEqual(api.get("/api/health").status_code, 200)
 
-    def test_idea_drafts_edit_and_start(self):
-        i = self.idea(status="draft")
-        r = self.c.put(f"/api/ideas/{i['id']}", json={"title": "Better title", "premise": "x", "status": "draft"})
-        self.assertEqual(r.json()["title"], "Better title")
-        self.assertEqual(self.c.post("/api/ideas", json={"title": "t", "premise": "p", "characters": ["nobody"]}).status_code, 422)
-        ep = self.c.post(f"/api/ideas/{i['id']}/start", json={"generate_script": False}).json()
-        self.assertEqual(ep["stage"], "script_pending")
-        self.assertEqual(self.c.put(f"/api/ideas/{i['id']}", json={"title": "t", "premise": "p"}).status_code, 409)
-        self.assertEqual(self.c.post(f"/api/ideas/{i['id']}/start", json={}).status_code, 409)
-
-    def test_gates_cannot_be_skipped(self):
-        i = self.idea()
-        ep = self.c.post(f"/api/ideas/{i['id']}/start", json={"generate_script": True}).json()
-        eid = ep["id"]
-        self.assertEqual(ep["stage"], "script_generating")
-        # Nothing downstream is possible before the script exists and is approved.
-        for path in ("storyboard/generate", "production/start", "video/approve", "script/approve"):
-            self.assertEqual(self.c.post(f"/api/episodes/{eid}/{path}", json={}).status_code, 409, path)
-        self.assertEqual(self.env.run_jobs(["generate_script"]), [("generate_script", "succeeded", "")])
-        d = self.c.get(f"/api/episodes/{eid}").json()
-        self.assertEqual(d["stage"], "script_review")
-        self.assertEqual(d["script"]["version"], 1)
-        # Edits are validated, and saved as new versions.
-        bad = sample_script(); bad["scenes"][0]["lines"][0]["speaker"] = "ghost"
-        r = self.c.put(f"/api/episodes/{eid}/script", json={"content": bad})
-        self.assertEqual(r.status_code, 422)
-        self.assertIn("ghost", r.text)
-        good = sample_script("Edited title")
-        self.assertEqual(self.c.put(f"/api/episodes/{eid}/script", json={"content": good, "note": "tightened"}).json()["version"], 2)
-        self.assertEqual(self.c.post(f"/api/episodes/{eid}/storyboard/generate").status_code, 409)
-        self.assertEqual(self.c.post(f"/api/episodes/{eid}/script/approve", json={"comment": "ok"}).status_code, 200)
-        # Once approved, the script cannot be edited outside a revision.
-        self.assertEqual(self.c.put(f"/api/episodes/{eid}/script", json={"content": good}).status_code, 409)
-        self.assertEqual(self.c.post(f"/api/episodes/{eid}/production/start").status_code, 409)
-        self.assertEqual(self.c.post(f"/api/episodes/{eid}/storyboard/generate").status_code, 200)
-        self.env.run_jobs(["generate_storyboard"])
-        d = self.c.get(f"/api/episodes/{eid}").json()
-        self.assertEqual(d["stage"], "storyboard_review")
-        self.assertEqual([s["heading"] for s in d["scenes"]], ["The text", "The twist"])
-        # A scene marked for revision blocks storyboard approval until it is edited.
-        s1 = d["scenes"][0]["id"]
-        self.c.post(f"/api/episodes/{eid}/storyboard/reject", json={"comment": "funnier", "scene_ids": [s1]})
-        self.assertEqual(self.c.post(f"/api/episodes/{eid}/storyboard/approve", json={}).status_code, 409)
-        scene = d["scenes"][0]
-        r = self.c.put(f"/api/episodes/{eid}/scenes/{s1}", json={**{k: scene[k] for k in ("heading", "location", "description", "action", "camera")},
-                                                                   "lines": scene["lines"] + [{"speaker": "character-01", "text": "Oh no.", "expression": "pleading"}]})
+    def test_uploads_need_a_reason_to_use_the_file(self):
+        api = self.client()
+        clip = make_clip(self.tmp / "c.mp4", 2)
+        self.assertEqual(self.upload(api, clip, confirm="false").status_code, 409)
+        self.assertEqual(self.upload(api, clip, basis="permission").status_code, 409)
+        self.assertEqual(self.upload(api, clip, basis="licensed", license_name="CC BY-NC", source_url="https://x.test").status_code, 409)
+        junk = self.tmp / "junk.mp4"
+        junk.write_text("not a video")
+        self.assertEqual(self.upload(api, junk).status_code, 409)
+        r = self.upload(api, clip, basis="permission", creator="Sam", source_url="https://x.test/v",
+                        evidence="Sam agreed by email on 2026-12-01 to editing and monetised use.")
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(self.c.post(f"/api/episodes/{eid}/storyboard/approve", json={}).status_code, 200)
-        # Publishing is impossible before a final approved video.
-        self.assertEqual(self.c.post(f"/api/episodes/{eid}/publish/approve", json={"confirm": "PUBLISH"}).status_code, 409)
-        self.assertEqual(self.c.post(f"/api/episodes/{eid}/publish/start").status_code, 409)
-        reviews = self.c.get(f"/api/episodes/{eid}").json()["reviews"]
-        self.assertEqual([r["decision"] for r in reviews], ["approved", "rejected", "approved"])
+        self.assertIn("Sam", r.json()["rights"]["attribution"])
+        self.assertTrue(r.json()["rights"]["commercial_use"])
 
-    def test_provider_not_configured_is_a_clear_failure(self):
-        providers.set_test_text_responder(None)
-        i = self.idea()
-        eid = self.c.post(f"/api/ideas/{i['id']}/start", json={"generate_script": True}).json()["id"]
-        [(kind, status, error)] = self.env.run_jobs()
-        self.assertEqual(status, "failed")
-        self.assertIn("Not configured", error)
-        self.assertEqual(self.c.get(f"/api/episodes/{eid}").json()["stage"], "script_pending")
+    def test_full_production(self):
+        api = self.client()
+        pid = api.post("/api/stories", json={"prompt": "a small kindness"}).json()["id"]
+        clip = make_clip(self.tmp / "c.mp4", 4)
+        asset = self.upload(api, clip, project_id=pid, basis="licensed", creator="Ann", license_name="CC BY 4.0",
+                            license_url="https://creativecommons.org/licenses/by/4.0/", source_url="https://x.test/v").json()
+        music = self.upload(api, make_clip(self.tmp / "m.mp4", 2), kind="music").json()
 
-    def test_character_without_art_blocks_production(self):
-        r = self.c.post("/api/characters", json={"key": "dad", "name": "Dad", "visual_description": "tall, moustache", "bubble_style": "him"})
-        self.assertEqual(r.status_code, 201)
-        self.assertEqual(self.c.post(f"/api/characters/{r.json()['id']}/poses/generate", json={"expressions": ["angry"]}).status_code, 409)
-        providers.set_test_text_responder(lambda s, p: sample_script(speaker="dad"))
-        i = self.idea(characters=["dad"])
-        eid = self.c.post(f"/api/ideas/{i['id']}/start", json={}).json()["id"]
-        self.env.run_jobs(["generate_script"])
-        self.c.post(f"/api/episodes/{eid}/script/approve", json={})
-        self.c.post(f"/api/episodes/{eid}/storyboard/generate")
-        self.env.run_jobs(["generate_storyboard"])
-        self.c.post(f"/api/episodes/{eid}/storyboard/approve", json={})
-        self.c.put(f"/api/episodes/{eid}/set", json={"set_id": "living-room-empty-03"})   # a deliberate set choice (PR 1)
-        r = self.c.post(f"/api/episodes/{eid}/production/start")
-        self.assertEqual(r.status_code, 409)
-        self.assertIn("Dad", r.text)
+        self.assertEqual(api.post(f"/api/stories/{pid}/voiceover").status_code, 409)     # no script yet
+        api.post(f"/api/stories/{pid}/script/outline")
+        script = api.get(f"/api/stories/{pid}").json()["script"]
+        script["scenes"] = [
+            {"asset_id": asset["id"], "start": 0, "end": 2, "narration": "Somebody stopped {to} help.", "transition": "fade"},
+            {"asset_id": asset["id"], "start": 2, "end": 2.5, "narration": "It was a small thing.", "fit": "crop"}]
+        self.assertEqual(api.put(f"/api/stories/{pid}/script", json=script).status_code, 200)
+        version = api.get(f"/api/stories/{pid}").json()["script_version"]
+        self.assertEqual(api.post(f"/api/stories/{pid}/script/approve", json={"version": version - 1}).status_code, 409)
+        self.assertEqual(api.post(f"/api/stories/{pid}/script/approve", json={"version": version}).status_code, 200)
+        api.put(f"/api/stories/{pid}/edit", json={"music_asset_id": music["id"]})
 
-    def test_settings_never_return_secrets(self):
-        import os
-        os.environ["OPENAI_API_KEY"] = "sk-secret-value"
-        from oddstudio.config import reset_settings
-        reset_settings()
-        try:
-            body = self.c.get("/api/settings").text
-            self.assertNotIn("sk-secret-value", body)
-            self.assertIn('"openai_api_key":true', body.replace(" ", ""))
-            self.assertEqual(self.c.put("/api/settings/text", json={"provider": "mystery"}).status_code, 422)
-            self.assertEqual(self.c.put("/api/settings/text", json={"provider": "openai", "model": "x"}).json()["provider"], "openai")
-        finally:
-            del os.environ["OPENAI_API_KEY"]
-            reset_settings()
+        with mock.patch.dict(voice.PROVIDERS, {"piper": tone_voice}):
+            api.post(f"/api/stories/{pid}/voiceover")
+            self.assertEqual(api.post(f"/api/stories/{pid}/render").status_code, 409)   # voiceover not made yet
+            jobs = self.run_jobs()
+            api.post(f"/api/stories/{pid}/render")
+            jobs += self.run_jobs()
+        self.assertEqual([j.status for j in jobs], ["done", "done"], [j.error for j in jobs])
+        render = self.db.query(Render).one()
+        info = probe(storage().local_path(render.video_key))
+        self.assertEqual((info["width"], info["height"], info["has_audio"]), (1080, 1920, True))
+        self.assertAlmostEqual(info["duration"], 2 * 1.8 + 2.0, delta=0.4)
+        self.assertIn("Ann", render.credits)
+        self.assertEqual(self.db.get(Project, pid).status, "awaiting_final_approval")
 
-    def test_signed_media_urls(self):
-        chars = self.c.get("/api/characters").json()
-        url = chars[0]["assets"][0]["url"]
-        self.assertEqual(self.c.get(url).status_code, 200)
-        self.assertEqual(self.c.get(url.replace("sig=", "sig=0")).status_code, 403)
-        self.assertEqual(self.c.get("/api/media/../../secret?exp=9999999999&sig=x").status_code, 404)
+        publish = {"render_id": render.id, "privacy": "private", "confirm": True}
+        with mock.patch.object(youtube, "configured", return_value=True):
+            self.assertEqual(api.post(f"/api/stories/{pid}/publish", json=publish).status_code, 409)   # not approved
+            api.post(f"/api/stories/{pid}/render/approve", json={"render_id": render.id})
+            api.post(f"/api/stories/{pid}/youtube/draft")
+            self.run_jobs()
+            meta = api.get(f"/api/stories/{pid}").json()["youtube"]
+            self.assertIn("Ann", meta["description"])
+            self.assertEqual(api.put(f"/api/stories/{pid}/youtube", json={**meta, "description": "no credit"}).status_code, 409)
+            self.assertEqual(api.post(f"/api/stories/{pid}/publish", json={**publish, "confirm": False}).status_code, 409)
+            with mock.patch.object(youtube, "upload_video", return_value="vid123") as up:
+                self.assertEqual(api.post(f"/api/stories/{pid}/publish", json=publish).status_code, 200)
+                self.run_jobs()
+                self.assertEqual(api.post(f"/api/stories/{pid}/publish", json=publish).status_code, 409)  # never twice
+            self.assertEqual(up.call_count, 1)
+        self.assertEqual(self.db.query(Publication).one().video_id, "vid123")
 
+    def test_a_voiceover_that_fails_midway_keeps_what_was_already_made(self):
+        api = self.client()
+        pid = api.post("/api/stories", json={"title": "t"}).json()["id"]
+        aid = self.upload(api, make_clip(self.tmp / "c.mp4", 4), project_id=pid).json()["id"]
+        scenes = [{"asset_id": aid, "start": 0, "end": 1, "narration": n} for n in ("one", "two", "three")]
+        api.put(f"/api/stories/{pid}/script", json={"scenes": scenes})
+        api.post(f"/api/stories/{pid}/script/approve", json={"version": 1})
+        made = []
 
-if __name__ == "__main__":
-    unittest.main()
+        def flaky(db, text, cfg, out, project_id):
+            if text == "three":
+                raise RuntimeError("provider down")
+            made.append(text)
+            return tone_voice(db, text, cfg, out, project_id)
+
+        with mock.patch.dict(voice.PROVIDERS, {"piper": flaky}):
+            api.post(f"/api/stories/{pid}/voiceover")
+            self.run_jobs()
+            self.assertEqual(len(self.db.get(Project, pid).voiceover["clips"]), 2)
+            api.post(f"/api/stories/{pid}/voiceover")
+            self.run_jobs()
+        self.assertEqual(made, ["one", "two"])      # nothing was made twice
+
+    def test_revoked_rights_block_rendering(self):
+        api = self.client()
+        pid = api.post("/api/stories", json={"title": "t"}).json()["id"]
+        aid = self.upload(api, make_clip(self.tmp / "c.mp4", 3), project_id=pid).json()["id"]
+        api.post(f"/api/assets/{aid}/revoke", json={"reason": "creator withdrew permission"})
+        with self.assertRaises(Exception):
+            workflow.require_usable(self.db, aid)
+        self.assertEqual(self.db.query(RightsRecord).count(), 2)      # the history is kept
+
+    def test_unapprovable_candidates(self):
+        api = self.client()
+        project = workflow.create_project(self.db, "t", "p")
+        from oddstudio.models import Candidate
+        from oddstudio import rights
+        c = Candidate(project_id=project.id, provider="internet_archive", external_id="x", source_url="u", title="t",
+                      rights=rights.assess("internet_archive", "", "https://creativecommons.org/licenses/by-nc/4.0/"))
+        y = Candidate(project_id=project.id, provider="youtube", external_id="y", source_url="u", title="t",
+                      rights=rights.assess("youtube", "creativeCommon"))
+        self.db.add_all([c, y])
+        self.db.commit()
+        for cid, body in [(c.id, {"checked_source": True}), (c.id, {"checked_source": False}), (y.id, {"checked_source": True})]:
+            self.assertEqual(api.post(f"/api/candidates/{cid}/approve", json=body).status_code, 409)
+
+    def test_interrupted_job_becomes_retryable(self):
+        from oddstudio.queue import enqueue, claim, recover
+        job = enqueue(self.db, "metadata")
+        claim(self.db, job.id)
+        recover(self.db)
+        self.assertEqual(job.status, "failed")

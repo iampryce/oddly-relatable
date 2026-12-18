@@ -1,0 +1,122 @@
+"""The video engine: trims and reframes real footage to 9:16, syncs narration, captions, music and effects (FFmpeg)."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import captions, media
+
+W, H, FPS = 1080, 1920, 30
+PAD = 0.3          # breathing room after each scene's narration
+OUTRO = 2.0
+
+
+@dataclass
+class Scene:
+    source: Path
+    start: float
+    end: float
+    has_audio: bool
+    voice: Path | None = None
+    words: list = field(default_factory=list)
+    voice_seconds: float = 0.0
+    focus: float = 0.5
+    transition: str = "cut"
+    sfx: Path | None = None
+
+    @property
+    def seconds(self) -> float:
+        return round(self.voice_seconds + PAD if self.voice else self.end - self.start, 3)
+
+
+def video_filter(fit: str, focus: float, seconds: float, fade: bool) -> str:
+    if fit == "crop":
+        chain = f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}:(iw-{W})*{focus:.3f}:(ih-{H})/2"
+    else:          # whole picture over a blurred copy of itself
+        chain = (f"[0:v]split[a][b];[a]scale={W // 4}:{H // 4}:force_original_aspect_ratio=increase,crop={W // 4}:{H // 4},"
+                 f"gblur=sigma=12,scale={W}:{H},eq=brightness=-0.08[bg];[b]scale={W}:{H}:force_original_aspect_ratio=decrease[fg];"
+                 "[bg][fg]overlay=(W-w)/2:(H-h)/2")
+    # tpad holds the last frame when the narration outlasts the clip
+    chain += f",setsar=1,fps={FPS},tpad=stop_mode=clone:stop_duration={seconds:.3f},trim=duration={seconds:.3f}"
+    if fade:
+        chain += f",fade=t=in:d=0.25,fade=t=out:st={max(seconds - 0.25, 0):.3f}:d=0.25"
+    return chain + ",format=yuv420p[v]"
+
+
+def render_scene(scene: Scene, dst: Path, fit: str, original_volume: float) -> None:
+    secs = scene.seconds
+    args = ["-ss", f"{scene.start:.3f}", "-t", f"{scene.end - scene.start:.3f}", *media.SAFE, "-i", str(scene.source)]
+    graph = [video_filter(fit, scene.focus, secs, scene.transition == "fade")]
+    mix = []
+    args += ["-f", "lavfi", "-t", f"{secs:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
+    graph.append("[1:a]anull[silence]")
+    mix.append("[silence]")
+    index = 2
+    if scene.has_audio and original_volume > 0:
+        graph.append(f"[0:a]aresample=48000,volume={original_volume:.3f}[orig]")
+        mix.append("[orig]")
+    for path, label, volume in ((scene.voice, "voice", 1.0), (scene.sfx, "sfx", 0.7)):
+        if path:
+            args += [*media.SAFE, "-i", str(path)]
+            graph.append(f"[{index}:a]aresample=48000,volume={volume}[{label}]")
+            mix.append(f"[{label}]")
+            index += 1
+    graph.append(f"{''.join(mix)}amix=inputs={len(mix)}:duration=first:normalize=0,aformat=channel_layouts=stereo[a]")
+    media.ffmpeg(*args, "-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]", "-t", f"{secs:.3f}",
+                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-c:a", "aac", "-ar", "48000", "-b:a", "192k", str(dst))
+
+
+def assemble(scenes: list[Scene], work: Path, *, fit: str, original_volume: float, music: Path | None = None,
+             music_volume: float = 0.18, show_captions: bool = True, caption_words: int = 3, intro_text: str = "",
+             outro_text: str = "", credit_text: str = "", progress=lambda pct, msg: None) -> tuple[Path, float]:
+    parts = []
+    for i, scene in enumerate(scenes):
+        progress(5 + int(65 * i / len(scenes)), f"Scene {i + 1} of {len(scenes)}")
+        dst = work / f"scene{i:02d}.mp4"
+        render_scene(scene, dst, fit, original_volume)
+        parts.append(dst)
+    if outro_text:
+        dst = work / "outro.mp4"
+        media.ffmpeg("-f", "lavfi", "-i", f"color=c=0x0d1117:s={W}x{H}:r={FPS}:d={OUTRO}", "-f", "lavfi", "-i",
+                     "anullsrc=r=48000:cl=stereo", "-t", str(OUTRO), "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
+                     "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000", "-b:a", "192k", str(dst))
+        parts.append(dst)
+    (work / "list.txt").write_text("".join(f"file '{p.name}'\n" for p in parts))
+    media.ffmpeg("-f", "concat", "-safe", "0", "-i", "list.txt", "-c", "copy", "joined.mp4", cwd=work)
+    total = media.probe(work / "joined.mp4")["duration"]
+
+    text = captions.header()
+    t = 0.0
+    for scene in scenes:
+        if show_captions and scene.words:
+            text += captions.caption_events(scene.words, t, caption_words)
+        t += scene.seconds
+    if intro_text:
+        text += captions.event(0, min(2.5, t), "Title", captions.clean(intro_text))
+    if outro_text:
+        text += captions.event(t, total, "Outro", captions.clean(outro_text))
+    if credit_text:
+        text += captions.event(0, total, "Credit", captions.clean(credit_text))
+    (work / "text.ass").write_text(text, encoding="utf-8")
+
+    progress(75, "Mixing audio and burning captions")
+    args = ["-i", "joined.mp4"]
+    if music:
+        args += ["-stream_loop", "-1", *media.SAFE, "-i", str(music)]
+        audio = (f"[0:a]asplit[main][key];[1:a]aresample=48000,volume={music_volume:.3f}[m];"
+                 "[m][key]sidechaincompress=threshold=0.04:ratio=6:attack=20:release=400[duck];"
+                 "[main][duck]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5,aresample=48000[a]")
+    else:
+        audio = "[0:a]loudnorm=I=-14:TP=-1.5,aresample=48000[a]"
+    media.ffmpeg(*args, "-filter_complex", f"[0:v]ass=text.ass[v];{audio}", "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}",
+                 "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-c:a", "aac", "-b:a", "192k",
+                 "-movflags", "+faststart", "final.mp4", cwd=work)
+    return work / "final.mp4", total
+
+
+def thumbnail(video: Path, at: float, title: str, work: Path) -> Path:
+    media.frame(video, at, work / "frame.jpg", W)
+    text = captions.header() + captions.event(0, 10, "Title", captions.clean(title).upper())
+    (work / "thumb.ass").write_text(text, encoding="utf-8")
+    media.ffmpeg("-i", "frame.jpg", "-vf", "ass=thumb.ass", "-frames:v", "1", "-q:v", "3", "thumb.jpg", cwd=work)
+    return work / "thumb.jpg"

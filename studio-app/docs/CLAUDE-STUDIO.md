@@ -1,0 +1,114 @@
+# Claude-powered studio: setup and reference
+
+## How it fits together
+
+    Claude app (your subscription) ── HTTPS :443 /mcp, OAuth ──► Caddy ──► mcp  (barnaby-studio-mcp)
+    You, in a browser ─────────────── HTTPS :8443 ─────────────► Caddy ──► web ──► api
+                                                                               │
+                           mcp, api ──► PostgreSQL (state) ◄── worker ──► FFmpeg, Piper, Whisper
+                                    └─► Redis (job queue) ──┘
+                           providers: Wikimedia, Internet Archive, Pexels, Pixabay, YouTube (search only)
+
+The studio calls no language model. No Anthropic API key exists anywhere in it. Claude does the judging and writing;
+the server does search, rights checks, downloads, measurement, voice, rendering and upload.
+
+`mcp` and `api` are separate services built from one code base: the MCP server calls the same functions as the
+dashboard, directly, so there is no internal HTTP API to expose.
+
+## Connect Claude (after deployment)
+
+1. In Claude: Settings → Connectors → Add custom connector.
+2. Name: `Barnaby Studio`. Address: `https://<your PUBLIC_HOST>/mcp` (shown on the dashboard's Integrations page).
+3. Connect, then sign in with `OWNER_EMAIL` and the owner password.
+4. In a new chat, turn the connector on.
+
+Test prompts, in order:
+
+1. "Find three videos of volunteers helping after a flood and show me the best candidates."
+2. "Use candidate two. Check the rights, acquire it, look at it, and write a 45-second narration."
+3. "I approve that script. Generate the voiceover and create the Short."
+4. "Render it and show me."
+
+Then approve the video in the dashboard (Video Editor) before asking Claude to publish.
+
+## What Claude cannot do
+
+- Run commands, read server files, delete anything, or change settings or keys: there is no tool for it.
+- Grant itself rights: a permission it records counts only after you confirm it in the dashboard.
+- Publish an unapproved video: approval is a dashboard button, and publishing also needs `confirm=true`.
+- Spend on a paid voice without first returning the price (`confirm_cost`), or past the monthly limit.
+
+Script approval can be given in chat ("I approve that script"); Claude records your words with it.
+
+## Tool catalogue
+
+| Tool | What it does |
+|---|---|
+| `search_footage` | Plain-language search; filters for length, height, orientation, licence; paged |
+| `search_story_footage` | Several chosen queries for one story |
+| `get_video_metadata` | Everything stored about a result |
+| `inspect_video_source` | Asks the source again: origin, licence, download availability |
+| `check_usage_rights` | Rights verdict; a permission-request message when not allowed |
+| `register_permission` | Records written permission, pending your confirmation |
+| `acquire_footage` | Queues the download with its rights record |
+| `list_media_assets`, `get_asset_details` | The library |
+| `analyse_video` | Shot changes, transcript, orientation (on the server, free) |
+| `get_video_frames` | Still frames for Claude to look at |
+| `record_video_observations` | Saves what Claude saw, apart from measurements |
+| `create_story`, `get_story_project` | Projects and their state |
+| `generate_narration_script` | The writing brief: footage, observations, rules |
+| `update_script`, `approve_script` | Versioned script and your approval |
+| `preview_voiceover`, `generate_voiceover` | Narration |
+| `create_video_project`, `assemble_short` | Editing template; timeline and what is missing |
+| `render_video`, `get_render_status`, `get_render_result` | 1080x1920 H.264/AAC render; link and frames |
+| `generate_youtube_metadata`, `prepare_youtube_upload` | Title, description, credits; readiness check |
+| `publish_to_youtube`, `get_youtube_publish_status` | Upload an approved video |
+| `get_job_status`, `cancel_job`, `get_production_history` | Jobs and history |
+
+Every call is logged (dashboard: Overview and Integrations). Limit: 120 calls a minute.
+
+## Sign-in and security
+
+OAuth 2.1 authorization code with PKCE and dynamic client registration. Access tokens last 1 hour, refresh tokens 60
+days and rotate on use; only hashes are stored. Redirect addresses must be https or localhost. Failed passwords are
+rate-limited. `AUTH_DISABLED` does not affect the connector. "Disconnect Claude" on the Integrations page signs it out.
+
+## Environment variables
+
+Required (server `.env`): `POSTGRES_PASSWORD`, `SESSION_SECRET`, `OWNER_EMAIL`, `OWNER_PASSWORD_HASH`
+(`python -m oddstudio.auth hash`), `PUBLIC_HOST`.
+Optional: `PUBLIC_PORT` (8443), `MCP_PORT` (443), `MCP_PUBLIC_URL`, `PUBLIC_URL`, `COOKIE_SECURE`, `AUTH_DISABLED`,
+`MAX_UPLOAD_MB`, `STORAGE_BACKEND`, `S3_BUCKET`, `S3_PREFIX`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`,
+`AWS_SECRET_ACCESS_KEY`, `ELEVENLABS_API_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`, `YOUTUBE_API_KEY`,
+`YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REFRESH_TOKEN`.
+
+## Deployment
+
+Merging to `main` deploys if CI passes (see DEPLOYMENT.md). `deploy.sh` backs up, builds, starts, and checks the
+dashboard, the upload route and that `/mcp` refuses an anonymous caller; on failure it rolls back. Open the connector
+port in the host's cloud firewall if it has one.
+
+## Database migrations
+
+- `0038`: stories, candidates, assets, rights records, renders, publications, jobs, events, paid usage.
+- `0039`: MCP operation log, OAuth records, research sessions, script revisions, candidate permissions.
+
+Both only add. The old studio's tables stay untouched.
+
+## Tested, and not
+
+Automated (in the production image): rights rules, providers (canned replies), the whole production path with real
+FFmpeg, migrations, and the MCP server over real HTTP: OAuth, refused anonymous and wrong-password access, the tool list,
+a full production through the tools, restart survival. Stand-ins there: footage download, voice, YouTube upload.
+
+By hand, locally: live search through the connector; Claude Code connects to it; both built-in voices; transcription.
+
+Not yet: deployment, a connection from claude.ai, a model-driven conversation using the tools, ElevenLabs, Pexels,
+Pixabay, YouTube search and upload (no credentials).
+
+## Limits
+
+- Free sources hold little footage of small human moments; a creator's file imported with permission is often needed.
+- Sources do not support filtering by date.
+- Claude sees sampled frames and a transcript, not motion.
+- A licence label is the uploader's claim, and does not clear the privacy of people shown.

@@ -166,14 +166,6 @@ wait $holder                                                       # the deploy 
 out=$(bash "$HERE/maintenance.sh" --apply 2>&1)
 check '[[ ! -d "$STICKMAN_ROOT/releases/old7" ]] && grep -q -- "--max-used-space 10GB" "$SIM/prune.log"' "after the deploy: old releases go and the cache is capped"
 
-echo "6. the Bin (items deleted in the studio over 30 days ago)"
-rm -f "$SIM/exec.log"
-out=$(bash "$HERE/maintenance.sh" 2>&1)
-check 'grep -q "python -m oddstudio.bin purge --days 30 --dry-run" "$SIM/exec.log" && grep -q "^bin: items deleted" <<< "$out"' "dry run: the Bin is only listed"
-rm -f "$SIM/exec.log"
-bash "$HERE/maintenance.sh" --apply >/dev/null 2>&1
-check 'grep -q "purge --days 30 --dry-run" "$SIM/exec.log" && ! grep -q "purge --days 30$" "$SIM/exec.log"' "--apply only lists the Bin too: nothing is purged"
-
 echo "7. free space first, a failed backup cleans up after itself, only complete backups count"
 export STICKMAN_ROOT="$SIM/space"; S="$STICKMAN_ROOT/backups"
 mkdir -p "$S" "$STICKMAN_ROOT"/{shared,releases/r1}; ln -s releases/r1 "$STICKMAN_ROOT/current"

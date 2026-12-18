@@ -1,0 +1,283 @@
+"""barnaby-studio-mcp over real HTTP: a real server, the MCP client library, the OAuth flow claude.ai uses, and a
+whole production through the tools. Stand-ins: the footage source, the voice and YouTube (nothing leaves the machine)."""
+import asyncio
+import base64
+import hashlib
+import json
+import os
+import secrets
+import shutil
+import socket
+import threading
+import time
+from unittest import mock
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+import httpx2
+import uvicorn
+from mcp.client.client import Client
+from mcp.client.streamable_http import streamable_http_client
+
+from oddstudio import config, mcp_server, options, rights, voice, workflow, youtube
+from oddstudio.models import Candidate, Job, McpOperation, OAuthRecord, Publication
+from oddstudio.providers import ALL, Hit
+
+from .helpers import PASSWORD, StudioTest, make_clip
+from .test_workflow import tone_voice
+
+REDIRECT = "http://localhost:53999/callback"
+TOOLS = """search_footage search_story_footage get_video_metadata analyse_video inspect_video_source check_usage_rights
+register_permission acquire_footage list_media_assets get_asset_details create_story generate_narration_script
+update_script get_story_project generate_voiceover preview_voiceover create_video_project assemble_short render_video
+get_render_status get_render_result generate_youtube_metadata prepare_youtube_upload publish_to_youtube
+get_youtube_publish_status get_job_status cancel_job get_production_history get_video_frames record_video_observations
+approve_script""".split()
+
+
+class McpServer(StudioTest):
+    def setUp(self):
+        super().setUp()
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            self.port = s.getsockname()[1]
+        self.base = f"http://127.0.0.1:{self.port}"
+        os.environ["MCP_PUBLIC_URL"] = self.base
+        config.reset_settings()
+        self.start()
+
+    def start(self):
+        self.server = uvicorn.Server(uvicorn.Config(mcp_server.app(), host="127.0.0.1", port=self.port, log_level="error"))
+        self.thread = threading.Thread(target=self.server.run, daemon=True)
+        self.thread.start()
+        deadline = time.time() + 10
+        while not self.server.started:
+            self.assertLess(time.time(), deadline, "server did not start")
+            time.sleep(0.02)
+
+    def stop(self):
+        self.server.should_exit = True
+        self.thread.join(10)
+
+    def tearDown(self):
+        self.stop()
+        super().tearDown()
+
+    # -- OAuth as claude.ai does it: discover, register, authorize with PKCE, sign in, exchange
+
+    def register(self, http, redirect=REDIRECT):
+        return http.post("/register", json={"client_name": "Claude", "redirect_uris": [redirect],
+                                            "token_endpoint_auth_method": "none",
+                                            "grant_types": ["authorization_code", "refresh_token"],
+                                            "response_types": ["code"], "scope": "studio"})
+
+    def authorize(self, http, client_id, password=PASSWORD):
+        verifier = secrets.token_urlsafe(48)
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+        r = http.get("/authorize", params={"response_type": "code", "client_id": client_id, "redirect_uri": REDIRECT,
+                                           "code_challenge": challenge, "code_challenge_method": "S256", "state": "xyz",
+                                           "scope": "studio", "resource": self.base + "/mcp"})
+        self.assertEqual(r.status_code, 302, r.text)
+        consent = r.headers["location"]
+        self.assertIn("Owner password", http.get(consent).text)
+        r = http.post(consent, data={"email": "owner@example.com", "password": password})
+        return r, verifier
+
+    def sign_in(self):
+        with httpx.Client(base_url=self.base) as http:
+            client_id = self.register(http).json()["client_id"]
+            r, verifier = self.authorize(http, client_id)
+            self.assertEqual(r.status_code, 302, r.text)
+            back = parse_qs(urlsplit(r.headers["location"]).query)
+            self.assertEqual(back["state"], ["xyz"])
+            form = {"grant_type": "authorization_code", "code": back["code"][0], "client_id": client_id,
+                    "redirect_uri": REDIRECT, "code_verifier": verifier, "resource": self.base + "/mcp"}
+            token = http.post("/token", data=form)
+            self.assertEqual(token.status_code, 200, token.text)
+            self.assertEqual(http.post("/token", data=form).status_code, 400)      # a code works once
+            return client_id, token.json()
+
+    def session(self, token, work):
+        async def go():
+            async with httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=60) as http:
+                async with Client(streamable_http_client(self.base + "/mcp", http_client=http)) as client:
+                    return await work(client)
+        return asyncio.run(go())
+
+    def call(self, name, **args):
+        async def go(client):
+            return await client.call_tool(name, args)
+        r = self.session(self.token, go)
+        if r.is_error:
+            raise AssertionError(r.content[0].text)
+        return r.structured_content or r.content
+
+    def refused(self, name, **args):
+        with self.assertRaises(AssertionError) as e:
+            self.call(name, **args)
+        return str(e.exception)
+
+    def test_nothing_without_signing_in(self):
+        with httpx.Client(base_url=self.base) as http:
+            r = http.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+            self.assertEqual(r.status_code, 401)
+            self.assertIn("resource_metadata", r.headers["www-authenticate"])
+            meta = http.get("/.well-known/oauth-protected-resource/mcp").json()
+            self.assertEqual(meta["resource"], self.base + "/mcp")
+            self.assertIn("/register", http.get("/.well-known/oauth-authorization-server").json()["registration_endpoint"])
+            self.assertEqual(http.post("/mcp", headers={"Authorization": "Bearer nope"}, json={}).status_code, 401)
+            self.assertEqual(self.register(http, "http://evil.example/cb").status_code, 400)
+            client_id = self.register(http).json()["client_id"]
+            r, _ = self.authorize(http, client_id, password="wrong-password-000")
+            self.assertEqual(r.status_code, 401)
+            self.assertNotIn("location", r.headers)
+        os.environ["AUTH_DISABLED"] = "true"        # the dashboard's open mode must not open this server
+        config.reset_settings()
+        with httpx.Client(base_url=self.base) as http:
+            self.assertEqual(http.post("/mcp", json={}).status_code, 401)
+
+    def test_a_paid_voice_gives_the_price_first_and_a_permission_request_names_the_right_people(self):
+        options.put(self.db, "voice", {"provider": "elevenlabs", "elevenlabs_voice_id": "abc123"})
+        story = workflow.create_project(self.db, "t", "p")
+        story.script, story.script_version, story.script_approved = {"scenes": [{"narration": "x" * 1000}]}, 1, True
+        c = Candidate(project_id=story.id, provider="youtube", external_id="y", source_url="https://example.org/clip",
+                      title="A kind neighbour", creator="Ann", rights=rights.assess("youtube", "youtube"))
+        self.db.add(c)
+        self.db.commit()
+        self.token = self.sign_in()[1]["access_token"]
+        with mock.patch.dict(voice.PROVIDERS, {"elevenlabs": mock.Mock(side_effect=AssertionError("spent money"))}):
+            sample = self.call("preview_voiceover", text="y" * 100)
+            self.assertEqual((sample["spent"], sample["estimated_usd"]), (0, 0.03))
+            out = self.call("generate_voiceover", story_id=story.id)
+            self.assertEqual((out["spent"], out["estimate"]["usd"]), (0, 0.3))
+        self.assertEqual(self.db.query(Job).count(), 0)
+        message = self.call("check_usage_rights", candidate_id=c.id)["permission_request_message"]
+        self.assertIn("Ann", message.splitlines()[0])
+        self.assertIn("(https://example.org/clip)", message)
+
+    def test_refresh_rotates_and_tokens_are_hashed(self):
+        client_id, token = self.sign_in()
+        stored = json.dumps([[r.key, r.data] for r in self.db.query(OAuthRecord)])
+        self.assertNotIn(token["access_token"], stored)
+        self.assertNotIn(token["refresh_token"], stored)
+        with httpx.Client(base_url=self.base) as http:
+            form = {"grant_type": "refresh_token", "refresh_token": token["refresh_token"], "client_id": client_id}
+            new = http.post("/token", data=form)
+            self.assertEqual(new.status_code, 200, new.text)
+            self.assertEqual(http.post("/token", data=form).status_code, 400)
+            old = {"Authorization": f"Bearer {token['access_token']}"}
+            self.assertEqual(http.post("/mcp", headers=old, json={}).status_code, 401)
+
+    def test_tools_are_listed_and_narrow(self):
+        _, token = self.sign_in()
+
+        async def go(client):
+            return (await client.list_tools()).tools
+        tools = {t.name: t for t in self.session(token["access_token"], go)}
+        self.assertEqual(sorted(tools), sorted(TOOLS))
+        self.assertTrue(all(t.description for t in tools.values()))
+        for t in tools.values():
+            self.assertNotIn("db", t.input_schema.get("properties", {}), t.name)
+        for word in ("shell", "exec", "delete", "secret", "setting", "confirm_permission", "approve_render", "upload_file"):
+            self.assertFalse([n for n in tools if word in n], word)
+        self.assertTrue(tools["publish_to_youtube"].annotations.destructive_hint)
+
+    def test_a_production_from_claude(self):
+        self.token = self.sign_in()[1]["access_token"]
+        clip = make_clip(self.tmp / "c.mp4", 4)
+        hit = Hit(provider="wikimedia", external_id="File:K.webm", title="Volunteers carry sandbags",
+                  source_url="https://commons.wikimedia.org/wiki/File:K.webm", creator="Ann", duration=4, width=640,
+                  height=360, license_name="CC BY 4.0", license_url="https://creativecommons.org/licenses/by/4.0/",
+                  download_url="https://upload.wikimedia.org/k.webm")
+        blocked = Hit(provider="wikimedia", external_id="File:N.webm", title="Sandbags again", creator="Bo",
+                      source_url="https://commons.wikimedia.org/wiki/File:N.webm", license_name="CC BY-NC 4.0",
+                      download_url="https://upload.wikimedia.org/n.webm")
+        wiki = ALL["wikimedia"]
+
+        def fetch(http, h, dst, max_bytes, progress=None):
+            shutil.copy(clip, dst)
+            return h
+
+        with mock.patch.object(wiki, "search", lambda http, q, limit: [hit, blocked]), \
+                mock.patch.object(wiki, "acquire", fetch), mock.patch.object(wiki, "resolve", lambda http, h: h), \
+                mock.patch.dict(voice.PROVIDERS, {"piper": tone_voice}):
+            found = self.call("search_footage", query="volunteers sandbags flood", sources=["wikimedia"])
+            sid = found["story_id"]
+            good, bad = found["candidates"]
+            self.assertEqual((good["rights_status"], bad["rights_status"]), ("allowed", "prohibited"))
+            self.assertEqual(self.call("search_footage", query="sandbags", story_id=sid, sources=["wikimedia"],
+                                       licence="reusable", min_height=720)["total"], 0)
+            self.assertTrue(self.call("inspect_video_source", candidate_id=good["candidate_id"])["download"]["available"])
+            self.assertIn("licence", self.refused("acquire_footage", candidate_id=bad["candidate_id"], checked_source=True))
+
+            # A permission Claude records is not a permission until the owner confirms it in the dashboard.
+            self.call("register_permission", candidate_id=bad["candidate_id"], granted_by="Bo",
+                      evidence="Bo agreed by message on 2026-12-01 to editing and monetised use.")
+            self.assertIn("confirmed", self.refused("acquire_footage", candidate_id=bad["candidate_id"], checked_source=True))
+            self.assertEqual(self.client().post(f"/api/candidates/{bad['candidate_id']}/permission/confirm").status_code, 200)
+            self.assertTrue(self.call("check_usage_rights", candidate_id=bad["candidate_id"])["can_be_acquired"])
+
+            job = self.call("acquire_footage", candidate_id=good["candidate_id"], checked_source=True)
+            self.run_jobs()
+            aid = self.call("get_job_status", job_id=job["job_id"])["result"]["asset_id"]
+            self.assertEqual(self.call("list_media_assets", story_id=sid)["total"], 1)
+            self.call("analyse_video", asset_id=aid, story_id=sid)
+            self.run_jobs()
+            self.assertEqual(self.call("analyse_video", asset_id=aid)["status"], "done")
+            frames = self.call("get_video_frames", asset_id=aid, count=3)
+            self.assertEqual(sum(c.type == "image" for c in frames), 3)
+            self.call("record_video_observations", asset_id=aid, summary="A test pattern.",
+                      moments=[{"start": 0, "end": 2, "visible": "colour bars"}], established=["colour bars"],
+                      not_established=["who or where"], concerns=[])
+            self.assertEqual(self.call("generate_narration_script", story_id=sid)["footage"][0]["asset_id"], aid)
+
+            self.call("update_script", story_id=sid, title="Many hands", scenes=[
+                {"asset_id": aid, "start": 0, "end": 2, "narration": "Everyone carried something."},
+                {"asset_id": aid, "start": 2, "end": 4, "narration": "We do not know their names."}])
+            self.assertIn("approved", self.refused("generate_voiceover", story_id=sid))
+            self.assertIn("changed", self.refused("approve_script", story_id=sid, version=9, users_words="yes"))
+            self.call("approve_script", story_id=sid, version=1, users_words="Approve that script")
+            self.call("generate_voiceover", story_id=sid)
+            self.run_jobs()
+            self.call("create_video_project", story_id=sid, caption_words=2)
+            plan = self.call("assemble_short", story_id=sid)
+            self.assertTrue(plan["ready"], plan["missing"])
+            render = self.call("render_video", story_id=sid)
+            self.run_jobs()
+            status = self.call("get_render_status", job_id=render["job_id"])
+            self.assertEqual(status["status"], "done", status["error"])
+            shown = self.call("get_render_result", story_id=sid)
+            self.assertEqual(sum(c.type == "image" for c in shown), 4)
+            self.assertIn("/api/media/rf/renders/", shown[0].text)
+
+            meta = self.call("generate_youtube_metadata", story_id=sid, title="Many hands", description="A flood day.")
+            self.assertIn("Ann", meta["youtube"]["description"])
+            self.assertFalse(self.call("prepare_youtube_upload", story_id=sid)["ready"])
+            project = self.call("get_story_project", story_id=sid)
+            self.assertEqual(project["state"], "awaiting_final_approval")
+            rid = project["render"]["render_id"]
+            with mock.patch.object(youtube, "configured", lambda: True), \
+                    mock.patch.object(youtube, "upload_video", return_value="abc123") as upload:
+                self.assertIn("approve", self.refused("publish_to_youtube", story_id=sid, render_id=rid, privacy="private",
+                                                      confirm=True))
+                r = self.client().post(f"/api/stories/{sid}/render/approve", json={"render_id": rid})
+                self.assertEqual(r.status_code, 200, r.text)
+                self.assertIn("confirmation", self.refused("publish_to_youtube", story_id=sid, render_id=rid,
+                                                           privacy="private", confirm=False))
+                self.assertEqual(self.db.query(Publication).count(), 0)
+                self.call("publish_to_youtube", story_id=sid, render_id=rid, privacy="private", confirm=True)
+                self.run_jobs()
+                upload.assert_called_once()
+            self.assertEqual(self.call("get_youtube_publish_status", story_id=sid)["publications"][0]["url"],
+                             "https://youtu.be/abc123")
+            self.assertEqual(self.call("get_story_project", story_id=sid)["state"], "published")
+
+            self.stop()                 # a restart keeps the sign-in and the work
+            self.start()
+            history = self.call("get_production_history", story_id=sid)
+            self.assertTrue(any("approved publishing" in e["what"] for e in history["events"]))
+
+        ops = self.db.query(McpOperation).all()
+        self.assertTrue(any(o.tool == "acquire_footage" and not o.ok for o in ops))
+        self.assertGreater(len(ops), 25)
+        self.assertEqual(self.db.query(Candidate).count(), 2)

@@ -1,59 +1,59 @@
 'use client';
 import Link from 'next/link';
-import {STAGE_LABEL, stageTone} from '@/lib/api';
+import {api} from '@/lib/api';
+import {STATUS, tone} from '@/lib/format';
 
-export function Stage({stage}: {stage: string}) {
-  return <span className={`badge ${stageTone(stage)}`}>{STAGE_LABEL[stage] || stage}</span>;
+const TONES = {good: 'bg-good/15 text-good', bad: 'bg-bad/15 text-bad', busy: 'bg-busy/15 text-busy', warn: 'bg-accent/15 text-accent', muted: 'bg-panel2 text-muted'};
+
+export function Badge({value, label}: {value: string; label?: string}) {
+  return <span className={`inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${TONES[tone(value)]}`}>{label || STATUS[value] || value.replace(/_/g, ' ')}</span>;
 }
 
-export function JobStatus({status}: {status: string}) {
-  const tone = ({succeeded: 'good', failed: 'bad', running: 'busy', queued: 'warn'} as Record<string, string>)[status] || 'muted';
-  return <span className={`badge ${tone}`}>{status}</span>;
-}
-
-export function ErrorBox({error}: {error?: string}) {
-  return error ? <div className="alert bad" role="alert">{error}</div> : null;
-}
-
-export function Empty({children}: {children: React.ReactNode}) {
-  return <div className="card empty">{children}</div>;
-}
-
-export function EpisodeTable({episodes, empty}: {episodes: any[]; empty: string}) {
-  if (!episodes.length) return <Empty>{empty}</Empty>;
+export function Header({title, sub, children}: {title: string; sub?: string; children?: React.ReactNode}) {
   return (
-    <div className="card table-wrap">
-      <table>
-        <thead><tr><th>Episode</th><th>Stage</th><th>Next step</th><th>Revision</th><th>Updated</th></tr></thead>
-        <tbody>{episodes.map(e => (
-          <tr key={e.id}>
-            <td><Link href={`/episodes/${e.id}`}>{e.title}</Link></td>
-            <td><Stage stage={e.stage} /></td>
-            <td className="muted">{e.next_step}</td>
-            <td>{e.revision}</td>
-            <td className="muted small">{new Date(e.updated_at).toLocaleString()}</td>
-          </tr>))}
-        </tbody>
-      </table>
-    </div>
+    <header className="mb-6 flex flex-wrap items-end justify-between gap-3">
+      <div><h1 className="h1">{title}</h1>{sub && <p className="sub mt-1">{sub}</p>}</div>
+      <div className="flex flex-wrap gap-2">{children}</div>
+    </header>
   );
 }
 
-export const PIPELINE: [string, string[]][] = [
-  ['script', ['script_pending', 'outline_generating', 'outline_review', 'outline_approved', 'script_generating', 'script_review']],
-  ['storyboard', ['script_approved', 'storyboard_generating', 'storyboard_review']],
-  ['production', ['storyboard_approved', 'producing', 'production_failed']],
-  ['review', ['video_review']],
-  ['publish', ['final_approved', 'publishing', 'publish_failed', 'published']],
-];
+export function Problem({error}: {error?: string}) {
+  return error ? <div role="alert" className="mb-4 rounded-lg border border-bad/40 bg-bad/10 px-4 py-3 text-sm text-bad">{error}</div> : null;
+}
 
-export function Pipeline({stage, source}: {stage: string; source?: string}) {
-  // audio-first episodes start with their own step: upload, transcription and speaker labelling
-  const steps: [string, string[]][] = source === 'audio' ? [['audio', ['audio_upload', 'audio_preparing', 'audio_transcribing', 'audio_labelling']], ...PIPELINE] : PIPELINE;
-  const at = steps.findIndex(([, s]) => s.includes(stage));
+export function Empty({title, children}: {title: string; children?: React.ReactNode}) {
+  return <div className="card border-dashed text-center"><p className="font-medium">{title}</p><div className="sub mt-2">{children}</div></div>;
+}
+
+export function Progress({value}: {value: number}) {
+  return <div className="h-1.5 w-full overflow-hidden rounded bg-panel2"><div className="h-full bg-accent transition-all" style={{width: `${value}%`}} /></div>;
+}
+
+export function Thumb({src, className = ''}: {src?: string; className?: string}) {
+  return src
+    // eslint-disable-next-line @next/next/no-img-element
+    ? <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" className={`w-full rounded-lg bg-ink object-cover ${className}`} />
+    : <div className={`grid w-full place-items-center rounded-lg bg-ink text-xs text-muted ${className}`}>No preview</div>;
+}
+
+export function Jobs({jobs, retry}: {jobs: any[]; retry?: (id: number) => void}) {
   return (
-    <div className="steps">{steps.map(([name], i) => (
-      <span key={name} className={`step ${i < at || stage === 'published' ? 'done' : i === at ? 'now' : ''}`}>{i + 1}. {name}</span>
-    ))}</div>
+    <ul className="divide-y divide-line">
+      {jobs.map(j => (
+        <li key={j.id} className="py-3">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <Badge value={j.status} />
+            <span className="font-medium capitalize">{j.kind}</span>
+            {j.story && <Link className="link" href={`/stories/${j.project_id}`}>{j.story}</Link>}
+            <span className="ml-auto text-xs text-muted">{j.log?.trim().split('\n').pop()}</span>
+            {(j.status === 'failed' || j.status === 'cancelled') && retry && <button className="btn" onClick={() => retry(j.id)}>Retry</button>}
+            {(j.status === 'queued' || j.status === 'running') && <button className="btn btn-danger" onClick={() => api(`/jobs/${j.id}/cancel`, {method: 'POST'})}>Cancel</button>}
+          </div>
+          {j.status === 'running' && <div className="mt-2"><Progress value={j.progress} /></div>}
+          {j.error && <p className="mt-1 text-sm text-bad">{j.error}</p>}
+        </li>
+      ))}
+    </ul>
   );
 }

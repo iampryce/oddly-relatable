@@ -19,18 +19,16 @@ function LoginForm() {
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   };
   return (
-    <form className="card" onSubmit={submit}>
-      <div className="brand" style={{padding: '0 0 16px'}}><div className="brand-mark">R</div><div>Rivet AI<small>Studio</small></div></div>
-      <h1>Sign in</h1>
-      <p className="sub">Production control centre</p>
-      {error && <div className="alert bad" role="alert">{error}</div>}
-      <div className="field"><label htmlFor="username">Username</label><input id="username" type="text" autoComplete="username" autoCapitalize="none" spellCheck={false} value={email} onChange={e => setEmail(e.target.value)} required /></div>
-      <div className="field"><label htmlFor="pw">Password</label><input id="pw" type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required /></div>
-      <button className="btn primary" style={{width: '100%'}} disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+    <form className="card w-full max-w-sm space-y-4" onSubmit={submit}>
+      <div><h1 className="h1">Barnaby Blinks</h1><p className="sub">Sign in to the studio</p></div>
+      {error && <div className="text-sm text-bad" role="alert">{error}</div>}
+      <label className="block"><span className="label">Username</span><input className="input" autoComplete="username" autoCapitalize="none" spellCheck={false} value={email} onChange={e => setEmail(e.target.value)} required /></label>
+      <label className="block"><span className="label">Password</span><input className="input" type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required /></label>
+      <button className="btn btn-primary w-full" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
     </form>
   );
 }
 
 export default function Login() {
-  return <div className="login"><Suspense><LoginForm /></Suspense></div>;
+  return <div className="grid min-h-screen place-items-center p-4"><Suspense><LoginForm /></Suspense></div>;
 }

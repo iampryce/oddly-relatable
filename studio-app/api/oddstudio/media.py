@@ -1,111 +1,84 @@
-"""Audio-first Stage 1b: media helpers around FFmpeg / FFprobe (owner decision 2026-11-20).
-
-The owner may upload any audio OR video file. A video is only ever a carrier for its audio track: the audio is extracted
-and the picture is never reused (no frame of it reaches an episode). Optionally, a handful of small frames are sampled
-for casting and setting hints (people count, setting, mood only) and deleted as soon as the hints are made.
-
-Everything here is a plain function on local files, so the API and the worker share it and the tests drive it directly.
-"""
+"""FFmpeg/FFprobe helpers and local transcription."""
 from __future__ import annotations
 
+import logging
+
 import json
-import shutil
+import re
 import subprocess
 from pathlib import Path
 
 from .config import get_settings
-
-MIN_FREE_BYTES = 1024 ** 3          # always leave 1 GB free on the work disk after an upload and its extraction
-FRAME_WIDTH = 512                   # px: frames for the video notes are downscaled (small JPEGs, deleted after use)
+from .errors import StudioError
 
 
-class MediaError(ValueError):
-    """The file cannot be used (unreadable, no audio track, ...): the message is shown to the owner."""
+def run(args: list[str], timeout: int = 900, cwd: Path | None = None) -> subprocess.CompletedProcess:
+    try:
+        p = subprocess.run(args, capture_output=True, text=True, timeout=timeout, cwd=cwd, errors="replace")
+    except FileNotFoundError:
+        raise StudioError(f"{args[0]} is not installed on the server")
+    except subprocess.TimeoutExpired:
+        raise StudioError(f"{Path(args[0]).name} took longer than {timeout} s and was stopped")
+    if p.returncode != 0:
+        raise StudioError(f"{Path(args[0]).name} failed: {p.stderr.strip()[-600:]}")
+    return p
 
 
-class MediaToolMissing(RuntimeError):
-    """FFmpeg / FFprobe are not configured (FFMPEG / FFPROBE)."""
+def ffmpeg(*args: str, timeout: int = 900, cwd: Path | None = None) -> subprocess.CompletedProcess:
+    return run([get_settings().ffmpeg, "-hide_banner", "-nostdin", "-y", *args], timeout, cwd)
 
 
-def _ffmpeg() -> str:
-    s = get_settings()
-    if not s.ffmpeg:
-        raise MediaToolMissing("FFmpeg is not configured on this server (FFMPEG), so video files cannot be read")
-    return s.ffmpeg
-
-
-def _run(cmd: list[str], timeout: int = 900) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
-
-
-def free_bytes(folder: Path) -> int:
-    folder.mkdir(parents=True, exist_ok=True)
-    return shutil.disk_usage(folder).free
-
-
-def check_free_space(folder: Path, incoming: int) -> None:
-    """Refuse an upload unless the disk can hold it twice (the file plus its extracted audio) and still keep
-    MIN_FREE_BYTES free. `incoming` is the declared size, or the cap when the client did not declare one."""
-    need = 2 * incoming + MIN_FREE_BYTES
-    free = free_bytes(folder)
-    if free < need:
-        raise OSError(f"not enough free disk space for this upload ({free / 1024 ** 3:.1f} GB free, "
-                      f"{need / 1024 ** 3:.1f} GB needed); free some space or upload a smaller file")
+# Local files only: a crafted playlist must not make FFmpeg open the network or other protocols.
+SAFE = ["-protocol_whitelist", "file,pipe"]
 
 
 def probe(path: Path) -> dict:
-    """{"duration": seconds | None, "audio": bool, "video": bool} via FFprobe. Without FFprobe (tests without FFmpeg)
-    the duration is unknown and the streams are not checked."""
-    s = get_settings()
-    if not s.ffprobe:
-        return {"duration": None, "audio": True, "video": None}
-    r = _run([s.ffprobe, "-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", str(path)], 120)
-    try:
-        info = json.loads(r.stdout or "{}")
-    except ValueError:
-        info = {}
-    streams = {st.get("codec_type") for st in info.get("streams") or []}
-    try:
-        duration = float((info.get("format") or {}).get("duration"))
-    except (TypeError, ValueError):
-        duration = None
-    if r.returncode != 0 or (not streams and duration is None):
-        raise MediaError("not a readable audio or video file")
-    # an image (a cover picture) inside an audio file is a "video" stream of one frame: only real durations count
-    return {"duration": duration, "audio": "audio" in streams, "video": "video" in streams}
+    out = run([get_settings().ffprobe, "-v", "error", *SAFE, "-print_format", "json", "-show_format", "-show_streams",
+               str(path)], 120).stdout
+    data = json.loads(out or "{}")
+    streams = data.get("streams", [])
+    video = next((s for s in streams if s.get("codec_type") == "video"
+                  and not s.get("disposition", {}).get("attached_pic")), None)
+    width, height = (video or {}).get("width"), (video or {}).get("height")
+    rotation = next((abs(int(d.get("rotation", 0))) for d in (video or {}).get("side_data_list", []) if "rotation" in d), 0)
+    if rotation in (90, 270):
+        width, height = height, width
+    duration = data.get("format", {}).get("duration") or (video or {}).get("duration")
+    return {"duration": float(duration) if duration else None, "width": width, "height": height,
+            "has_video": video is not None, "has_audio": any(s.get("codec_type") == "audio" for s in streams),
+            "format": data.get("format", {}).get("format_name", "")}
 
 
-def extract_audio(src: Path, dst: Path) -> Path:
-    """The first audio track of a video as AAC (.m4a). The picture is dropped (-vn): it is never stored."""
-    dst = dst.with_suffix(".m4a")
-    r = _run([_ffmpeg(), "-v", "error", "-y", "-i", str(src), "-map", "0:a:0", "-vn", "-sn", "-dn",
-              "-c:a", "aac", "-b:a", "192k", str(dst)])
-    if r.returncode != 0 or not dst.exists() or dst.stat().st_size == 0:
-        dst.unlink(missing_ok=True)
-        raise MediaError("the audio track could not be read from this video" + (f": {r.stderr.strip()[-200:]}" if r.stderr else ""))
+def frame(path: Path, at: float, dst: Path, width: int = 640) -> Path:
+    ffmpeg("-ss", f"{max(at, 0):.3f}", *SAFE, "-i", str(path), "-frames:v", "1", "-vf", f"scale={width}:-2", "-q:v", "3", str(dst))
+    if not dst.exists():
+        raise StudioError("could not read a frame from the video")
     return dst
 
 
-def cut_audio(src: Path, dst: Path, start: float, end: float) -> Path:
-    """The window [start, end) of an audio file as 48 kHz 16-bit WAV (decoded once, no second lossy encode)."""
-    dst = dst.with_suffix(".wav")
-    r = _run([_ffmpeg(), "-v", "error", "-y", "-ss", f"{start:.3f}", "-to", f"{end:.3f}", "-i", str(src),
-              "-vn", "-ar", "48000", "-c:a", "pcm_s16le", str(dst)])
-    if r.returncode != 0 or not dst.exists() or dst.stat().st_size == 0:
-        dst.unlink(missing_ok=True)
-        raise MediaError("the audio could not be trimmed" + (f": {r.stderr.strip()[-200:]}" if r.stderr else ""))
-    return dst
+def cuts(path: Path, limit_seconds: float = 900) -> list[float]:
+    """Times where the picture changes sharply."""
+    p = ffmpeg("-t", str(limit_seconds), *SAFE, "-i", str(path), "-an", "-vf",
+               "scale=320:-2,select='gt(scene,0.3)',showinfo", "-f", "null", "-")
+    return [round(float(t), 2) for t in re.findall(r"pts_time:([0-9.]+)", p.stderr)]
 
 
-def sample_frames_at(src: Path, folder: Path, times: list[float]) -> list[tuple[Path, float]]:
-    """Small JPEG frames at the given times (seconds in the video), downscaled to FRAME_WIDTH: for the video notes
-    only; the caller deletes the folder. Returns (file, time) for every frame that could be read."""
-    folder.mkdir(parents=True, exist_ok=True)
-    out = []
-    for k, t in enumerate(times):
-        f = folder / f"frame-{k + 1:02d}.jpg"
-        r = _run([_ffmpeg(), "-v", "error", "-y", "-ss", f"{t:.2f}", "-i", str(src), "-frames:v", "1",
-                  "-vf", f"scale={FRAME_WIDTH}:-2", "-q:v", "5", str(f)], 120)
-        if r.returncode == 0 and f.exists() and f.stat().st_size:
-            out.append((f, t))
-    return out
+def transcribe(path: Path) -> dict:
+    """Free local transcription (faster-whisper). Returns {"available": False} when it is not installed."""
+    try:
+        from faster_whisper import WhisperModel
+    except ImportError:
+        return {"available": False, "segments": []}
+    try:
+        model = WhisperModel("base", device="cpu", compute_type="int8", download_root=get_settings().whisper_cache or None)
+        segments, info = model.transcribe(str(path), vad_filter=True)
+        return {"available": True, "language": info.language,
+                "segments": [{"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip()} for s in segments]}
+    except ValueError as e:
+        if "empty sequence" in str(e):      # nothing left after removing non-speech: there are no words
+            return {"available": True, "segments": []}
+        error = e
+    except Exception as e:                  # a transcript is extra: the shot analysis must not be lost with it
+        error = e
+    logging.getLogger("oddstudio").warning("transcription failed: %s: %s", type(error).__name__, error)
+    return {"available": False, "segments": [], "error": f"{type(error).__name__}: {error}"[:300]}

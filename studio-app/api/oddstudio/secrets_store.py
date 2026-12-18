@@ -19,21 +19,15 @@ from .config import get_settings
 ROW = "_secrets"
 # name -> environment variable used when nothing is saved in Settings
 SECRETS = {
-    "openai_api_key": "OPENAI_API_KEY",
-    "anthropic_api_key": "ANTHROPIC_API_KEY",
     "elevenlabs_api_key": "ELEVENLABS_API_KEY",
-    "fish_api_key": "FISH_API_KEY",
-    "aws_access_key_id": "AWS_ACCESS_KEY_ID",
-    "aws_secret_access_key": "AWS_SECRET_ACCESS_KEY",
-    "youtube_client_id": "YOUTUBE_CLIENT_ID",
+    "pexels_api_key": "PEXELS_API_KEY",
+    "pixabay_api_key": "PIXABAY_API_KEY",
+    "youtube_api_key": "YOUTUBE_API_KEY",            # search only (YouTube Data API v3)
+    "youtube_client_id": "YOUTUBE_CLIENT_ID",        # upload (OAuth)
     "youtube_client_secret": "YOUTUBE_CLIENT_SECRET",
     "youtube_refresh_token": "YOUTUBE_REFRESH_TOKEN",
-    "comfyui_token": "COMFYUI_TOKEN",
-    "runpod_api_key": "RUNPOD_API_KEY",          # rented GPU sessions (gpu.py); used only by the studio, never sent to a pod
-    "gpu_worker_token": "GPU_WORKER_TOKEN",      # our own GPU machine's worker token (mode "own")
-    "fal_key": "FAL_KEY",
-    "wavespeed_api_key": "WAVESPEED_API_KEY",   # hosted talking shots (shot comparison); never logged or returned
-    "gemini_api_key": "GEMINI_API_KEY",         # video quality checks (paid Gemini API tier only); never logged or returned
+    "aws_access_key_id": "AWS_ACCESS_KEY_ID",
+    "aws_secret_access_key": "AWS_SECRET_ACCESS_KEY",
 }
 _cache: tuple[float, dict] | None = None
 TTL = 5.0

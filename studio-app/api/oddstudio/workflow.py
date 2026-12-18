@@ -1,126 +1,324 @@
-"""Episode workflow: stages, the actions allowed in each, and the approval gates.
+"""Project rules: what each step needs, what it invalidates, and the owner's approvals.
 
-Every route that changes an episode calls `require(episode, action)` first, so a gate cannot be skipped by calling the
-API directly: the dashboard only hides buttons, the server is what refuses. Stages:
-
-  long-form only (D-L1 to D-L5): script_pending -> outline_generating -> outline_review --approve--> outline_approved
-    -> script_generating (acts written one by one from the approved outline) -> script_review
-  audio-first only (audio_first.py): audio_upload -> [audio_preparing: a video's audio is extracted] -> audio_transcribing
-    -> audio_labelling (label speakers, build the cast); Shorts may trim the recording to a window of up to 3 min first
-  script_pending -> script_generating -> script_review --approve--> script_approved
-  script_approved -> storyboard_generating -> storyboard_review --approve--> storyboard_approved
-  storyboard_approved -> producing -> video_review          (or production_failed: retry failed jobs only)
-  video_review --request revision--> script_review | storyboard_review | producing (targeted scenes)
-  video_review --approve--> final_approved -> (publish details approved by the owner) -> publishing -> published
+The API and the agents both go through here. The approve_* and publish functions are called only by API routes that
+the owner presses; no agent tool reaches them.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from sqlalchemy.orm import Session
 
-STAGES = [
-    "audio_upload", "audio_preparing", "audio_transcribing", "audio_labelling",
-    "script_pending", "outline_generating", "outline_review", "outline_approved", "script_generating", "script_review", "script_approved",
-    "storyboard_generating", "storyboard_review", "storyboard_approved",
-    "producing", "production_failed", "video_review",
-    "final_approved", "publishing", "published", "publish_failed",
-]
+from . import rights
+from .errors import StudioError
+from .models import (Asset, Candidate, Event, Job, Project, ProjectAsset, Publication, Render, ResearchSession,
+                     RightsRecord, ScriptRevision, now)
+from .queue import enqueue
 
-# Which stages each action may start from. Anything else is refused with 409.
-ALLOWED: dict[str, set[str]] = {
-    "upload_audio": {"audio_upload", "audio_labelling"},
-    "transcribe_audio": {"audio_upload", "audio_labelling"},
-    "trim_audio": {"audio_upload", "audio_labelling"},
-    "edit_video_notes": {"audio_upload", "audio_labelling", "script_review"},
-    "build_audio_scenes": {"audio_labelling", "script_review"},
-    "reopen_audio_labels": {"script_review"},
-    # audio episodes: the scenes built again from the recording after the script was approved (the storyboard is
-    # discarded, the script goes back to review; poses, sets and the Reference plan are untouched)
-    "rebuild_audio_scenes": {"script_approved", "storyboard_review", "storyboard_approved"},
-    "label_audio": {"audio_labelling"},
-    "audio_cast": {"audio_labelling"},
-    "generate_outline": {"script_pending", "outline_review"},
-    "edit_outline": {"script_pending", "outline_review"},
-    "approve_outline": {"outline_review"},
-    "reject_outline": {"outline_review"},
-    "generate_script": {"script_pending", "script_review", "outline_approved"},
-    "edit_script": {"script_pending", "script_review"},
-    "regenerate_section": {"script_review"},
-    "approve_script": {"script_review"},
-    "reject_script": {"script_review"},
-    "generate_storyboard": {"script_approved", "storyboard_review"},
-    "edit_scene": {"storyboard_review"},
-    "regenerate_scene": {"storyboard_review"},
-    "scene_reference": {"storyboard_review", "storyboard_approved", "video_review"},
-    "approve_storyboard": {"storyboard_review"},
-    "reject_storyboard": {"storyboard_review"},
-    "start_production": {"storyboard_approved"},
-    "retry_job": {"producing", "production_failed"},
-    "rerender_segment": {"production_failed", "video_review"},
-    "rerun_scene": {"production_failed", "video_review"},
-    "request_revision": {"video_review"},
-    "approve_video": {"video_review"},
-    "edit_publish": {"final_approved", "publish_failed"},
-    "approve_publish": {"final_approved", "publish_failed"},
-    "publish": {"final_approved", "publish_failed"},
-}
-
-# Stage label for the dashboard and the "what can I do next" hint.
-NEXT_STEP = {
-    "audio_upload": "Upload the audio or video file (a Short over 3 min: then choose its window)",
-    "audio_preparing": "The video's audio is being extracted",
-    "audio_transcribing": "The audio is being transcribed",
-    "audio_labelling": "Label each line with its speaker and set up the cast",
-    "script_pending": "Generate or write the script (long episodes: the outline first)",
-    "outline_generating": "The three-act outline is being written",
-    "outline_review": "Review, edit and approve the three-act outline",
-    "outline_approved": "Develop the scenes, act by act",
-    "script_generating": "Script is being generated",
-    "script_review": "Review, edit and approve the script",
-    "script_approved": "Generate the storyboard",
-    "storyboard_generating": "Storyboard is being generated",
-    "storyboard_review": "Review scenes and approve the storyboard",
-    "storyboard_approved": "Start production",
-    "producing": "Production is running",
-    "production_failed": "Fix the failed jobs and retry them",
-    "video_review": "Review the video: approve it or request a revision",
-    "final_approved": "Prepare publishing details and approve publication",
-    "publishing": "Uploading to YouTube",
-    "published": "Published",
-    "publish_failed": "Publishing failed: check the error and retry",
-}
+USABLE = {"licensed", "permission", "own"}
 
 
-@dataclass
-class GateError(Exception):
-    action: str
-    stage: str
-    detail: str = ""
-
-    def __str__(self) -> str:
-        base = f'"{self.action}" is not allowed while the episode is in stage "{self.stage}"'
-        return f"{base}: {self.detail}" if self.detail else f"{base} ({NEXT_STEP.get(self.stage, '')})"
+def log(db: Session, project_id: int | None, message: str) -> None:
+    db.add(Event(project_id=project_id, message=message[:1000]))
 
 
-def require(episode, action: str) -> None:
-    if action not in ALLOWED:
-        raise ValueError(f"unknown workflow action {action}")
-    if episode.stage not in ALLOWED[action]:
-        raise GateError(action, episode.stage)
+ACTIVE = {"acquire": "acquiring_footage", "analyze": "analysing_footage", "voiceover": "voiceover_generation",
+          "render": "rendering", "publish": "ready_to_publish"}
 
 
-def allowed_actions(episode) -> list[str]:
-    return sorted(a for a, stages in ALLOWED.items() if episode.stage in stages)
+def refresh_status(db: Session, p: Project) -> str:
+    """The story's state, worked out from what exists. Nothing has to be remembered, so it survives any restart."""
+    db.flush()
+    jobs = db.query(Job).filter(Job.project_id == p.id).order_by(Job.id.desc()).all()
+    active = next((j for j in reversed(jobs) if j.status in ("queued", "running", "cancelling")), None)
+    render = latest_render(db, p)
+    current = render is not None and render.script_version == p.script_version
+    if active and active.kind in ACTIVE:
+        status = ACTIVE[active.kind]
+    elif jobs and jobs[0].status in ("failed", "cancelled") and jobs[0].kind in ACTIVE:
+        status = jobs[0].status
+    elif db.query(Publication).filter(Publication.project_id == p.id, Publication.video_id != "").count():
+        status = "published"
+    elif current:
+        status = "ready_to_publish" if render.approved else "awaiting_final_approval"
+    elif p.script.get("scenes"):
+        voiced = (p.voiceover or {}).get("script_version") == p.script_version
+        status = "awaiting_script_approval" if not p.script_approved else "rendering" if voiced else "voiceover_generation"
+    elif db.query(ProjectAsset).filter_by(project_id=p.id).count():
+        status = "script_generation"
+    else:
+        found = db.query(Candidate).filter(Candidate.project_id == p.id, Candidate.status != "rejected").all()
+        if any(c.permission and not c.permission.get("confirmed_by") for c in found):
+            status = "rights_verification"
+        elif any(c.rights.get("status") == "allowed" for c in found):
+            status = "awaiting_footage_approval"
+        elif found:
+            status = "candidates_available"
+        else:
+            status = "researching" if db.query(ResearchSession).filter_by(project_id=p.id).count() else "created"
+    p.status = status
+    if status != "failed":
+        p.error = ""
+    elif jobs:
+        p.error = jobs[0].error[:2000]
+    return status
 
 
-def set_stage(episode, stage: str) -> None:
-    if stage not in STAGES:
-        raise ValueError(f"unknown stage {stage}")
-    episode.stage = stage
+def project(db: Session, project_id: int) -> Project:
+    p = db.get(Project, project_id)
+    if p is None:
+        raise StudioError(f"story {project_id} does not exist")
+    return p
 
 
-REVISION_TARGETS = {"script", "storyboard", "scenes", "segments"}
+def create_project(db: Session, title: str, prompt: str = "") -> Project:
+    title = (title or prompt or "Untitled story").strip()[:200]
+    p = Project(title=title, prompt=prompt.strip()[:4000], status="created")
+    db.add(p)
+    db.flush()
+    log(db, p.id, "Story created")
+    db.commit()
+    return p
 
 
-def require_format(episode, fmt: str, action: str) -> None:
-    if episode.format != fmt:
-        raise GateError(action, episode.stage, f"this applies to {fmt} episodes only")
+def current_rights(db: Session, asset_id: int) -> RightsRecord | None:
+    return db.query(RightsRecord).filter_by(asset_id=asset_id).order_by(RightsRecord.id.desc()).first()
+
+
+def require_usable(db: Session, asset_id: int) -> tuple[Asset, RightsRecord]:
+    asset = db.get(Asset, asset_id)
+    record = current_rights(db, asset_id) if asset else None
+    if asset is None or record is None or record.status not in USABLE:
+        raise StudioError(f"media {asset_id} has no valid rights record, so it cannot be used")
+    return asset, record
+
+
+def make_rights(*, status: str, confirmed_by: str, provider: str, source_url: str = "", creator: str = "", title: str = "",
+                license_name: str = "", license_url: str = "", evidence: str = "", restrictions: str = "",
+                assessment: dict | None = None) -> RightsRecord:
+    a = assessment or {}
+    needs_credit = a.get("attribution_required") or status == "permission"
+    return RightsRecord(
+        status=status, confirmed_by=confirmed_by, provider=provider, source_url=source_url[:1000], creator=creator[:300],
+        license_name=(license_name or a.get("license", ""))[:200], license_url=license_url[:500],
+        commercial_use=status in ("own", "permission") or bool(a.get("commercial_use")),
+        modification=status in ("own", "permission") or bool(a.get("modification")),
+        share_alike=status == "licensed" and bool(a.get("share_alike")),
+        attribution=rights.credit_line(title, creator, license_name or a.get("license", "") or "used with permission",
+                                       source_url) if needs_credit else "",
+        restrictions=restrictions or " ".join(a.get("restrictions", [])), evidence=evidence)
+
+
+def register_permission(db: Session, candidate_id: int, granted_by: str, evidence: str, recorded_by: str,
+                        confirmed: bool) -> Candidate:
+    """Written permission from a creator. Recorded by Claude it waits for the owner's confirmation in the dashboard:
+    text from strangers reaches Claude, so a tool call alone must never be able to grant rights."""
+    c = db.get(Candidate, candidate_id)
+    if c is None or c.project_id is None:
+        raise StudioError("candidate not found")
+    if len(granted_by.strip()) < 2 or len(evidence.strip()) < 30:
+        raise StudioError("record who agreed, and how and when they agreed (at least 30 characters)")
+    c.permission = {"granted_by": granted_by.strip()[:300], "evidence": evidence.strip()[:4000], "recorded_by": recorded_by,
+                    "recorded_at": now().isoformat(), "confirmed_by": recorded_by if confirmed else ""}
+    log(db, c.project_id, f"{recorded_by} recorded permission for: {c.title}")
+    refresh_status(db, project(db, c.project_id))
+    db.commit()
+    return c
+
+
+def confirm_permission(db: Session, candidate_id: int, user: str) -> None:
+    c = db.get(Candidate, candidate_id)
+    if c is None or not c.permission:
+        raise StudioError("no permission is waiting for confirmation")
+    c.permission = {**c.permission, "confirmed_by": user}
+    log(db, c.project_id, f"{user} confirmed the permission for: {c.title}")
+    refresh_status(db, project(db, c.project_id))
+    db.commit()
+
+
+def approve_candidate(db: Session, candidate_id: int, user: str, *, checked_source: bool):
+    """Footage approval (the owner, in the dashboard or by telling Claude). Records it, then queues the download."""
+    c = db.get(Candidate, candidate_id)
+    if c is None or c.project_id is None:
+        raise StudioError("candidate not found")
+    from .providers import ALL
+    provider = ALL[c.provider]
+    if not provider.downloads:
+        raise StudioError(f"{provider.name} does not allow downloading. Ask the creator for the file, then import it with "
+                          "their permission.")
+    if not checked_source:
+        raise StudioError("open the source page and check the licence first")
+    permission = c.permission if (c.permission or {}).get("confirmed_by") else {}
+    if c.rights["status"] != "allowed" and not permission:
+        raise StudioError("this licence does not allow the use. It needs the creator's written permission, recorded "
+                          "(register_permission) and confirmed by you in the dashboard")
+    c.status = "approved"
+    log(db, c.project_id, f"{user} approved footage: {c.title}")
+    db.commit()
+    job = enqueue(db, "acquire", project_id=c.project_id, payload={"candidate_id": c.id, "user": user})
+    refresh_status(db, project(db, c.project_id))
+    db.commit()
+    return job
+
+
+def save_script(db: Session, p: Project, script: dict, user: str = "") -> None:
+    from .agents.writer import validate
+    p.script = validate(db, p, script)
+    p.script_version += 1
+    p.script_approved = False
+    db.add(ScriptRevision(project_id=p.id, version=p.script_version, script=p.script, saved_by=user))
+    log(db, p.id, f"Script version {p.script_version} saved")
+    refresh_status(db, p)
+    db.commit()
+
+
+def approve_script(db: Session, p: Project, user: str, version: int) -> None:
+    if not p.script.get("scenes") or version != p.script_version:
+        raise StudioError("the script changed; review the latest version")
+    if not any(s["narration"] for s in p.script["scenes"]):
+        raise StudioError("the script has no narration yet")
+    p.script_approved = True
+    for r in db.query(ScriptRevision).filter_by(project_id=p.id, version=version):
+        r.approved_by = user
+    log(db, p.id, f"{user} approved script version {version}")
+    refresh_status(db, p)
+    db.commit()
+
+
+def latest_render(db: Session, p: Project) -> Render | None:
+    return db.query(Render).filter_by(project_id=p.id).order_by(Render.id.desc()).first()
+
+
+def approve_render(db: Session, p: Project, user: str, render_id: int) -> Render:
+    r = latest_render(db, p)
+    if r is None or r.id != render_id or r.script_version != p.script_version:
+        raise StudioError("that video is out of date; render the current script and review it")
+    r.approved = True
+    refresh_status(db, p)
+    log(db, p.id, f"{user} approved the final video")
+    db.commit()
+    return r
+
+
+def publish(db: Session, p: Project, user: str, *, render_id: int, privacy: str, publish_at: str = "",
+            confirm: bool = False) -> Publication:
+    """Only ever on the owner's explicit, confirmed request for one approved video."""
+    r = latest_render(db, p)
+    if not confirm:
+        raise StudioError("publishing needs your explicit confirmation")
+    if r is None or r.id != render_id or not r.approved or r.script_version != p.script_version:
+        raise StudioError("approve the current video before publishing it")
+    if privacy not in ("private", "unlisted", "public"):
+        raise StudioError("privacy must be private, unlisted or public")
+    if not p.youtube.get("title"):
+        raise StudioError("prepare the YouTube title and description first")
+    if db.query(Publication).filter(Publication.render_id == r.id, Publication.status != "failed").count():
+        raise StudioError("this video has already been sent to YouTube")
+    for s in p.script["scenes"]:
+        require_usable(db, s["asset_id"])
+    pub = Publication(project_id=p.id, render_id=r.id, privacy=privacy, publish_at=publish_at[:40], approved_by=user)
+    db.add(pub)
+    log(db, p.id, f"{user} approved publishing to YouTube ({privacy}{', scheduled' if publish_at else ''})")
+    db.commit()
+    enqueue(db, "publish", project_id=p.id, payload={"publication_id": pub.id})
+    return pub
+
+
+def link_asset(db: Session, project_id: int, asset_id: int) -> None:
+    if db.get(ProjectAsset, (project_id, asset_id)) is None:
+        db.add(ProjectAsset(project_id=project_id, asset_id=asset_id))
+
+
+def cancel_job(db: Session, job_id: int, user: str) -> str:
+    j = db.get(Job, job_id)
+    if j is None or j.status not in ("queued", "running"):
+        raise StudioError("only a waiting or running job can be cancelled")
+    if j.kind == "publish" and j.status == "running":
+        raise StudioError("an upload in progress cannot be cancelled; remove the video in YouTube Studio")
+    j.status = "cancelled" if j.status == "queued" else "cancelling"     # a running job stops at its next step
+    if j.kind == "publish":
+        for pub in db.query(Publication).filter_by(id=j.payload.get("publication_id")):
+            pub.status, pub.error = "failed", "Cancelled before the upload started."
+    log(db, j.project_id, f"{user} cancelled {j.kind}")
+    if j.project_id:
+        refresh_status(db, project(db, j.project_id))
+    db.commit()
+    return j.status
+
+
+def revoke(db: Session, asset_id: int, user: str, why: str) -> None:
+    old = current_rights(db, asset_id)
+    if old is None:
+        raise StudioError("media not found")
+    db.add(RightsRecord(asset_id=asset_id, status="revoked", confirmed_by=user, provider=old.provider,
+                        source_url=old.source_url, creator=old.creator, license_name=old.license_name,
+                        license_url=old.license_url, evidence=why[:4000]))
+    log(db, None, f"{user} revoked the rights for media {asset_id}: {why}")
+    db.commit()
+
+
+# ---- production steps shared by the dashboard and the MCP tools ----------------------------------------------------
+
+def set_edit(db: Session, p: Project, values: dict) -> dict:
+    if values.get("fit") not in (None, "blur", "crop"):
+        raise StudioError("fit must be blur or crop")
+    if values.get("music_asset_id"):
+        asset, _ = require_usable(db, values["music_asset_id"])
+        if asset.kind != "music":
+            raise StudioError("that file is not in the music library")
+    p.edit = {**(p.edit or {}), **values}
+    db.commit()
+    return p.edit
+
+
+def voiceover_cost(db: Session, p: Project) -> dict:
+    """What generating this story's narration would cost now. Audio that already exists is free."""
+    from . import voice
+    cfg = voice.settings_for(db, p.edit)
+    have = (p.voiceover or {}).get("clips", {})
+    chars = sum(len(s["narration"]) for s in p.script.get("scenes", [])
+                if s["narration"] and voice.fingerprint(s["narration"], cfg) not in have)
+    paid = cfg["provider"] == "elevenlabs"
+    return {"provider": cfg["provider"], "characters": chars,
+            "usd": round(chars / 1000 * float(cfg["elevenlabs_usd_per_1k_chars"]), 4) if paid else 0.0}
+
+
+def request_voiceover(db: Session, p: Project):
+    if not p.script_approved:
+        raise StudioError("approve the script first")
+    job = enqueue(db, "voiceover", project_id=p.id)
+    refresh_status(db, p)
+    db.commit()
+    return job
+
+
+def request_render(db: Session, p: Project):
+    if (p.voiceover or {}).get("script_version") != p.script_version or not p.script_approved:
+        raise StudioError("approve the script and generate its voiceover first")
+    job = enqueue(db, "render", project_id=p.id)
+    refresh_status(db, p)
+    db.commit()
+    return job
+
+
+def set_youtube(db: Session, p: Project, values: dict) -> dict:
+    render = latest_render(db, p)
+    if render:        # a required credit cannot be edited out
+        missing = [line for line in render.credits.splitlines() if line not in values.get("description", "")]
+        if missing:
+            raise StudioError("the description must keep these required credits: " + " | ".join(missing))
+    p.youtube = values
+    db.commit()
+    return p.youtube
+
+
+def preview_voice(db: Session, text: str, overrides: dict | None = None) -> str:
+    """Synthesise a short sample and return its storage key."""
+    import tempfile
+    from pathlib import Path
+    from . import voice
+    from .storage import storage
+    cfg = voice.settings_for(db, {"voice": overrides or {}})
+    with tempfile.TemporaryDirectory() as tmp:
+        path, _ = voice.synth(db, text, cfg, Path(tmp) / "preview")
+        key = f"rf/voice/preview-{voice.fingerprint(text, cfg)}{path.suffix}"
+        storage().put_file(key, path)
+    return key

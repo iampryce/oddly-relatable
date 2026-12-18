@@ -13,9 +13,8 @@ from typing import Callable
 
 import httpx
 
-from .config import get_settings
 from .secrets_store import secret
-from .providers import ProviderNotConfigured
+from .errors import NotConfigured
 
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status"
@@ -23,14 +22,12 @@ THUMB_URL = "https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId
 
 
 def configured() -> bool:
-    s = get_settings()
     return bool(secret("youtube_client_id") and secret("youtube_client_secret") and secret("youtube_refresh_token"))
 
 
 def access_token() -> str:
-    s = get_settings()
     if not configured():
-        raise ProviderNotConfigured("YouTube is not connected: set YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET and YOUTUBE_REFRESH_TOKEN on the server")
+        raise NotConfigured("YouTube is not connected: set YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET and YOUTUBE_REFRESH_TOKEN on the server")
     r = httpx.post(TOKEN_URL, timeout=30, data={"client_id": secret("youtube_client_id"), "client_secret": secret("youtube_client_secret"),
                                                 "refresh_token": secret("youtube_refresh_token"), "grant_type": "refresh_token"})
     if r.status_code >= 400:
@@ -39,12 +36,14 @@ def access_token() -> str:
 
 
 def upload_video(path: Path, *, title: str, description: str, tags: list[str], category_id: str, privacy: str,
-                 made_for_kids: bool, thumbnail: Path | None, log: Callable[[str], None]) -> str:
+                 made_for_kids: bool, thumbnail: Path | None, publish_at: str | None, log: Callable[[str], None]) -> str:
     if not title.strip():
         raise ValueError("a YouTube title is required")
     token = access_token()
     meta = {"snippet": {"title": title[:100], "description": description[:5000], "tags": tags[:30], "categoryId": category_id},
             "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": made_for_kids}}
+    if publish_at:   # YouTube only schedules private videos
+        meta["status"].update(privacyStatus="private", publishAt=publish_at)
     size = path.stat().st_size
     with httpx.Client(timeout=600) as c:
         init = c.post(UPLOAD_URL, headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=UTF-8",
@@ -61,7 +60,7 @@ def upload_video(path: Path, *, title: str, description: str, tags: list[str], c
         vid = up.json()["id"]
         log(f"Uploaded: video id {vid}")
         if thumbnail:
-            t = c.post(THUMB_URL.format(vid=vid), headers={"Authorization": f"Bearer {token}", "Content-Type": "image/png"},
+            t = c.post(THUMB_URL.format(vid=vid), headers={"Authorization": f"Bearer {token}", "Content-Type": "image/jpeg"},
                        content=thumbnail.read_bytes())
             log("Thumbnail set" if t.status_code < 400 else f"Thumbnail not set: HTTP {t.status_code}: {t.text[:200]}")
     return vid

@@ -1,3 +1,0 @@
-| Shot | Time | Who speaks | Spoken line | Starting expression | Primary action | Secondary action | Listener reaction | Image prompt | Video prompt |
-|---|---|---|---|---|---|---|---|---|---|
-| 3 | 0:06-0:09 | Kay | "It's plastic, Rob." | flat, unimpressed | points at the pot | foot taps once | Rob freezes mid-shrug | Kay and Rob side by side, Kay pointing at a dripping plastic plant, two-shot, 9:16. | 0–3 s: Kay points, water drips from the pot. Static camera. |
