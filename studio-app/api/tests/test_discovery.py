@@ -122,7 +122,7 @@ class WebVideo(StudioTest):
         with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"list": [item]}))) as http:
             found = dailymotion.search(http, "argument", 3)[0]
         self.assertEqual((found.download_url, dailymotion.downloads), ("", False))
-        self.assertEqual(found.preview_url, "https://geo.dailymotion.com/player.html?video=x1")
+        self.assertEqual(found.preview_url, "")        # its player refuses other sites: watched at source_url
         self.assertTrue(net.allowed(found.thumbnail_url, net.THUMB_HOSTS))
         self.assertTrue(rights.acquisition("Dailymotion", False, rights.assess("dailymotion"))["blocked"])
 

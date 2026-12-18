@@ -10,7 +10,7 @@ import {Badge, Header, Jobs, Problem} from '@/components/ui';
 import Search from '@/components/Search';
 import Candidates from '@/components/Candidates';
 import SelectionBar from '@/components/SelectionBar';
-import {selectable, stillPicking} from '@/lib/picking';
+import {obtainable, selectable, stillPicking} from '@/lib/picking';
 import Asset from '@/components/Asset';
 import Upload from '@/components/Upload';
 import Publish from '@/components/Publish';
@@ -73,6 +73,8 @@ export default function Story() {
     return next;
   });
   const picks = {ids, toggle: (c: number) => keepIds(o => o.includes(c) ? o.filter(x => x !== c) : [...o, c])};
+  const [mine, setMine] = useState(false);                // show only clips that can be downloaded
+  useEffect(() => { setMine(localStorage.getItem('only-downloadable') === '1'); }, []);
   usePoll(!!busyJobs, reload);    // live progress while a task runs
   if (!s) return <><Problem error={error} /><p className="sub">Loading…</p></>;
   const post = (name: string, path: string, body?: unknown) => action.run(name, () => api(`/stories/${id}${path}`, {method: 'POST', body}));
@@ -82,7 +84,7 @@ export default function Story() {
   // The last search first, in its own order; older results after it.
   const latest: number[] = s.search.latest || [];
   const place = (c: any) => latest.includes(c.id) ? latest.indexOf(c.id) : latest.length;
-  const ordered = [...s.candidates].sort((a: any, b: any) => place(a) - place(b));
+  const ordered = s.candidates.filter((c: any) => !mine || obtainable(c)).sort((a: any, b: any) => place(a) - place(b));
   const candidates = all ? ordered : ordered.slice(0, 6);
   const original = s.original;
   const current = stillPicking(s, footage.length) ? (original ? 2 : 1)
@@ -105,17 +107,24 @@ export default function Story() {
           : <span className="text-bad">{r.status === 'not_set_up' ? 'not searched. ' : r.status === 'failed' ? 'failed. ' : `${r.results} result(s), then failed. `}{r.detail}</span>}</li>)}
     </ul>
   );
+  const usable = s.candidates.filter(obtainable).length;
+  const onlyMine = !!s.candidates.length && (
+    <label className="mb-3 flex min-h-11 items-center gap-3 text-sm"><input type="checkbox" className="size-5 shrink-0" checked={mine}
+      onChange={e => { setMine(e.target.checked); localStorage.setItem('only-downloadable', e.target.checked ? '1' : '0'); }} />
+      Show only clips I can download ({usable} of {s.candidates.length}). The others are for looking: you would need the creator&apos;s permission and file.</label>
+  );
   const sceneSearch = (
     <>
     {sources}
+    {!!s.scene_plan.length && onlyMine}
     <div className="mb-3"><button type="button" className="btn" disabled={!!action.busy} onClick={() => post('scenes', '/search-scenes')}>{action.busy === 'scenes' ? 'Searching each scene…' : scenes.length ? 'Find footage for each scene' : 'Find footage for this idea'}</button></div>
     {s.scene_plan.map((plan: any) => {
-      const found = plan.results.map((r: any) => s.candidates.find((c: any) => c.id === r.candidate_id)).filter((c: any) => c && c.status !== 'rejected');
+      const found = plan.results.map((r: any) => s.candidates.find((c: any) => c.id === r.candidate_id)).filter((c: any) => c && c.status !== 'rejected' && (!mine || obtainable(c)));
       return (
         <div key={plan.scene} className="mb-6">
           <h3 className="h2">Scene {plan.scene}</h3>
           <p className="sub mb-3">{plan.description || plan.queries.join(', ')}</p>
-          {found.length ? <Candidates items={opened.includes(plan.scene) ? found : found.slice(0, 3)} reload={reload} picks={picks} /> : <p className="sub">Nothing was found for this scene.</p>}
+          {found.length ? <Candidates items={opened.includes(plan.scene) ? found : found.slice(0, 3)} reload={reload} picks={picks} /> : <p className="sub">{mine ? 'Nothing you can download for this scene yet. Untick the box above to see the rest, or press Find more.' : 'Nothing was found for this scene.'}</p>}
           <div className="mt-3 flex flex-wrap gap-2">
             {found.length > 3 && <button type="button" className="btn" onClick={() => setOpened(opened.includes(plan.scene) ? opened.filter(n => n !== plan.scene) : [...opened, plan.scene])}>
               {opened.includes(plan.scene) ? 'Show top 3' : `Show all ${found.length}`}</button>}
@@ -157,8 +166,9 @@ export default function Story() {
 
       <Step n={2} title={original ? 'Visuals' : 'Your clips'} current={current} done={!!footage.length && current > 2}>
         {original && <p className="sub mb-3">Find footage below or add your own picture or video for each scene, then choose it for that scene under <Link className="link" href={`/editor/${id}`}>Edit scenes</Link> (or ask Claude to). The studio does not generate pictures.</p>}
+        {!s.scene_plan.length && onlyMine}
         {sceneSearch}
-        {!s.scene_plan.length && s.candidates.length > 6 && <button className="btn mb-3" onClick={() => setAll(!all)}>{all ? 'Show top 6' : `Show all ${s.candidates.length}`}</button>}
+        {!s.scene_plan.length && ordered.length > 6 && <button className="btn mb-3" onClick={() => setAll(!all)}>{all ? 'Show top 6' : `Show all ${ordered.length}`}</button>}
         {!s.scene_plan.length && !!s.candidates.length && <Candidates items={candidates} reload={reload} picks={picks} />}
         {!s.scene_plan.length && !!s.search.latest && <div className="mb-3">{findMore(null)}</div>}
         <div className="mb-3"><Upload projectId={Number(id)} onDone={reload} /></div>
@@ -170,8 +180,9 @@ export default function Story() {
         <Search busy={action.busy === 'search'} initial="" onSearch={(queries, providers) => post('search', '/search', {queries, providers})} />
         {Object.entries(s.search.errors as Record<string, string>).map(([k, v]) => <p key={k} className="sub text-bad">{k}: {v}</p>)}
         {!!s.candidates.length && !s.scene_plan.length && <div className="mb-3 flex gap-2">
-          {s.candidates.length > 6 && <button className="btn" onClick={() => setAll(!all)}>{all ? 'Show top 6' : `Show all ${s.candidates.length}`}</button>}
+          {ordered.length > 6 && <button className="btn" onClick={() => setAll(!all)}>{all ? 'Show top 6' : `Show all ${ordered.length}`}</button>}
         </div>}
+        {!s.scene_plan.length && onlyMine}
         {sceneSearch}
         {!s.scene_plan.length && <Candidates items={candidates} reload={reload} picks={picks} />}
         {!s.scene_plan.length && !!s.search.latest && <div className="mt-3">{findMore(null)}</div>}

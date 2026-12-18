@@ -24,11 +24,16 @@ function Card({c, reload, picks}: {c: any; reload: () => void; picks?: Picking})
   const usable = allowed || permitted;
   return (
     <div className={`card ${c.status === 'rejected' ? 'opacity-40' : ''}`}>
-      {open && c.preview_url && ['youtube', 'dailymotion'].includes(c.provider)
+      {c.provider === 'dailymotion'     // its player refuses to be shown here, so the picture opens their page
+        ? <a className="mb-3 block" href={c.source_url} target="_blank" rel="noreferrer" aria-label="Watch on Dailymotion"><Thumb src={c.thumbnail_url} className="aspect-video" /></a>
+        : open && c.provider === 'youtube' && c.preview_url
         ? <iframe src={c.preview_url} title={c.title} allow="encrypted-media; picture-in-picture" allowFullScreen referrerPolicy="strict-origin-when-cross-origin" className="mb-3 aspect-video w-full rounded-lg bg-black" />
         : open && c.preview_url
         ? <video src={c.preview_url} poster={c.thumbnail_url} controls autoPlay className="mb-3 aspect-video w-full rounded-lg bg-black" />
         : <button className="mb-3 block w-full cursor-pointer" onClick={() => setOpen(true)} disabled={!c.preview_url} aria-label="Preview"><Thumb src={c.thumbnail_url} className="aspect-video" /></button>}
+      {['youtube', 'dailymotion'].includes(c.provider) || !c.preview_url ? <p className="mb-2 text-sm">
+        {!c.preview_url && c.provider !== 'dailymotion' && <span className="text-muted">It cannot be played here. </span>}
+        <a className="link tap" href={c.source_url} target="_blank" rel="noreferrer">Watch on {brandName(c.provider)} ↗</a></p> : null}
       <p className="font-semibold leading-snug">{c.title.replace(/\.(webm|ogv|mp4|mov)$/i, '')}</p>
       <p className="mb-3 mt-1 flex items-center gap-2 text-sm text-muted"><Brand name={c.provider} size={15} />{brandName(c.provider)} · {c.source_type} · {clock(c.duration)}</p>
       <div className="mb-3">
