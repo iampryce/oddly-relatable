@@ -213,10 +213,11 @@ class Search(StudioTest):
                 {"description": "typing", "subject": ["laptop"], "category": "broll", "queries": ["typing laptop"]},
                 {"description": "factory", "subject": ["factory"], "category": "historical", "queries": ["factory workers"]}])
         self.assertEqual(found["unavailable_sources"], ["coverr", "pexels", "pixabay"])
-        self.assertEqual(found["scenes"][0]["sources"], ["wikimedia"])                  # no stock key: the fallback
-        self.assertEqual(found["scenes"][1]["sources"], ["internet_archive", "wikimedia"])
-        self.assertEqual(seen[0], ("wikimedia", "typing laptop"))
-        self.assertEqual([len(s["results"]) for s in found["scenes"]], [1, 2])
+        self.assertEqual(found["scenes"][0]["sources"], ["wikimedia", "internet_archive"])
+        self.assertEqual(found["scenes"][1]["sources"], ["wikimedia", "internet_archive"])
+        self.assertEqual(set(seen), {("wikimedia", "typing laptop"), ("internet_archive", "typing laptop"),
+                                     ("wikimedia", "factory workers"), ("internet_archive", "factory workers")})
+        self.assertEqual([len(s["results"]) for s in found["scenes"]], [2, 2])
         self.assertEqual(p.research["scene_plan"][1]["description"], "factory")
         api = self.client()
         self.assertEqual(len(api.get(f"/api/stories/{p.id}").json()["scene_plan"]), 2)
