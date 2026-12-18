@@ -37,7 +37,8 @@ export function nextStep(s: {status: string; original?: boolean}): string {
 
 /** The same for original formats: script, visuals, voice, video, YouTube. */
 export const ORIGINAL_STEP: Record<string, number> = {
-  created: 1, script_generation: 1, awaiting_visuals: 2, awaiting_script_approval: 1, voiceover_generation: 3,
+  created: 1, candidates_available: 2, awaiting_footage_approval: 2, rights_verification: 2, acquiring_footage: 2,
+  analysing_footage: 2, script_generation: 1, awaiting_visuals: 2, awaiting_script_approval: 1, voiceover_generation: 3,
   rendering: 4, awaiting_final_approval: 4, ready_to_publish: 5, published: 6,
 };
 
@@ -50,7 +51,7 @@ export const STEP: Record<string, number> = {
 
 /** Claude's tool calls, said the way a person would. */
 export const TOOL: Record<string, string> = {
-  search_footage: 'Searched for footage', search_story_footage: 'Searched for footage', get_video_metadata: 'Looked at a result',
+  search_footage: 'Searched for footage', search_scene_footage: 'Searched for each scene', preview_candidates: 'Looked at the results', reject_candidate: 'Set a result aside', search_story_footage: 'Searched for footage', get_video_metadata: 'Looked at a result',
   inspect_video_source: 'Checked where a clip came from', check_usage_rights: 'Checked usage rights',
   register_permission: 'Recorded a permission', acquire_footage: 'Downloaded footage', analyse_video: 'Studied a clip',
   get_video_frames: 'Looked at the frames', record_video_observations: 'Noted what is in a clip', create_story: 'Started a video', update_story: 'Changed the video settings',

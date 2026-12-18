@@ -7,7 +7,7 @@
                                                                                │
                            mcp, api ──► PostgreSQL (state) ◄── worker ──► FFmpeg, Piper, Whisper
                                     └─► Redis (job queue) ──┘
-                           providers: Wikimedia, Internet Archive, Pexels, Pixabay, YouTube (search only)
+                           providers: Wikimedia, Internet Archive, Pexels, Pixabay, Coverr, YouTube (search only)
 
 The studio calls no language model. No Anthropic API key exists anywhere in it. Claude does the judging and writing;
 the server does search, rights checks, downloads, measurement, voice, rendering and upload.
@@ -55,14 +55,50 @@ Then approve the video in the dashboard (Video Editor) before asking Claude to p
 Each project has a `content_format` (`comedy`, `storytelling`, `action`, `education`, `facts`, `documentary`), a
 destination `channel`, a length and a shape (9:16, 16:9, 1:1). Projects made before formats existed are documentaries.
 
-- **Documentary** uses footage search, rights checks and acquisition.
-- **The other five** plan a storyboard, then use pictures or clips the owner imports (a picture becomes a 15 s still
-  clip). No footage research. The script cannot be approved until every scene has a visual.
+- **Documentary** uses footage search (below), rights checks and acquisition.
+- **The other five** plan a storyboard, then use footage found by scene search or pictures and clips the owner imports
+  (a picture becomes a 15 s still clip). The script cannot be approved until every scene has a visual.
 - The studio **does not generate** pictures, video, music or sound effects.
 - A channel is a label. Uploads go to the single connected YouTube account.
 - `create_story` requires `content_format`. Every tool refuses arguments it does not know, and the call log holds what
   was sent. (`search_footage` without a story still starts a documentary.)
 - `update_story` (and "Video settings" on the story page) change them until the script is approved.
+
+## Finding footage
+
+Every format searches the same way, and results from all sources (Pexels and Pixabay included) appear scene by scene
+on the story page: the server calls the sources; nobody has to visit them to search.
+
+Scene first. Claude turns the idea or script into up to 10 scenes (subject, action, setting, shot type, category and
+2-3 word searches) and calls `search_scene_footage`. The dashboard button "Find footage for each scene" does a plainer
+version from the script's visual descriptions, or from the idea.
+
+| Category | Sources, when set up |
+|---|---|
+| stock, broll | Pexels, Pixabay, Coverr |
+| documentary | Wikimedia Commons |
+| educational | Wikimedia Commons, Pexels, Pixabay, Coverr |
+| historical, archival | Internet Archive, Wikimedia Commons |
+
+If none of a category's sources is set up, Wikimedia Commons is used and the missing ones are named in the answer.
+Internet Archive searches only these collections: Prelinger, FedFlix, NASA, US National Archives.
+
+Then `preview_candidates` shows Claude each result's thumbnail beside its scene, source, licence and size, and
+`reject_candidate` sets mismatches aside (nothing is deleted). Previewing downloads no video and clears no rights.
+Stock footage is marked illustrative: never present it as evidence of a real event.
+
+- **Ranking:** whole-word matches of subject, action and setting in the title, description and tags; then shot type,
+  source, length, resolution, shape, and licence last. News and political material is pushed down unless a scene asks.
+- **Safety:** sexually explicit and extremist material is refused by its published text (title, description, creator,
+  tags), for every source. Pixabay is also asked for safe results. Pictures are not classified automatically.
+- **Politeness:** one request at a time per source, with a pause; a source that fails is left alone for that search.
+  Answers are cached for up to 24 hours (Coverr 6) on the shared work volume, so restarts keep them, and the
+  dashboard, worker and connector share one pace per source. Addresses called are not logged, as some carry keys.
+
+**Keys:** paste them in the dashboard (Settings, Connections) or set `PIXABAY_API_KEY`, `COVERR_API_KEY` or
+`PEXELS_API_KEY` in `.env`. Pexels has paused new keys. Pixabay allows 100 searches a minute. Coverr's free plan allows
+50 an hour and asks for a "Videos by Coverr" link (shown with its results, and kept in a video's credits). Coverr's
+AI-made and premium clips are left out. No source is required.
 
 ## What Claude cannot do
 
@@ -79,6 +115,9 @@ Script approval can be given in chat ("I approve that script"); Claude records y
 |---|---|
 | `search_footage` | Plain-language search; filters for length, height, orientation, licence; paged |
 | `search_story_footage` | Several chosen queries for one story |
+| `search_scene_footage` | Searches scene by scene, routed by category, grouped results |
+| `preview_candidates` | Thumbnails with source and licence, before any download |
+| `reject_candidate` | Sets a mismatched result aside |
 | `get_video_metadata` | Everything stored about a result |
 | `inspect_video_source` | Asks the source again: origin, licence, download availability |
 | `check_usage_rights` | Rights verdict; a permission-request message when not allowed |
@@ -114,7 +153,7 @@ Required (server `.env`): `POSTGRES_PASSWORD`, `SESSION_SECRET`, `OWNER_EMAIL`, 
 (`python -m oddstudio.auth hash`), `PUBLIC_HOST`.
 Optional: `PUBLIC_PORT` (443), `MCP_PUBLIC_URL`, `PUBLIC_URL`, `COOKIE_SECURE`, `AUTH_DISABLED`,
 `MAX_UPLOAD_MB`, `STORAGE_BACKEND`, `S3_BUCKET`, `S3_PREFIX`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`,
-`AWS_SECRET_ACCESS_KEY`, `ELEVENLABS_API_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`, `YOUTUBE_API_KEY`,
+`AWS_SECRET_ACCESS_KEY`, `ELEVENLABS_API_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`, `COVERR_API_KEY`, `YOUTUBE_API_KEY`,
 `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REFRESH_TOKEN`.
 
 ## Deployment

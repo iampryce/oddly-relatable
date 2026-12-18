@@ -9,9 +9,10 @@ STAGED = "Stock footage: may be staged. Narrate it as illustration, never as a r
 
 class Pexels(Provider):
     key, name, needs, note = "pexels", "Pexels", "pexels_api_key", STAGED
+    min_interval = 0.5        # the plan allows 200 requests an hour
 
     def search(self, http, query, limit):
-        data = get_json(http, "https://api.pexels.com/videos/search", params={"query": query, "per_page": limit},
+        data = get_json(http, "https://api.pexels.com/v1/videos/search", params={"query": query, "per_page": limit},
                         headers={"Authorization": secret(self.needs)})
         hits = []
         for v in data.get("videos", []):
@@ -33,13 +34,14 @@ class Pixabay(Provider):
 
     def search(self, http, query, limit):
         data = get_json(http, "https://pixabay.com/api/videos/",
-                        params={"key": secret(self.needs), "q": query[:100], "per_page": max(3, limit)})
+                        params={"key": secret(self.needs), "q": query[:100], "per_page": max(3, limit),
+                                "safesearch": "true", "video_type": "film"})
         hits = []
         for v in data.get("hits", [])[:limit]:
             f = v.get("videos", {}).get("medium") or v.get("videos", {}).get("small")
             if not f or not f.get("url"):
                 continue
-            hits.append(Hit(provider=self.key, external_id=str(v["id"]), title=v.get("tags", "") or f"Pixabay {v['id']}",
+            hits.append(Hit(provider=self.key, external_id=str(v["id"]), title=v.get("tags", "") or f"Pixabay {v['id']}", tags=v.get("tags", ""),
                             source_url=v.get("pageURL", ""), creator=v.get("user", ""), download_url=f["url"],
                             preview_url=f["url"], thumbnail_url=f.get("thumbnail", ""), duration=v.get("duration"),
                             width=f.get("width"), height=f.get("height"), license_name="Pixabay Content License",

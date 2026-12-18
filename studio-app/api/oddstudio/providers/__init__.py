@@ -8,12 +8,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from .base import Hit, Provider
+from .coverr import Coverr
 from .archive import InternetArchive
 from .stock import Pexels, Pixabay
 from .wikimedia import Wikimedia
 from .youtube import YouTube
 
-ALL: dict[str, Provider] = {p.key: p for p in (Wikimedia(), InternetArchive(), Pexels(), Pixabay(), YouTube())}
+ALL: dict[str, Provider] = {p.key: p for p in (Wikimedia(), InternetArchive(), Pexels(), Pixabay(), Coverr(), YouTube())}
 
 
 def status() -> list[dict]:

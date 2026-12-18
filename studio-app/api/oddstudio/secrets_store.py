@@ -22,6 +22,7 @@ SECRETS = {
     "elevenlabs_api_key": "ELEVENLABS_API_KEY",
     "pexels_api_key": "PEXELS_API_KEY",
     "pixabay_api_key": "PIXABAY_API_KEY",
+    "coverr_api_key": "COVERR_API_KEY",
     "youtube_api_key": "YOUTUBE_API_KEY",            # search only (YouTube Data API v3)
     "youtube_client_id": "YOUTUBE_CLIENT_ID",        # upload (OAuth)
     "youtube_client_secret": "YOUTUBE_CLIENT_SECRET",

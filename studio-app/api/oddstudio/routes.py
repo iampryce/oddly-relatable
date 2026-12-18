@@ -11,7 +11,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import ConfigDict, BaseModel, Field
 from sqlalchemy.orm import Session
 
-from . import assets, formats, options, providers, rights, secrets_store, usage, voice, workflow, youtube
+from . import assets, discovery, formats, options, providers, rights, secrets_store, usage, voice, workflow, youtube
 from .agents import publisher, research, writer
 from .auth import current_user
 from .config import get_settings
@@ -158,7 +158,9 @@ def story(pid: int, db: Session = Depends(get_db)):
             "voiceover": {"current": bool(vo) and vo.get("script_version") == p.script_version, "provider": vo.get("provider", ""),
                           "clips": clips},
             "youtube": p.youtube, "footage": [asset_json(db, a) for a in footage],
-            "candidates": [candidate_json(c) for c in db.query(Candidate).filter_by(project_id=pid).order_by(Candidate.score.desc())],
+            "candidates": [candidate_json(c) for c in db.query(Candidate).filter_by(project_id=pid).order_by(Candidate.score.desc())
+                           if discovery.shown(c)],
+            "scene_plan": (p.research or {}).get("scene_plan", []),
             "render": render_json(render, p) if render else None,
             "publications": [row(x, "id", "status", "privacy", "publish_at", "video_id", "error", "created_at")
                              for x in db.query(Publication).filter_by(project_id=pid).order_by(Publication.id.desc())],
@@ -217,6 +219,14 @@ def confirm_permission(cid: int, db: Session = Depends(get_db), user: str = Depe
 @router.post("/candidates/{cid}/approve")
 def approve_candidate(cid: int, body: Approval, db: Session = Depends(get_db), user: str = Depends(current_user)):
     return job_json(workflow.approve_candidate(db, cid, user, checked_source=body.checked_source))
+
+
+@router.post("/stories/{pid}/search-scenes")
+def search_scenes(pid: int, db: Session = Depends(get_db)):
+    """Footage for each scene of the script (or for the idea, before there is one)."""
+    p = workflow.project(db, pid)
+    plan = discovery.auto_plan(p.prompt or p.title, p.script.get("scenes", []), p.content_format)
+    return research.search_scenes(db, p, plan)
 
 
 @router.post("/candidates/{cid}/reject")

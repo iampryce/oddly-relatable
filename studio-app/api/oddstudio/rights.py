@@ -34,6 +34,9 @@ def assess(provider: str, license_name: str = "", license_url: str = "", creator
     elif provider == "pixabay":
         allow("Pixabay Content License")
         out["restrictions"].append("Do not redistribute the clip unaltered.")
+    elif provider == "coverr":
+        allow("Coverr License", attribution=True)
+        out["restrictions"].append("Do not sell the clip as it is or register it with YouTube Content ID. Brands shown are not licensed.")
     elif "-nc" in code or "-nd" in code:
         out.update(status="prohibited", license="CC " + code.upper(), attribution_required=True,
                    commercial_use="-nc" not in code, modification="-nd" not in code)
@@ -62,6 +65,8 @@ def assess(provider: str, license_name: str = "", license_url: str = "", creator
 
 
 def credit_line(title: str, creator: str, license_name: str, source_url: str) -> str:
+    if license_name == "Coverr License":            # what Coverr's free plan asks for in a video's description
+        return "Videos by Coverr (coverr.co)"
     who = creator or "unknown creator"
     return f'"{title}" by {who} ({license_name}) {source_url}'.strip()
 

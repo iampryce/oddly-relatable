@@ -21,6 +21,7 @@ class Hit:
     height: int | None = None
     license_name: str = ""
     license_url: str = ""
+    tags: str = ""          # categories, subjects or keywords the source gives
     raw: dict = field(default_factory=dict)
 
 
@@ -46,6 +47,9 @@ class Provider:
     key = ""
     name = ""
     needs = ""           # credential name when one is required
+    min_interval = 1.0   # seconds between two requests to this source
+    per_hour = 0         # searches allowed in an hour (0: no hourly limit)
+    cache_seconds = 24 * 3600
     downloads = True     # False: discovery only; the file must come from the creator
     note = ""
 

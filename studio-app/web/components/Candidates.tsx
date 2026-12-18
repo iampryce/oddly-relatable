@@ -33,6 +33,7 @@ function Card({c, reload}: {c: any; reload: () => void}) {
           : <Badge value="permission_required" label="Ask the creator first" />}
         {c.status !== 'found' && <span className="ml-2"><Badge value={c.status} /></span>}
       </div>
+      {['pexels', 'pixabay', 'coverr'].includes(c.provider) && <p className="mb-3 text-sm text-muted">Stock footage: illustration only, not evidence of a real event.</p>}
       <details className="mb-3 text-sm">
         <summary className="min-h-11 cursor-pointer py-2.5 text-muted md:min-h-8 md:py-1">Details</summary>
         <p className="mt-2 text-muted">By {c.creator || 'an unnamed creator'} · {c.rights.license}{c.height ? ` · ${c.height}p` : ''}</p>
@@ -78,6 +79,7 @@ export default function Candidates({items, reload}: {items: any[]; reload: () =>
   return (
     <>
       <p className="sub mb-3">Before using a clip, open its original page: licence labels are set by uploaders, and they do not cover the privacy of people shown.</p>
+      {items.some(c => c.provider === 'coverr') && <p className="sub mb-3"><a className="link" href="https://coverr.co/?utm_source=barnaby_studio&utm_medium=referral" target="_blank" rel="noreferrer">Videos by Coverr</a></p>}
       <div className="grid-cards items-start">{items.map(c => <Card key={c.id} c={c} reload={reload} />)}</div>
     </>
   );

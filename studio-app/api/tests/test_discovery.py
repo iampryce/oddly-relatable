@@ -1,0 +1,248 @@
+"""Footage discovery: queries say what is visible, unsafe results are refused, relevance beats licence, sources are
+asked politely and each scene is searched on its own. No network."""
+import io
+import logging
+import time
+from unittest import mock
+
+import httpx
+
+from oddstudio import discovery, mcp_server, net, providers, rights, search_cache, secrets_store, workflow
+from oddstudio.agents import research
+from oddstudio.errors import StudioError
+from oddstudio.models import Candidate
+from oddstudio.providers import Hit
+
+from .helpers import StudioTest
+
+
+def hit(n, title, provider="wikimedia", licence="CC0", **kw):
+    return Hit(provider=provider, external_id=str(n), title=title, source_url=f"https://x.test/{n}", license_name=licence,
+               download_url=kw.pop("url", f"https://upload.wikimedia.org/{n}.webm"), **kw)
+
+
+class Words(StudioTest):
+    def test_queries_describe_something_visible(self):
+        text = ("Short about neighbours helping each other after a flood. Real footage only, free to reuse. "
+                "Options shown to the user before any download.")
+        queries = discovery.fallback_queries(text)
+        self.assertEqual(queries[0], "neighbours helping")
+        words = " ".join(queries).split()
+        for word in ("each", "other", "free", "download", "user", "options", "short"):
+            self.assertNotIn(word, words)
+        self.assertEqual(discovery.fallback_queries("people helping each other"), ["people helping"])
+
+    def test_matching_is_by_whole_word(self):
+        need = discovery.need_from_words(["art"])
+        self.assertIn("nothing", discovery.rank(need, title="Start of the party")[1])
+        self.assertIn("art", discovery.rank(need, title="Art class")[1])
+
+    def test_relevance_beats_licence_and_news_is_pushed_down(self):
+        need = {"subject": ["team"], "action": ["meeting"], "setting": ["office"], "category": "broll"}
+        good = discovery.rank(need, title="Team meeting in an office", rights_status="permission_required")[0]
+        free = discovery.rank(need, title="A lighthouse", rights_status="allowed")[0]
+        news = discovery.rank(need, title="President remarks at Oval Office meeting with his team", rights_status="allowed")[0]
+        self.assertGreater(good, free)
+        weak = discovery.rank(need, title="Film", description="an office")[0]                   # unknown size, one faint word
+        polished = discovery.rank(need, title="A lighthouse", rights_status="allowed", provider="pexels", duration=20,
+                                  width=1080, height=1920)[0]
+        self.assertGreater(weak, polished)
+        self.assertGreater(good, news)
+        wanted = discovery.rank({**need, "news_ok": True}, title="President remarks at Oval Office meeting with his team")[0]
+        self.assertGreater(wanted, news)
+
+    def test_unsafe_material_is_refused_but_history_is_not(self):
+        for text in ("Couples Are Too Sore To F*ck Each Other", "ZOG Enforcement Waging War", "Kids shooting each other",
+                     "XXX collection", "How They Kill Each Other",
+                     "The Pickup (Stag Film)"):
+            self.assertTrue(discovery.unsafe(text), text)
+        self.assertTrue(discovery.unsafe("A harmless title", "", "", "Jared Taylor"))       # from the creator
+        for text in ("War production: Nazi Germany defeated, 1945", "Essex flood 1953", "Middlesex county fair",
+                     "Volunteers helping each other"):
+            self.assertEqual(discovery.unsafe(text), "", text)
+
+
+class Situations(StudioTest):
+    def test_the_button_searches_everyday_situations_in_plain_words(self):
+        plan = discovery.auto_plan("Friends gisting while sitting together", [], "comedy")[0]
+        self.assertEqual(plan["queries"][0], "friends talking")
+        quarrel = discovery.auto_plan("My wife and I quarrel about money", [], "comedy")[0]
+        self.assertEqual(quarrel["queries"][:2], ["angry", "couple talking"])
+        self.assertNotIn("queries", discovery.auto_plan("A man waits for a bus", [], "comedy")[0])
+        self.assertNotIn("queries", discovery.auto_plan("Farmers argue over the flood", [], "documentary")[0])
+        self.assertNotIn("queries", discovery.auto_plan("Firefighters at work", [], "comedy")[0])
+
+
+class Duplicates(StudioTest):
+    def test_another_size_of_the_same_video_is_one_clip(self):
+        self.assertEqual(discovery.same_clip("Food Safety Officer (720p) (987616).webm", 60),
+                         discovery.same_clip("Food Safety Officer (1080p) (987617).webm", 60))
+        self.assertNotEqual(discovery.same_clip("Flood 1953", 60), discovery.same_clip("Flood 1954", 60))
+
+
+class Sources(StudioTest):
+    def test_keys_never_reach_the_logs(self):
+        def reply(request):
+            return httpx.Response(200, json={"hits": []})
+        with mock.patch.dict("os.environ", {"PIXABAY_API_KEY": "very-secret-key"}), self.assertLogs(level="INFO") as logs:
+            logging.getLogger().setLevel(logging.INFO)
+            logging.getLogger("test").info("start")
+            with httpx.Client(transport=httpx.MockTransport(reply)) as http:
+                secrets_store._cache = None
+                providers.ALL["pixabay"].search(http, "people", 3)
+        self.assertNotIn("very-secret-key", " ".join(logs.output))
+
+    def test_no_key_reaches_logs_or_errors_at_any_level_or_on_any_failure(self):
+        """Pixabay and YouTube take the key in the address. Every such call, succeeding or failing, at DEBUG."""
+        key = "very-secret-key"
+        outcomes = [lambda r: httpx.Response(200, json={"hits": [], "items": []}), lambda r: httpx.Response(400, text="bad"),
+                    lambda r: httpx.Response(429, headers={"retry-after": "0"}), lambda r: httpx.Response(500),
+                    lambda r: httpx.Response(200, text="not json"),
+                    lambda r: (_ for _ in ()).throw(httpx.ConnectError(f"cannot reach {r.url}", request=r))]
+        calls = [("pixabay", lambda h: providers.ALL["pixabay"].search(h, "people", 3)),
+                 ("youtube", lambda h: providers.ALL["youtube"].search(h, "people", 3))]
+        stream = io.StringIO()
+        handler, root = logging.StreamHandler(stream), logging.getLogger()
+        root.addHandler(handler)
+        self.addCleanup(root.removeHandler, handler)
+        self.addCleanup(root.setLevel, root.level)
+        root.setLevel(logging.DEBUG)
+        with mock.patch.dict("os.environ", {"PIXABAY_API_KEY": key, "YOUTUBE_API_KEY": key}), mock.patch("time.sleep"):
+            secrets_store._cache = None
+            for reply in outcomes:
+                for name, call in calls:
+                    with httpx.Client(transport=httpx.MockTransport(reply)) as http:
+                        try:
+                            call(http)
+                        except Exception:
+                            logging.getLogger("oddstudio").exception("%s failed", name)
+        self.assertIn("failed", stream.getvalue())
+        self.assertNotIn(key, stream.getvalue())
+
+    def test_saved_answers_survive_a_restart_and_the_hourly_limit_holds(self):
+        coverr = providers.ALL["coverr"]
+        search_cache.put(coverr, "a couple", 5, [hit(1, "Couple", provider="coverr")])
+        self.assertEqual(search_cache.get(coverr, "A Couple", 5)[0].title, "Couple")
+        with mock.patch.object(coverr, "per_hour", 2), mock.patch.object(coverr, "min_interval", 0):
+            for _ in range(2):
+                with search_cache.turn(coverr):
+                    pass
+            with self.assertRaises(StudioError), search_cache.turn(coverr):
+                pass
+
+    def test_coverr_says_when_its_hourly_limit_is_used_up(self):
+        reply = lambda r: httpx.Response(403, json={"message": "Exceeded query limit"})
+        with httpx.Client(transport=httpx.MockTransport(reply)) as http, self.assertRaisesRegex(StudioError, "hourly limit"):
+            providers.ALL["coverr"].search(http, "people", 3)
+
+    def test_coverr_leaves_out_ai_and_premium_clips_and_asks_for_its_credit(self):
+        seen = []
+        item = lambda n, **kw: {"id": n, "slug": f"clip-{n}", "title": f"Clip {n}", "duration": "8.5", "max_width": 1920, "max_height": 1080,
+                                "thumbnail": f"https://cdn.coverr.co/videos/{n}/thumbnail",
+                                "urls": {"mp4": f"https://cdn.coverr.co/videos/{n}/1080p.mp4"}, **kw}
+
+        def reply(request):
+            seen.append(request)
+            return httpx.Response(200, json={"hits": [item("a"), item("b", is_ai_generated=True), item("c", is_premium=True)]})
+        with mock.patch.dict("os.environ", {"COVERR_API_KEY": "k-123"}), \
+                httpx.Client(transport=httpx.MockTransport(reply)) as http:
+            secrets_store._cache = None
+            found = providers.ALL["coverr"].search(http, "couple", 5)
+        self.assertEqual([h.external_id for h in found], ["a"])
+        self.assertEqual((found[0].duration, found[0].source_url), (8.5, "https://coverr.co/videos/clip-a"))
+        self.assertTrue(net.allowed(found[0].download_url) and net.allowed(found[0].thumbnail_url, net.THUMB_HOSTS))
+        self.assertEqual(seen[0].headers["x-api-key"], "k-123")
+        self.assertNotIn("k-123", str(seen[0].url))
+        assessed = rights.assess("coverr", found[0].license_name)
+        self.assertEqual((assessed["status"], assessed["attribution_required"]), ("allowed", True))
+        self.assertEqual(rights.credit_line("Clip", "Coverr", "Coverr License", ""), "Videos by Coverr (coverr.co)")
+
+
+class Search(StudioTest):
+    def setUp(self):
+        super().setUp()
+        for p in providers.ALL.values():
+            patcher = mock.patch.object(p, "min_interval", 0)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_one_clip_listed_twice_is_stored_once_and_unsafe_is_never_stored(self):
+        p = workflow.create_project(self.db, "floods")
+        hits = [hit(1, "Heavy rains (labels).webm", duration=117), hit(2, "Heavy rains (no labels).webm", duration=117),
+                hit(3, "Flood porn", duration=10), hit(4, "Same file", url="https://upload.wikimedia.org/1.webm")]
+        with mock.patch.object(providers.ALL["wikimedia"], "search", return_value=hits), \
+                mock.patch.object(providers.ALL["internet_archive"], "search", return_value=[]):
+            research.search(self.db, p, ["heavy rains"])
+        self.assertEqual([c.title for c in self.db.query(Candidate)], ["Heavy rains (labels).webm"])
+
+    def test_one_source_is_asked_one_thing_at_a_time_and_answers_are_cached(self):
+        wikimedia = providers.ALL["wikimedia"]
+        running, peak, calls = [], [], []
+
+        def slow(http, query, limit):
+            running.append(1)
+            peak.append(len(running))
+            calls.append(query)
+            time.sleep(0.02)
+            running.pop()
+            return []
+        with mock.patch.object(wikimedia, "search", side_effect=slow):
+            research.gather([wikimedia], ["one two", "three four", "five six"], 5)
+            research.gather([wikimedia], ["one two"], 5)
+        self.assertEqual((max(peak), len(calls)), (1, 3))       # the second time came from the saved answer
+
+    def test_a_source_that_refuses_is_not_hammered(self):
+        wikimedia = providers.ALL["wikimedia"]
+        with mock.patch.object(wikimedia, "search", side_effect=StudioError("HTTP 429")) as search:
+            _, errors = research.gather([wikimedia], ["a flood", "a fire", "a storm"], 5)
+        self.assertEqual(search.call_count, 2)
+        self.assertIn("429", errors["wikimedia"])
+
+    def test_scenes_are_routed_searched_and_grouped(self):
+        p = workflow.create_project(self.db, "two scenes")
+        seen = []
+
+        def answer(provider):
+            def search(http, query, limit):
+                seen.append((provider, query))
+                return [hit(f"{provider}-{query}", f"{query} by {provider}", provider=provider, duration=20)]
+            return search
+        with mock.patch.object(providers.ALL["wikimedia"], "search", side_effect=answer("wikimedia")), \
+                mock.patch.object(providers.ALL["internet_archive"], "search", side_effect=answer("internet_archive")):
+            found = research.search_scenes(self.db, p, [
+                {"description": "typing", "subject": ["laptop"], "category": "broll", "queries": ["typing laptop"]},
+                {"description": "factory", "subject": ["factory"], "category": "historical", "queries": ["factory workers"]}])
+        self.assertEqual(found["unavailable_sources"], ["coverr", "pexels", "pixabay"])
+        self.assertEqual(found["scenes"][0]["sources"], ["wikimedia"])                  # no stock key: the fallback
+        self.assertEqual(found["scenes"][1]["sources"], ["internet_archive", "wikimedia"])
+        self.assertEqual(seen[0], ("wikimedia", "typing laptop"))
+        self.assertEqual([len(s["results"]) for s in found["scenes"]], [1, 2])
+        self.assertEqual(p.research["scene_plan"][1]["description"], "factory")
+        api = self.client()
+        self.assertEqual(len(api.get(f"/api/stories/{p.id}").json()["scene_plan"]), 2)
+
+    def test_stock_sources_are_used_once_their_keys_are_set(self):
+        self.assertEqual(discovery.route("broll", {"pexels", "pixabay", "coverr", "wikimedia"}), (["pexels", "pixabay", "coverr"], []))
+        with mock.patch.dict("os.environ", {"PIXABAY_API_KEY": "k"}):
+            secrets_store._cache = None
+            self.assertTrue(providers.ALL["pixabay"].configured())
+
+    def test_internet_archive_only_searches_curated_film(self):
+        asked = []
+
+        def reply(request):
+            asked.append(str(request.url.params["q"]))
+            return httpx.Response(200, json={"response": {"docs": []}})
+        with httpx.Client(transport=httpx.MockTransport(reply)) as http:
+            providers.ALL["internet_archive"].search(http, "factory workers", 5)
+        self.assertIn("collection:(prelinger", asked[0])
+        self.assertIn("factory AND workers", asked[0])
+
+    def test_previews_come_only_from_picture_hosts(self):
+        with self.assertRaises(StudioError):
+            net.thumbnail("https://evil.test/x.jpg")
+        with self.assertRaises(StudioError):
+            net.thumbnail("http://upload.wikimedia.org/x.jpg")
+        page = httpx.MockTransport(lambda r: httpx.Response(200, headers={"content-type": "text/html"}, content=b"<p>"))
+        with httpx.Client(transport=page) as http, self.assertRaises(StudioError):
+            net.thumbnail("https://upload.wikimedia.org/x.jpg", http=http)

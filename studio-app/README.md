@@ -26,7 +26,7 @@ request → search → rank → **you approve footage** → download + rights re
 | Piper voice, faster-whisper | nothing | working (in the server image) |
 | Claude connector (MCP) | public HTTPS, owner password | works locally with the MCP client library and Claude Code; **not yet connected from claude.ai** |
 | ElevenLabs | `ELEVENLABS_API_KEY` | **awaiting credentials**, never run live |
-| Pexels, Pixabay | `PEXELS_API_KEY`, `PIXABAY_API_KEY` (free) | **awaiting credentials**, never run live |
+| Pexels, Pixabay, Coverr | `PEXELS_API_KEY` (new keys paused), `PIXABAY_API_KEY`, `COVERR_API_KEY` (free) | **awaiting credentials**, never run live |
 | YouTube search | `YOUTUBE_API_KEY` | **awaiting credentials**, never run live |
 | YouTube upload and scheduling | `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REFRESH_TOKEN` | **awaiting credentials**, never run live |
 
