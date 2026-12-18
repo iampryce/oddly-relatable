@@ -22,6 +22,7 @@ def ask(http, params: dict) -> dict:
 class Wikimedia(Provider):
     key, name = "wikimedia", "Wikimedia Commons"
     note = "Freely licensed files. No key needed."
+    min_interval = 1.5
 
     def search(self, http, query, limit):
         data = ask(http, {
@@ -44,5 +45,6 @@ class Wikimedia(Provider):
                 creator=plain(meta.get("Artist"), 300), download_url=best["src"] if best else v["url"],
                 preview_url=best["src"] if best else v["url"], thumbnail_url=v.get("thumburl", ""),
                 duration=v.get("duration"), width=v.get("width"), height=v.get("height"),
-                license_name=plain(meta.get("LicenseShortName"), 200), license_url=meta.get("LicenseUrl", ""), raw=meta))
+                license_name=plain(meta.get("LicenseShortName"), 200), license_url=meta.get("LicenseUrl", ""), tags=plain(meta.get("Categories"), 500).replace("|", " "),
+                raw=meta))
         return hits

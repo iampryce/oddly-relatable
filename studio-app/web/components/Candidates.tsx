@@ -33,6 +33,7 @@ function Card({c, reload}: {c: any; reload: () => void}) {
           : <Badge value="permission_required" label="Ask the creator first" />}
         {c.status !== 'found' && <span className="ml-2"><Badge value={c.status} /></span>}
       </div>
+      {(c.provider === 'pexels' || c.provider === 'pixabay') && <p className="mb-3 text-sm text-muted">Stock footage: illustration only, not evidence of a real event.</p>}
       <details className="mb-3 text-sm">
         <summary className="min-h-11 cursor-pointer py-2.5 text-muted md:min-h-8 md:py-1">Details</summary>
         <p className="mt-2 text-muted">By {c.creator || 'an unnamed creator'} · {c.rights.license}{c.height ? ` · ${c.height}p` : ''}</p>

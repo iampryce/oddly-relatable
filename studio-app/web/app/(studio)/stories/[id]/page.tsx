@@ -71,6 +71,22 @@ export default function Story() {
     ? ORIGINAL_STEP[s.status] ?? (render || s.voiceover.current ? 4 : s.script_approved ? 3 : 1)
     : STEP[s.status] ?? (render ? 5 : s.voiceover.current ? 5 : s.script_approved ? 4 : scenes.length ? 3 : footage.length ? 2 : 1);
   const at = original ? {voice: 3, video: 4, youtube: 5} : {voice: 4, video: 5, youtube: 6};
+  // Search results, scene by scene. Every format shows them here, whoever searched (this button or Claude).
+  const sceneSearch = (
+    <>
+    <div className="mb-3"><button type="button" className="btn" disabled={!!action.busy} onClick={() => post('scenes', '/search-scenes')}>{action.busy === 'scenes' ? 'Searching each scene…' : scenes.length ? 'Find footage for each scene' : 'Find footage for this idea'}</button></div>
+    {s.scene_plan.map((plan: any) => {
+      const found = plan.results.map((r: any) => s.candidates.find((c: any) => c.id === r.candidate_id)).filter((c: any) => c && c.status !== 'rejected');
+      return (
+        <div key={plan.scene} className="mb-6">
+          <h3 className="h2">Scene {plan.scene}</h3>
+          <p className="sub mb-3">{plan.description || plan.queries.join(', ')}</p>
+          {found.length ? <Candidates items={found.slice(0, all ? 20 : 3)} reload={reload} /> : <p className="sub">Nothing suitable found for this scene.</p>}
+        </div>
+      );
+    })}
+    </>
+  );
   return (
     <>
       <Header title={s.title} sub={s.prompt !== s.title ? s.prompt : undefined}>
@@ -100,7 +116,9 @@ export default function Story() {
       </Step>
 
       <Step n={2} title={original ? 'Visuals' : 'Your clips'} current={current} done={!!footage.length && current > 2}>
-        {original && <p className="sub mb-3">Add a picture or video for each scene, then choose it for that scene under <Link className="link" href={`/editor/${id}`}>Edit scenes</Link> (or ask Claude to). The studio does not generate pictures.</p>}
+        {original && <p className="sub mb-3">Find footage below or add your own picture or video for each scene, then choose it for that scene under <Link className="link" href={`/editor/${id}`}>Edit scenes</Link> (or ask Claude to). The studio does not generate pictures.</p>}
+        {sceneSearch}
+        {!s.scene_plan.length && !!s.candidates.length && <Candidates items={candidates} reload={reload} />}
         <div className="mb-3"><Upload projectId={Number(id)} onDone={reload} /></div>
         <div className="grid-cards">{footage.map((a: any) => <Asset key={a.id} a={a} reload={reload} projectId={Number(id)} />)}</div>
       </Step>
@@ -109,14 +127,15 @@ export default function Story() {
       <Step n={1} title="Find footage" current={current} done={!!footage.length}>
         <Search busy={action.busy === 'search'} initial="" onSearch={(queries, providers) => post('search', '/search', {queries, providers})} />
         {!!s.research.errors && Object.entries(s.research.errors as Record<string, string>).map(([k, v]) => <p key={k} className="sub text-bad">{k}: {v}</p>)}
-        {!!s.candidates.length && <div className="mb-3 flex gap-2">
+        {!!s.candidates.length && !s.scene_plan.length && <div className="mb-3 flex gap-2">
           {s.candidates.length > 6 && <button className="btn" onClick={() => setAll(!all)}>{all ? 'Show top 6' : `Show all ${s.candidates.length}`}</button>}
         </div>}
-        <Candidates items={candidates} reload={reload} />
+        {sceneSearch}
+        {!s.scene_plan.length && <Candidates items={candidates} reload={reload} />}
       </Step>
 
       <Step n={2} title={original ? 'Visuals' : 'Your clips'} current={current} done={!!footage.length && current > 2}>
-        {original && <p className="sub mb-3">Add a picture or video for each scene, then choose it for that scene under <Link className="link" href={`/editor/${id}`}>Edit scenes</Link> (or ask Claude to). The studio does not generate pictures.</p>}
+        {original && <p className="sub mb-3">Find footage below or add your own picture or video for each scene, then choose it for that scene under <Link className="link" href={`/editor/${id}`}>Edit scenes</Link> (or ask Claude to). The studio does not generate pictures.</p>}
         <div className="mb-3"><Upload projectId={Number(id)} onDone={reload} /></div>
         <div className="grid-cards">{footage.map((a: any) => <Asset key={a.id} a={a} reload={reload} projectId={Number(id)} />)}</div>
       </Step>

@@ -7,6 +7,7 @@ import json
 import os
 import secrets
 import shutil
+import subprocess
 import socket
 import threading
 import time
@@ -19,7 +20,7 @@ import uvicorn
 from mcp.client.client import Client
 from mcp.client.streamable_http import streamable_http_client
 
-from oddstudio import config, mcp_server, oauth, options, rights, voice, workflow, youtube
+from oddstudio import config, mcp_server, net, oauth, options, rights, voice, workflow, youtube
 from oddstudio.models import Candidate, Job, McpOperation, OAuthRecord, Project, Publication
 from oddstudio.providers import ALL, Hit
 
@@ -32,7 +33,7 @@ register_permission acquire_footage list_media_assets get_asset_details create_s
 update_script get_story_project generate_voiceover preview_voiceover create_video_project assemble_short render_video
 get_render_status get_render_result generate_youtube_metadata prepare_youtube_upload publish_to_youtube
 get_youtube_publish_status get_job_status cancel_job get_production_history get_video_frames record_video_observations
-approve_script list_formats update_story""".split()
+approve_script list_formats update_story search_scene_footage preview_candidates reject_candidate""".split()
 
 
 class McpServer(StudioTest):
@@ -271,6 +272,28 @@ class McpServer(StudioTest):
         api = self.client()
         self.assertEqual(api.patch(f"/api/stories/{sid}/settings", json={"aspect": "1:1"}).status_code, 409)
         self.assertEqual(api.patch(f"/api/stories/{sid}/settings", json={"ratio": "1:1"}).status_code, 422)
+
+    def test_claude_looks_at_results_before_downloading(self):
+        self.token = self.sign_in()[1]["access_token"]
+        picture = self.tmp / "t.png"
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x360:d=1", "-frames:v", "1",
+                        str(picture)], check=True)
+        found = [Hit(provider="wikimedia", external_id="1", title="Volunteers clearing mud", source_url="https://x.test/1",
+                     download_url="https://upload.wikimedia.org/1.webm", thumbnail_url="https://upload.wikimedia.org/1.jpg",
+                     license_name="CC0", duration=20)]
+        sid = self.call("create_story", title="Mud", content_format="documentary")["story_id"]
+        with mock.patch.object(ALL["wikimedia"], "search", return_value=found), \
+                mock.patch.object(net, "thumbnail", return_value=picture.read_bytes()), \
+                mock.patch.object(net, "download", side_effect=AssertionError("downloaded")):
+            out = self.call("search_scene_footage", story_id=sid, scenes=[{"description": "Volunteers clear mud",
+                "subject": ["volunteers", "mud"], "category": "documentary", "queries": ["flood cleanup"]}])
+            cid = out["scenes"][0]["results"][0]["candidate_id"]
+            shown = self.call("preview_candidates", story_id=sid, scene=1)
+            self.assertEqual([c.type for c in shown], ["text", "text", "image"])
+            self.assertIn("CC0", shown[1].text)
+            self.assertIn("https://x.test/1", shown[1].text)
+            self.call("reject_candidate", candidate_id=cid, reason="not a flood")
+            self.assertEqual([c.type for c in self.call("preview_candidates", story_id=sid, scene=1)], ["text"])
 
     def test_a_production_from_claude(self):
         self.token = self.sign_in()[1]["access_token"]
