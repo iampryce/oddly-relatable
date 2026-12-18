@@ -47,7 +47,7 @@ if grep -q "^PUBLIC_HOST=." "$ROOT/shared/.env"; then
   # anything (once our proxy is running, the listener is ours).
   if [[ -z $(docker ps -q --filter "publish=$mcp_port" --filter label=com.docker.compose.project=oddstudio) ]] \
       && [[ -n $(ss -ltnH "sport = :$mcp_port" 2>/dev/null) ]]; then
-    echo "deploy: port $mcp_port is already used on this server; set MCP_PORT in shared/.env to a free port. Nothing was changed." >&2
+    echo "deploy: port $mcp_port is already used on this server; free it, or set MCP_PORT in shared/.env (claude.ai can only connect on 443). Nothing was changed." >&2
     exit 1
   fi
 fi

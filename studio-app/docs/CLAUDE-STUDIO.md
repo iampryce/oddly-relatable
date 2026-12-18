@@ -17,10 +17,29 @@ dashboard, directly, so there is no internal HTTP API to expose.
 
 ## Connect Claude (after deployment)
 
-1. In Claude: Settings → Connectors → Add custom connector.
-2. Name: `Barnaby Studio`. Address: `https://<your PUBLIC_HOST>/mcp` (shown on the dashboard's Integrations page).
-3. Connect, then sign in with `OWNER_EMAIL` and the owner password.
-4. In a new chat, turn the connector on.
+The server must be reachable on the public internet at `https://<host>/mcp`, on **port 443**, with a valid certificate
+and a public IPv4 address. A different `MCP_PORT` will not work with claude.ai. Check it first with
+`python3 studio-app/deploy/check-connector.py https://<host>`.
+
+| Setting in Claude | Value |
+|---|---|
+| Name | `Barnaby Studio` |
+| Server URL | `https://<host>/mcp` (shown on the dashboard's Integrations page) |
+| Sign-in | OAuth |
+| OAuth client, if asked | Automatic registration (DCR) |
+| Client ID, client secret, request headers, API key | none: leave empty |
+
+- **Pro or Max:** <https://claude.ai/customize/connectors> → Add → Add custom connector → enter the URL → Continue →
+  Add → Connect.
+- **Team or Enterprise:** an Owner adds it at <https://claude.ai/admin-settings/connectors>; each member then presses
+  Connect at <https://claude.ai/customize/connectors/yours>.
+
+**Signing in:** Connect opens the studio's own page. Check that its address is your host, then enter `OWNER_EMAIL` and
+the owner password. Type the password only there: never into a chat, a connector field or a file in the repository.
+Then, in a new chat, turn the connector on. A connector added on the web also works in the desktop and mobile apps.
+
+**Disconnecting:** press "Disconnect Claude" on the dashboard's Integrations page (ends every token at once), and remove
+the connector in Claude. If you change the sign-in settings, remove the connector and add it again.
 
 Test prompts, in order:
 
@@ -71,7 +90,9 @@ Every call is logged (dashboard: Overview and Integrations). Limit: 120 calls a 
 
 OAuth 2.1 authorization code with PKCE and dynamic client registration. Access tokens last 1 hour, refresh tokens 60
 days and rotate on use; only hashes are stored. Redirect addresses must be https or localhost. Failed passwords are
-rate-limited. `AUTH_DISABLED` does not affect the connector. "Disconnect Claude" on the Integrations page signs it out.
+rate-limited. Anyone can register a client (as claude.ai must); registering grants nothing, and at 200 the oldest
+unused one is dropped. The library's `/revoke` rejects a public client that omits `client_secret`, so use the dashboard
+button to disconnect. `AUTH_DISABLED` does not affect the connector. "Disconnect Claude" on the Integrations page signs it out.
 
 ## Environment variables
 

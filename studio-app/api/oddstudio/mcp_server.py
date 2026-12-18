@@ -62,7 +62,7 @@ Rules you must keep:
 _calls: dict[str, deque] = {}
 RATE, RATE_WINDOW = 120, 60
 
-READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)
+READ = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)   # claude.ai needs both hints
 WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
 ONLINE = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=True)
 PUBLISH = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True)

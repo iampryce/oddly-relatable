@@ -58,6 +58,21 @@ def _take(kind: str, key: str) -> dict | None:
     return found[0]
 
 
+def _make_room() -> None:
+    """Anyone can register, so a full list drops the oldest client that holds no sign-in instead of refusing."""
+    with session_scope() as db:
+        clients = db.query(OAuthRecord).filter_by(kind="client").all()
+        if len(clients) < MAX_CLIENTS:
+            return
+        in_use = {r.data.get("client_id") for r in db.query(OAuthRecord).filter(
+            OAuthRecord.kind != "client", OAuthRecord.expires_at >= int(time.time()))}
+        idle = sorted((c for c in clients if c.key not in in_use), key=lambda c: c.data.get("client_id_issued_at") or 0)
+        if not idle:
+            raise RegistrationError("invalid_client_metadata", "too many registered clients")
+        for c in idle[:len(clients) - MAX_CLIENTS + 1]:
+            db.delete(c)
+
+
 def _safe_redirect(uri: str) -> bool:
     parts = urlsplit(uri)
     return parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1"))
@@ -71,9 +86,7 @@ class Provider:
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
         if not all(_safe_redirect(str(u)) for u in client_info.redirect_uris or []):
             raise RegistrationError("invalid_redirect_uri", "redirect addresses must use https (or localhost)")
-        with session_scope() as db:
-            if db.query(OAuthRecord).filter_by(kind="client").count() >= MAX_CLIENTS:
-                raise RegistrationError("invalid_client_metadata", "too many registered clients")
+        _make_room()
         _put("client", client_info.client_id, client_info.model_dump(mode="json"))
 
     async def authorize(self, client: OAuthClientInformationFull, params: AuthorizationParams) -> str:

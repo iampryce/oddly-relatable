@@ -19,7 +19,7 @@ import uvicorn
 from mcp.client.client import Client
 from mcp.client.streamable_http import streamable_http_client
 
-from oddstudio import config, mcp_server, options, rights, voice, workflow, youtube
+from oddstudio import config, mcp_server, oauth, options, rights, voice, workflow, youtube
 from oddstudio.models import Candidate, Job, McpOperation, OAuthRecord, Publication
 from oddstudio.providers import ALL, Hit
 
@@ -154,6 +154,26 @@ class McpServer(StudioTest):
         message = self.call("check_usage_rights", candidate_id=c.id)["permission_request_message"]
         self.assertIn("Ann", message.splitlines()[0])
         self.assertIn("(https://example.org/clip)", message)
+
+    def test_every_tool_declares_the_hints_claude_requires(self):
+        self.token = self.sign_in()[1]["access_token"]
+
+        async def listed(client):
+            return await client.list_tools()
+        for t in self.session(self.token, listed).tools:
+            self.assertIsNotNone(t.annotations, t.name)
+            self.assertIsNotNone(t.annotations.read_only_hint, t.name)
+            self.assertIsNotNone(t.annotations.destructive_hint, t.name)
+
+    def test_a_flood_of_registrations_cannot_lock_the_owner_out(self):
+        with mock.patch.object(oauth, "MAX_CLIENTS", 3):
+            client_id = self.sign_in()[0]
+            with httpx.Client(base_url=self.base) as http:
+                for _ in range(5):
+                    self.assertEqual(self.register(http).status_code, 201)
+        kept = {r.key for r in self.db.query(OAuthRecord).filter_by(kind="client")}
+        self.assertEqual(len(kept), 3)
+        self.assertIn(client_id, kept)      # the signed-in client stays
 
     def test_refresh_rotates_and_tokens_are_hashed(self):
         client_id, token = self.sign_in()

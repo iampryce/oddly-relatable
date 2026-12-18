@@ -1,6 +1,6 @@
 # Deploying Oddly Relatable Studio
 
-**This release replaces the animation studio.** See [REBUILD.md](REBUILD.md) before deploying: it changes what is on the live server.
+**This release replaces the animation studio.** See [REBUILD.md](REBUILD.md) before deploying: it changes what is on the live server. To try it first, see [STAGING.md](STAGING.md).
 
 ## 1. What runs where
 
@@ -29,7 +29,7 @@
 1. **Directories:** `mkdir -p /srv/stickman/{releases,shared,backups} && chmod 700 /srv/stickman/shared /srv/stickman/backups`.
 2. **Secrets:** create `/srv/stickman/shared/.env` from `studio-app/deploy/.env.example` (mode 600).
    - `POSTGRES_PASSWORD` and `SESSION_SECRET`: random strings.
-   - `OWNER_EMAIL`, and `OWNER_PASSWORD_HASH` from `python -m oddstudio.auth hash`.
+   - `OWNER_EMAIL`, and `OWNER_PASSWORD_HASH` from `python -m oddstudio.auth hash`, in single quotes (it contains `$`).
    - Leave `COOKIE_SECURE=false` while access is by SSH tunnel over plain HTTP.
    - Optional provider keys (see `VOICE-AND-CASTING.md`).
 3. **Scheduled jobs:** install `deploy/cron.d-oddstudio` as `/etc/cron.d/oddstudio` (weekly housekeeping). There is no nightly backup since 2026-11-23: backups are made before every deploy. MAINTENANCE.md says how to add a nightly one back.
