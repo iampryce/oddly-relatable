@@ -47,7 +47,7 @@ def candidate_json(c: Candidate) -> dict:
     return {**row(c, "id", "project_id", "provider", "title", "description", "creator", "source_url", "thumbnail_url",
                   "preview_url", "duration", "width", "height", "license_name", "license_url", "rights", "score", "reason", "status",
                   "permission"),
-            "downloads": downloads, "acquisition": gate}
+            "downloads": downloads, "acquisition": gate, "source_type": p.kind if p else ""}
 
 
 def asset_json(db: Session, a: Asset) -> dict:

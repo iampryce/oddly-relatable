@@ -21,11 +21,13 @@ function Card({c, reload}: {c: any; reload: () => void}) {
   const usable = allowed || permitted;
   return (
     <div className={`card ${c.status === 'rejected' ? 'opacity-40' : ''}`}>
-      {open && c.preview_url
+      {open && c.preview_url && ['youtube', 'dailymotion'].includes(c.provider)
+        ? <iframe src={c.preview_url} title={c.title} allow="encrypted-media; picture-in-picture" allowFullScreen referrerPolicy="strict-origin-when-cross-origin" className="mb-3 aspect-video w-full rounded-lg bg-black" />
+        : open && c.preview_url
         ? <video src={c.preview_url} poster={c.thumbnail_url} controls autoPlay className="mb-3 aspect-video w-full rounded-lg bg-black" />
         : <button className="mb-3 block w-full cursor-pointer" onClick={() => setOpen(true)} disabled={!c.preview_url} aria-label="Preview"><Thumb src={c.thumbnail_url} className="aspect-video" /></button>}
       <p className="font-semibold leading-snug">{c.title.replace(/\.(webm|ogv|mp4|mov)$/i, '')}</p>
-      <p className="mb-3 mt-1 flex items-center gap-2 text-sm text-muted"><Brand name={c.provider} size={15} />{brandName(c.provider)} · {clock(c.duration)}</p>
+      <p className="mb-3 mt-1 flex items-center gap-2 text-sm text-muted"><Brand name={c.provider} size={15} />{brandName(c.provider)} · {c.source_type} · {clock(c.duration)}</p>
       <div className="mb-3">
         {permitted ? <Badge value="permission" label="Permission confirmed" />
           : allowed ? <Badge value="allowed" label="Free to use" />

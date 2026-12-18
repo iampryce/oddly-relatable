@@ -12,6 +12,7 @@ COLLECTIONS = ("prelinger", "FedFlix", "nasa", "usnationalarchives")
 
 class InternetArchive(Provider):
     key, name = "internet_archive", "Internet Archive"
+    kind = "Archive and documentary film"
     note = "Historical film from curated collections. Check each item's licence."
 
     def search(self, http, query, limit):

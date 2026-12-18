@@ -19,11 +19,6 @@ INSTRUCTION = re.compile(r"(free to (re)?use|real footage only|before (any )?dow
                          r"\b\d+[ -]?(second|sec|s)\b|\b(9:16|16:9|1:1)\b|\bchannel\b)", re.I)
 
 CATEGORIES = ("stock", "broll", "documentary", "educational", "historical", "archival")
-# The sources best suited to each kind of footage. A preference for ordering and ranking only: every configured source
-# is searched, whatever its licences.
-ROUTES = {"stock": ("pexels", "pixabay", "coverr"), "broll": ("pexels", "pixabay", "coverr"), "documentary": ("wikimedia",),
-          "educational": ("wikimedia", "pexels", "pixabay", "coverr"), "historical": ("internet_archive", "wikimedia"),
-          "archival": ("internet_archive", "wikimedia")}
 
 
 def keywords(text: str) -> list[str]:
@@ -91,7 +86,7 @@ def need_from_words(words: list[str]) -> dict:
             "news_ok": False, "aspect": ""}
 
 
-def rank(need: dict, *, title: str, description: str = "", tags: str = "", creator: str = "", provider: str = "",
+def rank(need: dict, *, title: str, description: str = "", tags: str = "", creator: str = "",
          duration=None, width=None, height=None) -> tuple[float, str]:
     """Visual relevance first (up to about 75), then technical fit (20). The licence plays no part: rights are shown beside
     a result and enforced when a clip is acquired (rights.acquisition), never while searching."""
@@ -119,8 +114,6 @@ def rank(need: dict, *, title: str, description: str = "", tags: str = "", creat
     if not need.get("news_ok") and TALK.search(f"{title} {tags}"):
         score -= 20
         why.append("looks like a talk or meeting recording")
-    if provider in ROUTES.get(need.get("category") or "", ()):
-        score += 6
     if duration:
         if 4 <= duration <= 120:
             score += 8
@@ -145,11 +138,9 @@ def same_clip(title: str, duration) -> tuple[str, int] | None:
     return (name, round(duration)) if name and duration else None
 
 
-def route(category: str, configured: set[str], known) -> tuple[list[str], list[str]]:
-    """(every configured source, the best suited first; sources that are not set up)."""
-    preferred = ROUTES.get(category, ())
-    order = sorted(known, key=lambda k: (k not in preferred, preferred.index(k) if k in preferred else 0, k))
-    return [k for k in order if k in configured], [k for k in order if k not in configured]
+def route(configured: set[str], known) -> tuple[list[str], list[str]]:
+    """(every configured source; sources that are not set up). No source is preferred."""
+    return sorted(k for k in known if k in configured), sorted(k for k in known if k not in configured)
 
 
 def shown(candidate) -> bool:

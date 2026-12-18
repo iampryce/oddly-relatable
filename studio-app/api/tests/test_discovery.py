@@ -42,7 +42,7 @@ class Words(StudioTest):
         good = discovery.rank(need, title="Team meeting in an office")[0]
         news = discovery.rank(need, title="President remarks at Oval Office meeting with his team")[0]
         weak = discovery.rank(need, title="Film", description="an office")[0]                   # unknown size, one faint word
-        polished = discovery.rank(need, title="A lighthouse", provider="pexels", duration=20, width=1080, height=1920)[0]
+        polished = discovery.rank(need, title="A lighthouse", duration=20, width=1080, height=1920)[0]
         self.assertGreater(weak, polished)
         self.assertGreater(good, news)
         wanted = discovery.rank({**need, "news_ok": True}, title="President remarks at Oval Office meeting with his team")[0]
@@ -112,6 +112,30 @@ class RightsPolicy(StudioTest):
             providers.ALL["youtube"].search(http, "flood", 3)
         self.assertNotIn("license", seen[0]["q"].lower())
         self.assertNotIn("videoLicense", seen[1])
+
+
+class WebVideo(StudioTest):
+    def test_web_video_is_previewed_in_its_own_player_and_never_downloaded(self):
+        item = {"id": "x1", "title": "Street argument", "url": "https://www.dailymotion.com/video/x1", "duration": 20,
+                "allow_embed": True, "thumbnail_480_url": "https://s1.dmcdn.net/v/a/x480", "owner.screenname": "Ann"}
+        dailymotion = type(providers.ALL["dailymotion"])()
+        with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"list": [item]}))) as http:
+            found = dailymotion.search(http, "argument", 3)[0]
+        self.assertEqual((found.download_url, dailymotion.downloads), ("", False))
+        self.assertEqual(found.preview_url, "https://geo.dailymotion.com/player.html?video=x1")
+        self.assertTrue(net.allowed(found.thumbnail_url, net.THUMB_HOSTS))
+        self.assertTrue(rights.acquisition("Dailymotion", False, rights.assess("dailymotion"))["blocked"])
+
+
+class OneSearch(StudioTest):
+    def test_a_search_answers_with_its_own_results_not_the_storys_older_ones(self):
+        p = workflow.create_project(self.db, "one story")
+        answers = {"cat walking": [hit(1, "Cat walking", duration=20, height=1080)], "street fight": [hit(2, "Street fight")]}
+        with mock.patch.object(providers.ALL["wikimedia"], "search", side_effect=lambda h, q, n: answers.get(q, [])):
+            research.search(self.db, p, ["cat walking"], only=["wikimedia"])
+            found = research.search(self.db, p, ["street fight"], only=["wikimedia"])
+        self.assertEqual([self.db.get(Candidate, i).title for i in found["ranked"]], ["Street fight"])
+        self.assertEqual({r["key"]: r["status"] for r in found["providers"]}["dailymotion"], "not_asked")
 
 
 class Duplicates(StudioTest):
@@ -257,8 +281,10 @@ class Search(StudioTest):
                 {"description": "typing", "subject": ["laptop"], "category": "broll", "queries": ["typing laptop"]},
                 {"description": "factory", "subject": ["factory"], "category": "historical", "queries": ["factory workers"]}])
         self.assertEqual(found["unavailable_sources"], ["coverr", "pexels", "pixabay", "youtube"])
-        self.assertEqual(found["scenes"][0]["sources"], ["internet_archive", "wikimedia"])   # every set-up source
-        self.assertEqual(found["scenes"][1]["sources"], ["internet_archive", "wikimedia"])
+        states = {r["key"]: r["status"] for r in found["providers"]}
+        self.assertEqual((states["pexels"], states["youtube"], states["wikimedia"]), ("not_set_up", "not_set_up", "searched"))
+        self.assertEqual(found["scenes"][0]["sources"], ["dailymotion", "internet_archive", "wikimedia"])   # every set-up source
+        self.assertEqual(found["scenes"][1]["sources"], ["dailymotion", "internet_archive", "wikimedia"])
         self.assertIn(("internet_archive", "typing laptop"), seen)
         self.assertEqual([len(s["results"]) for s in found["scenes"]], [2, 2])
         self.assertEqual(p.research["scene_plan"][1]["description"], "factory")
@@ -266,8 +292,8 @@ class Search(StudioTest):
         self.assertEqual(len(api.get(f"/api/stories/{p.id}").json()["scene_plan"]), 2)
 
     def test_stock_sources_are_used_once_their_keys_are_set(self):
-        self.assertEqual(discovery.route("broll", {"pexels", "pixabay", "coverr", "wikimedia"}, providers.ALL)[0],
-                         ["pexels", "pixabay", "coverr", "wikimedia"])      # preferred first, none left out
+        self.assertEqual(discovery.route({"pexels", "pixabay", "coverr", "wikimedia"}, providers.ALL)[0],
+                         ["coverr", "pexels", "pixabay", "wikimedia"])      # every one of them, none preferred
         with mock.patch.dict("os.environ", {"PIXABAY_API_KEY": "k"}):
             secrets_store._cache = None
             self.assertTrue(providers.ALL["pixabay"].configured())

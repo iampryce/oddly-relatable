@@ -256,7 +256,7 @@ def candidate_view(c: Candidate, full: bool = False) -> dict:
     downloads = rights.downloadable(source.downloads, c.license_name)
     gate = rights.acquisition(source.name, source.downloads, r, c.license_name, bool((c.permission or {}).get("confirmed_by")))
     out = {"candidate_id": c.id, "illustrative_only": c.provider in ("pexels", "pixabay", "coverr"), "title": c.title, "description": c.description[:2000 if full else 240],
-           "source": providers.ALL[c.provider].name, "original_url": c.source_url, "thumbnail_url": c.thumbnail_url,
+           "source": providers.ALL[c.provider].name, "source_type": providers.ALL[c.provider].kind, "original_url": c.source_url, "thumbnail_url": c.thumbnail_url,
            "creator": c.creator or "not stated", "duration": c.duration, "width": c.width, "height": c.height,
            "orientation": _orientation(c.width, c.height), "licence": c.license_name or "not stated",
            "rights_status": r.get("status"), "commercial_use": r.get("commercial_use"),
@@ -356,9 +356,12 @@ def register(server: MCPServer) -> None:
             return run
         return wrap
 
-    def results(db: Session, p: Project, page: int, page_size: int, **filters) -> dict:
+    def results(db: Session, p: Project, page: int, page_size: int, only: list[int] | None = None, **filters) -> dict:
         rows = db.query(Candidate).filter(Candidate.project_id == p.id, Candidate.status != "rejected") \
             .order_by(Candidate.score.desc(), Candidate.id).all()
+        if only is not None:       # this search's results, best first; older results of the story stay in its list
+            by_id = {c.id: c for c in rows}
+            rows = [by_id[i] for i in only if i in by_id]
         rows = [c for c in _filtered(rows, **filters) if discovery.shown(c)]
         start = (page - 1) * page_size
         return {"story_id": p.id, "total": len(rows), "page": page,
@@ -373,15 +376,17 @@ def register(server: MCPServer) -> None:
                        licence: Literal["any", "reusable"] = "any", page: Page = 1, page_size: Count = 10):
         """Search the footage sources with a plain-language query. Results are kept on a story (one is created when
         story_id is omitted). Filtering by upload date is not supported by these sources. Sources: wikimedia,
-        internet_archive, pexels, pixabay, coverr, youtube (youtube is discovery only: no downloading)."""
+        internet_archive, pexels, pixabay, coverr, youtube, dailymotion (youtube and dailymotion are web video:
+        discovery and preview only). Tell the user what `providers` says about any source that was not searched."""
         p = _story(db, story_id) if story_id else workflow.create_project(db, query[:80], query)
         words = research.keywords(query)
         queries = list(dict.fromkeys([" ".join(words[:5]) or query[:200]] + research.queries_for(query)))[:4]
         found = research.search(db, p, queries, only=sources, initiated_by="claude")
         workflow.refresh_status(db, p)
-        return {**results(db, p, page, page_size, min_duration=min_duration, max_duration=max_duration,
+        return {**results(db, p, page, page_size, only=found["ranked"], min_duration=min_duration, max_duration=max_duration,
                           min_height=min_height, orientation=orientation, licence=licence),
-                "searched": found["searched"], "source_errors": found["errors"], "research_session_id": found["research_session_id"]}
+                "searched": found["searched"], "source_errors": found["errors"], "providers": found["providers"],
+                "research_session_id": found["research_session_id"]}
 
     @tool(ONLINE)
     def search_story_footage(db, story_id: int, queries: Annotated[list[str], Field(min_length=1, max_length=5)],
@@ -392,8 +397,9 @@ def register(server: MCPServer) -> None:
         p = _story(db, story_id)
         found = research.search(db, p, queries, only=sources, initiated_by="claude")
         workflow.refresh_status(db, p)
-        return {**results(db, p, page, page_size, min_duration=None, max_duration=None, min_height=None, orientation=None,
-                          licence=licence), "searched": found["searched"], "source_errors": found["errors"]}
+        return {**results(db, p, page, page_size, only=found["ranked"], min_duration=None, max_duration=None, min_height=None, orientation=None,
+                          licence=licence), "searched": found["searched"], "source_errors": found["errors"],
+                "providers": found["providers"]}
 
     @tool(ONLINE)
     def search_scene_footage(db, story_id: int, scenes: Annotated[list[ScenePlan], Field(min_length=1, max_length=10)],
@@ -412,7 +418,7 @@ def register(server: MCPServer) -> None:
                             {**candidate_view(c), "relevance": r["score"], "why": r["why"]} for c, r in rows]})
         missing = [providers.ALL[k].name for k in found["unavailable_sources"]]
         return {"story_id": p.id, "scenes": out, "source_errors": found["errors"], "unsafe_refused": found["unsafe_refused"],
-                "not_set_up": missing, "note": "Not searched because no key is set: " + ", ".join(missing) if missing else ""}
+                "not_set_up": missing, "providers": found["providers"], "note": "Not searched because no key is set: " + ", ".join(missing) if missing else ""}
 
     @tool(ONLINE, images=True)
     def preview_candidates(db, story_id: int, scene: int | None = None, candidate_ids: list[int] | None = None,

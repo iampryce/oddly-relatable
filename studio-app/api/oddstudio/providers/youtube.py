@@ -19,6 +19,7 @@ def iso_seconds(value: str) -> float | None:
 
 class YouTube(Provider):
     key, name, needs, downloads = "youtube", "YouTube (discovery only)", "youtube_api_key", False
+    kind = "Web video"
     note = "Finds videos; ask the creator for the file and permission. Nothing is downloaded from YouTube."
 
     def search(self, http, query, limit):
@@ -35,6 +36,7 @@ class YouTube(Provider):
             sn = v["snippet"]
             hits.append(Hit(provider=self.key, external_id=v["id"], title=sn["title"], description=plain(sn.get("description")),
                             creator=sn.get("channelTitle", ""), source_url=f"https://www.youtube.com/watch?v={v['id']}",
+                            preview_url=f"https://www.youtube-nocookie.com/embed/{v['id']}",
                             thumbnail_url=sn.get("thumbnails", {}).get("high", {}).get("url", ""),
                             duration=iso_seconds(v.get("contentDetails", {}).get("duration", "")),
                             license_name=v.get("status", {}).get("license", ""),
