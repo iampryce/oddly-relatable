@@ -6,7 +6,7 @@ const API_URL = process.env.API_URL || 'http://127.0.0.1:8000';
 const SOURCES = ['https://upload.wikimedia.org', 'https://thumb.wikimedia.org', 'https://archive.org', 'https://*.archive.org', 'https://images.pexels.com',
   'https://videos.pexels.com', 'https://cdn.pixabay.com', 'https://cdn.coverr.co', 'https://storage.coverr.co', 'https://i.ytimg.com', 'https://*.dmcdn.net'].join(' ');
 // Web video is previewed in the source's own player.
-const PLAYERS = 'https://www.youtube-nocookie.com https://geo.dailymotion.com';
+const PLAYERS = 'https://www.youtube-nocookie.com';
 
 /** @type {import('next').NextConfig} */
 export default {
