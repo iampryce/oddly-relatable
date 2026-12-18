@@ -8,7 +8,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from . import assets, formats, media, net, options, render, timeline, voice, workflow, youtube
+from . import assets, formats, media, moments, net, options, render, timeline, voice, workflow, youtube
 from .agents import analyst
 from .config import get_settings
 from .errors import StudioError
@@ -194,7 +194,7 @@ def preview_video(ctx: Ctx) -> dict:
 def render_video(ctx: Ctx) -> dict:
     db = ctx.db
     p = workflow.project(db, ctx.job.project_id)
-    if not p.script_approved:
+    if p.script.get("scenes") and not p.script_approved:
         raise StudioError("approve the script before rendering")
     if timeline.needs_voice(p, timeline.current(db, p)) and (p.voiceover or {}).get("script_version") != p.script_version:
         raise StudioError("generate the voiceover for the current script first")
@@ -239,7 +239,20 @@ def publish(ctx: Ctx) -> dict:
     return {"video_id": vid}
 
 
-HANDLERS = {"acquire": acquire, "analyze": analyze, "voiceover": voiceover, "render": render_video, "preview": preview_video, "publish": publish}
+def film(ctx: Ctx) -> dict:
+    p = workflow.project(ctx.db, ctx.job.project_id)
+    asset = moments.fetch_film(ctx.db, p, ctx.job.payload["identifier"], ctx.job.payload["user"], ctx.say)
+    return {"asset_id": asset.id, "shots": moments.cut(ctx.db, asset, ctx.say)}
+
+
+def shots(ctx: Ctx) -> dict:
+    asset = ctx.db.get(Asset, ctx.job.payload["asset_id"])
+    if asset is None:
+        raise StudioError("media not found")
+    return {"asset_id": asset.id, "shots": moments.cut(ctx.db, asset, ctx.say)}
+
+
+HANDLERS = {"film": film, "shots": shots, "acquire": acquire, "analyze": analyze, "voiceover": voiceover, "render": render_video, "preview": preview_video, "publish": publish}
 
 
 def run_job(db: Session, job_id: int) -> Job | None:

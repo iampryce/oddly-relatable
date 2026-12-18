@@ -357,9 +357,9 @@ def request_voiceover(db: Session, p: Project):
 
 def request_render(db: Session, p: Project):
     voiced = (p.voiceover or {}).get("script_version") == p.script_version
-    if not p.script_approved or (timeline.needs_voice(p, timeline.current(db, p)) and not voiced):
+    if p.script.get("scenes") and (not p.script_approved or (timeline.needs_voice(p, timeline.current(db, p)) and not voiced)):
         raise StudioError("approve the script and generate its voiceover first")
-    problems = timeline.layout(p, timeline.current(db, p))["problems"]
+    problems = timeline.layout(p, timeline.current(db, p))["problems"]      # a video of picked moments needs no script
     if problems:
         raise StudioError(" ".join(problems))
     job = enqueue(db, "render", project_id=p.id)
