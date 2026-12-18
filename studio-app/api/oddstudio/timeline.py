@@ -4,7 +4,11 @@ A clip is a window (`in` to `out`, seconds) into a stored file; the file itself 
 another. A narration line starts with the first clip of its scene (or when the line before it ends) and never changes a
 clip's length: a line that does not fit is reported, and the final render is refused.
 
-    {"clips": [{id, asset_id, in, out, scene, focus, transition, sfx_asset_id}], "muted": [scene, ...], "script_version": n}
+    {"clips": [{id, asset_id, in, out, scene, focus, fit, transition, sfx_asset_id}], "muted": [scene, ...],
+     "fit": "crop" | "blur" | None, "captions": bool | None, "script_version": n}
+
+`fit` is how a picture fills the frame: "crop" is full screen, "blur" the whole picture over a blurred copy of itself. A
+clip's own choice wins over the video's, which wins over the studio setting. None means "not chosen here".
 
 `scene` is the 0-based script scene whose narration the clip belongs to (or None).
 """
@@ -19,6 +23,7 @@ from .models import Asset, Project, Timeline, TimelineRevision, now
 FPS = 30
 MIN_CLIP = 0.2
 MAX_STILL = 60.0        # a picture has no length of its own
+FITS = ("crop", "blur")
 
 
 def row(db: Session, p: Project) -> Timeline | None:
@@ -71,9 +76,17 @@ def check(db: Session, p: Project, data: dict) -> dict:
         seen.add(cid)
         clips.append({"id": cid, "asset_id": asset.id, "in": start, "out": end, "scene": scene, "focus": focus,
                       "transition": "fade" if c.get("transition") == "fade" else "cut",
-                      "sfx_asset_id": c.get("sfx_asset_id") or None})
+                      "sfx_asset_id": c.get("sfx_asset_id") or None, "fit": c.get("fit") if c.get("fit") in FITS else None})
     muted = sorted({m for m in data.get("muted", []) if isinstance(m, int) and 0 <= m < scenes})
-    return {"clips": clips, "muted": muted, "script_version": p.script_version}
+    captions = data.get("captions")
+    return {"clips": clips, "muted": muted, "script_version": p.script_version,
+            "fit": data.get("fit") if data.get("fit") in FITS else None,
+            "captions": captions if isinstance(captions, bool) else None}
+
+
+def needs_voice(p: Project, data: dict) -> bool:
+    """Whether any narration line is to be heard. A video with every line left out is a video without voiceover."""
+    return any(s.get("narration") and i not in data.get("muted", []) for i, s in enumerate(p.script.get("scenes", [])))
 
 
 def save(db: Session, p: Project, data: dict, base: int, user: str) -> None:

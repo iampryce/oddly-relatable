@@ -59,6 +59,7 @@ export default function Story() {
   const busyJobs = s?.jobs.some((j: any) => j.status === 'queued' || j.status === 'running');
   const [all, setAll] = useState(false);
   const [opened, setOpened] = useState<number[]>([]);      // scenes showing every result
+  const [none, setNone] = useState<number | null>();         // where the sources had nothing further
   const action = useAction(reload);
   usePoll(!!busyJobs, reload);    // live progress while a task runs
   if (!s) return <><Problem error={error} /><p className="sub">Loading…</p></>;
@@ -80,9 +81,10 @@ export default function Story() {
   // None of these will do: ask the sources for further results, keeping what is here.
   const findMore = (scene: number | null) => <button type="button" className="btn" disabled={!!action.busy}
     onClick={() => action.run(`more${scene}`, async () => {
-      await api(`/stories/${id}/search-more`, {body: {scene}});
+      const {added} = await api(`/stories/${id}/search-more`, {body: {scene}});
+      setNone(added ? undefined : scene);
       if (scene === null) setAll(true); else setOpened(o => o.includes(scene) ? o : [...o, scene]);
-    })}>{action.busy === `more${scene}` ? 'Asking the sources…' : 'Find more'}</button>;
+    })}>{action.busy === `more${scene}` ? 'Asking the sources…' : none === scene ? 'Nothing further, try other words' : 'Find more'}</button>;
   const sources = !!s.search.report.length && (
     <ul className="card mb-3 grid gap-1 text-sm sm:grid-cols-2" aria-label="Sources searched">
       {s.search.report.map((r: any) => <li key={r.key}><span className="font-medium">{r.name}</span> <span className="text-muted">({r.kind})</span>: {

@@ -17,6 +17,7 @@ class Scene:
     end: float
     has_audio: bool
     focus: float = 0.5
+    fit: str | None = None        # this clip's own framing; None follows the video
     transition: str = "cut"
     sfx: Path | None = None
 
@@ -81,7 +82,7 @@ def assemble(scenes: list[Scene], work: Path, *, lines: list[Line] = (), fit: st
     for i, scene in enumerate(scenes):
         progress(5 + int(65 * i / len(scenes)), f"Scene {i + 1} of {len(scenes)}")
         dst = work / f"scene{i:02d}.mp4"
-        render_scene(scene, dst, fit, original_volume, size)
+        render_scene(scene, dst, scene.fit or fit, original_volume, size)
         parts.append(dst)
     if outro_text:
         dst = work / "outro.mp4"

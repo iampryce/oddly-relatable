@@ -356,7 +356,8 @@ def request_voiceover(db: Session, p: Project):
 
 
 def request_render(db: Session, p: Project):
-    if (p.voiceover or {}).get("script_version") != p.script_version or not p.script_approved:
+    voiced = (p.voiceover or {}).get("script_version") == p.script_version
+    if not p.script_approved or (timeline.needs_voice(p, timeline.current(db, p)) and not voiced):
         raise StudioError("approve the script and generate its voiceover first")
     problems = timeline.layout(p, timeline.current(db, p))["problems"]
     if problems:

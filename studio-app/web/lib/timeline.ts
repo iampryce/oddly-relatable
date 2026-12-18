@@ -2,8 +2,10 @@
 // window, never the file. The server checks every saved timeline again (api/oddstudio/timeline.py).
 
 export type Clip = {id: string; asset_id: number; in: number; out: number; scene: number | null; focus?: number;
-  transition?: 'cut' | 'fade'; sfx_asset_id?: number | null};
-export type Doc = {clips: Clip[]; muted: number[]};
+  transition?: 'cut' | 'fade'; sfx_asset_id?: number | null; fit?: Fit | null};
+// crop: full screen. blur: the whole picture over a blurred copy of itself.
+export type Fit = 'crop' | 'blur';
+export type Doc = {clips: Clip[]; muted: number[]; fit?: Fit | null; captions?: boolean | null};
 
 export const MIN = 0.2;
 export const STILL = 60;          // a picture has no length of its own
@@ -55,7 +57,7 @@ export function remove(doc: Doc, id: string): Doc {
   const gone = doc.clips.find(c => c.id === id);
   const clips = doc.clips.filter(c => c.id !== id);
   const orphaned = gone && gone.scene !== null && !clips.some(c => c.scene === gone.scene) && !doc.muted.includes(gone.scene);
-  return {clips, muted: orphaned ? [...doc.muted, gone!.scene as number] : doc.muted};
+  return {...doc, clips, muted: orphaned ? [...doc.muted, gone!.scene as number] : doc.muted};
 }
 
 export function add(clips: Clip[], asset: {id: number; duration?: number | null}): Clip[] {

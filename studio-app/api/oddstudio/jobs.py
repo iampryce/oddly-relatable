@@ -143,7 +143,7 @@ def build_video(ctx: Ctx, p, *, preview: bool) -> dict:
         for c in plan["clips"]:
             asset, path = fetch(c["asset_id"])
             scene = render.Scene(source=path, start=c["in"], end=c["out"], has_audio=asset.has_audio,
-                                 focus=c["focus"], transition=c["transition"])
+                                 focus=c["focus"], transition=c["transition"], fit=c.get("fit"))
             if c.get("sfx_asset_id"):
                 scene.sfx = fetch(c["sfx_asset_id"])[1]
             scenes.append(scene)
@@ -163,8 +163,8 @@ def build_video(ctx: Ctx, p, *, preview: bool) -> dict:
         full = formats.ASPECTS[p.aspect]
         size = (full[0] // 2, full[1] // 2) if preview else full
         video, seconds = render.assemble(
-            scenes, work, lines=lines, fit=edit["fit"], original_volume=edit["original_audio_volume"], music=music,
-            music_volume=edit["music_volume"], show_captions=edit["captions"], caption_words=edit["caption_words"],
+            scenes, work, lines=lines, fit=data.get("fit") or edit["fit"], original_volume=edit["original_audio_volume"], music=music,
+            music_volume=edit["music_volume"], show_captions=edit["captions"] if data.get("captions") is None else data["captions"], caption_words=edit["caption_words"],
             intro_text=edit.get("intro_text", brand["intro_text"]), outro_text=brand["outro_text"],
             credit_text=f"Credit: {names}"[:90] if names and brand["show_credits"] else "", size=size, text_size=full,
             progress=lambda pct, m: ctx.say(m, pct))
@@ -196,7 +196,7 @@ def render_video(ctx: Ctx) -> dict:
     p = workflow.project(db, ctx.job.project_id)
     if not p.script_approved:
         raise StudioError("approve the script before rendering")
-    if (p.voiceover or {}).get("script_version") != p.script_version:
+    if timeline.needs_voice(p, timeline.current(db, p)) and (p.voiceover or {}).get("script_version") != p.script_version:
         raise StudioError("generate the voiceover for the current script first")
     version, revision = p.script_version, timeline.revision(db, p)
     made = build_video(ctx, p, preview=False)

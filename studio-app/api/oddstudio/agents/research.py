@@ -206,6 +206,10 @@ def more(db: Session, project: Project, scene: int | None = None, initiated_by: 
     log = dict(project.research or {})
     if scene is None:
         last = log.get("last_search")
+        if not last:                    # searched before the search was remembered: go by the history
+            past = (db.query(ResearchSession).filter_by(project_id=project.id)
+                    .order_by(ResearchSession.id.desc()).first())
+            last = past and {"queries": past.queries, "providers": None, "per_query": 8}
         if not last:
             raise StudioError("search for something first")
         if last["per_query"] >= MOST:

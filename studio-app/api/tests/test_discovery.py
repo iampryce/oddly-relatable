@@ -159,6 +159,17 @@ class MoreResults(StudioTest):
                 research.more(self.db, p, scene=1)
 
 
+    def test_a_story_searched_before_searches_were_remembered_can_still_ask_for_more(self):
+        p = workflow.create_project(self.db, "old")
+        with mock.patch.object(providers.ALL["wikimedia"], "search",
+                               side_effect=lambda http, q, limit: [hit(i, f"Flood {i}", duration=20 + i) for i in range(limit)]), \
+                mock.patch.object(providers.ALL["internet_archive"], "search", return_value=[]):
+            research.search(self.db, p, ["flood water"], only=["wikimedia"])
+            p.research = {k: v for k, v in p.research.items() if k != "last_search"}
+            self.db.commit()
+            self.assertEqual(research.more(self.db, p)["added"], 22)
+
+
 class OnThePage(StudioTest):
     def test_the_story_page_is_told_what_each_source_did(self):
         p = workflow.create_project(self.db, "page")

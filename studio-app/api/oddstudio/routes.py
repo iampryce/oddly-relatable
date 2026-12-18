@@ -326,6 +326,9 @@ def timeline_json(db: Session, p: Project) -> dict:
     preview = db.query(Job).filter_by(project_id=p.id, kind="preview").order_by(Job.id.desc()).first()
     render = workflow.latest_render(db, p)
     return {**timeline.layout(p, data), "revision": saved.revision if saved else 0, "muted": data.get("muted", []),
+            "fit": data.get("fit") or (p.edit or {}).get("fit") or options.get(db, "edit")["fit"],
+            "captions": data["captions"] if data.get("captions") is not None else (p.edit or {}).get("captions", options.get(db, "edit")["captions"]),
+            "needs_voice": timeline.needs_voice(p, data),
             "script_changed": bool(saved) and data.get("script_version") != p.script_version,
             "title": p.title, "aspect": p.aspect, "script_version": p.script_version, "script_approved": p.script_approved,
             "has_narration": any(s.get("narration") for s in p.script.get("scenes", [])),
@@ -348,12 +351,14 @@ class TimelineSave(BaseModel):
     revision: int
     clips: list[dict]
     muted: list[int] = []
+    fit: str | None = None
+    captions: bool | None = None
 
 
 @router.put("/stories/{pid}/timeline")
 def put_timeline(pid: int, body: TimelineSave, db: Session = Depends(get_db), user: str = Depends(current_user)):
     p = workflow.project(db, pid)
-    timeline.save(db, p, {"clips": body.clips, "muted": body.muted}, body.revision, user)
+    timeline.save(db, p, body.model_dump(exclude={"revision"}), body.revision, user)
     workflow.refresh_status(db, p)      # an earlier render is out of date from now
     db.commit()
     return timeline_json(db, p)

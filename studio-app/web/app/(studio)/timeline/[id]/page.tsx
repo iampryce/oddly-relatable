@@ -10,7 +10,7 @@ import {clock} from '@/lib/format';
 import {add, length, MIN, move, positions, remove, split, trim, type Clip, type Doc} from '@/lib/timeline';
 import {Header, Problem, Progress} from '@/components/ui';
 
-const docOf = (view: any): Doc => ({clips: view.clips.map(({start, length: _, ...c}: any) => c), muted: view.muted});
+const docOf = (view: any): Doc => ({clips: view.clips.map(({start, length: _, ...c}: any) => c), muted: view.muted, fit: view.fit, captions: view.captions});
 
 export default function TimelinePage() {
   const {id} = useParams<{id: string}>();
@@ -169,6 +169,11 @@ export default function TimelinePage() {
                 <option value="">None starts here</option>{view.lines.map((l: any) => <option key={l.scene} value={l.scene}>Line {l.scene + 1}</option>)}</select></label>
               <label><span className="label">Transition</span><select className="input" value={clip.transition || 'cut'} onChange={e => patch({transition: e.target.value as 'cut' | 'fade'})}><option value="cut">Cut</option><option value="fade">Fade through black</option></select></label>
             </div>
+            <div className="grid grid-cols-2 gap-2">
+              <label><span className="label">Framing of this clip</span><select className="input" value={clip.fit || ''} onChange={e => patch({fit: (e.target.value || null) as Clip['fit']})}>
+                <option value="">Same as the video</option><option value="crop">Full screen</option><option value="blur">Blurred background</option></select></label>
+              {(clip.fit || doc.fit) === 'crop' && <label><span className="label">Keep in view: left to right</span><input type="range" className="w-full" min={0} max={1} step={0.05} value={clip.focus ?? 0.5} onChange={e => patch({focus: Number(e.target.value)})} /></label>}
+            </div>
             <div className="flex flex-wrap gap-2">
               <button className="btn" disabled={index === 0} onClick={() => setClips(move(clips, clip.id, index - 1))}><ChevronLeft size={16} aria-hidden />Earlier</button>
               <button className="btn" disabled={index === clips.length - 1} onClick={() => setClips(move(clips, clip.id, index + 1))}>Later<ChevronRight size={16} aria-hidden /></button>
@@ -180,6 +185,16 @@ export default function TimelinePage() {
               <option value="">Choose footage…</option>{view.footage.map((a: any) => <option key={a.id} value={a.id}>#{a.id} {a.title}</option>)}</select></label>
           <p className="text-sm"><Link className="link" href={`/stories/${id}`}>Find or import more footage</Link></p>
         </div>
+      </div>
+
+      <div className="card mb-4 grid gap-3 sm:grid-cols-3">
+        <label><span className="label">Framing</span><select className="input" value={doc.fit || 'blur'} onChange={e => change({...doc, fit: e.target.value as 'crop' | 'blur'})}>
+          <option value="crop">Full screen</option><option value="blur">Blurred background</option></select></label>
+        <label><span className="label">Captions</span><select className="input" value={String(doc.captions ?? true)} onChange={e => change({...doc, captions: e.target.value === 'true'})}>
+          <option value="true">On</option><option value="false">Off</option></select></label>
+        <label><span className="label">Voiceover</span><select className="input" disabled={!view.lines.length} value={String(view.lines.some((l: any) => !doc.muted.includes(l.scene)))}
+          onChange={e => change({...doc, muted: e.target.value === 'true' ? [] : view.lines.map((l: any) => l.scene)})}>
+          <option value="true">On</option><option value="false">Off (footage sound and music)</option></select></label>
       </div>
 
       <div className="card mb-4">
@@ -229,9 +244,9 @@ export default function TimelinePage() {
         <p className="h2 mb-3">Voice, preview and render</p>
         <div className="mb-3 flex flex-wrap gap-2">
           {view.has_narration && !view.script_approved && <button className="btn" disabled={!!action.busy} onClick={() => run('approve', '/script/approve', {version: view.script_version})}>Approve script</button>}
-          {view.has_narration && <button className="btn" disabled={!view.script_approved || view.voice_current || !!working || !!action.busy} onClick={() => run('voice', '/voiceover')}>{view.voice_current ? 'Voiceover ready' : 'Generate voiceover'}</button>}
+          {view.needs_voice && <button className="btn" disabled={!view.script_approved || view.voice_current || !!working || !!action.busy} onClick={() => run('voice', '/voiceover')}>{view.voice_current ? 'Voiceover ready' : 'Generate voiceover'}</button>}
           <button className="btn" disabled={!clips.length || !!working || !!action.busy} onClick={() => run('preview', '/timeline/preview')}>Preview full video</button>
-          <button className="btn btn-primary" disabled={!view.script_approved || !view.voice_current || !!view.problems.length || !!working || !!action.busy} onClick={() => run('render', '/render')}>Render final video</button>
+          <button className="btn btn-primary" disabled={!view.script_approved || (view.needs_voice && !view.voice_current) || !!view.problems.length || !!working || !!action.busy} onClick={() => run('render', '/render')}>Render final video</button>
         </div>
         {working && <div className="mb-3"><p className="mb-1 text-sm text-muted">{job.kind === 'preview' ? 'Making the preview' : job.kind === 'render' ? 'Rendering' : 'Working'}…</p><Progress value={job.progress} /></div>}
         {job?.status === 'failed' && <p className="mb-3 text-sm text-bad">{job.error}</p>}

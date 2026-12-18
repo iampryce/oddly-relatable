@@ -128,6 +128,25 @@ class Timeline(StudioTest):
         self.save([self.clip("a", 0, 0.5, 0)], muted=[0])                            # leaving the line out is a choice
         self.assertEqual(self.view()["problems"], [])
 
+    def test_each_clip_can_be_full_screen_or_framed_and_a_video_can_have_no_voice(self):
+        wide = self.tmp / "wide.mp4"
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=640x360:r=30:d=2", "-c:v", "libx264",
+                        "-pix_fmt", "yuv420p", str(wide)], check=True)
+        aid = self.api.put("/api/media/upload", params={"title": "w", "basis": "own", "confirm": "true", "project_id": self.pid},
+                           content=wide.read_bytes()).json()["id"]
+        clips = [{"id": "full", "asset_id": aid, "in": 0, "out": 1, "scene": 0, "fit": "crop"},
+                 {"id": "framed", "asset_id": aid, "in": 0, "out": 1, "scene": None, "fit": "blur"}]
+        self.api.post(f"/api/stories/{self.pid}/script/approve", json={"version": 1})
+        r = self.api.put(f"/api/stories/{self.pid}/timeline", json={"revision": 0, "clips": clips, "muted": [0], "captions": False})
+        self.assertFalse(r.json()["needs_voice"])
+        video = self.render()                                    # no voiceover was made, and none is needed
+        self.assertFalse(loud(video, 0.3))
+        # above the middle of a wide picture: the picture itself when full screen, a darkened blur of it when framed
+        red = lambda at: subprocess.run(["ffmpeg", "-loglevel", "error", "-ss", str(at), "-i", str(video), "-frames:v", "1", "-vf",
+                                         "crop=20:20:(iw-20)/2:ih/5,scale=1:1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                                        capture_output=True, check=True).stdout[0]
+        self.assertGreater(red(0.5), red(1.5) + 10)
+
     def test_a_preview_is_small_works_without_approval_and_cannot_be_published(self):
         video = self.render("preview")
         info = probe(video)
