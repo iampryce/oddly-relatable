@@ -150,7 +150,8 @@ def search_scenes(db: Session, project: Project, scenes: list[dict], per_scene: 
                          if k in ("subject", "action", "setting")})
         use, missing = discovery.route(category, configured)
         unavailable.update(missing)
-        # a source that refused earlier in this plan is left alone for the rest of it
+        # Search every configured, downloadable source for every category. Category is a ranking hint,
+        # not a hard provider restriction. A failure from one source must not block the others.
         hits, failed = gather([providers.ALL[k] for k in use if k not in errors], queries, 12)
         errors.update(failed)
         ranked, added, removed = keep(db, project, hits, need)
