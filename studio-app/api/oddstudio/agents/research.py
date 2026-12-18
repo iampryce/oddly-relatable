@@ -131,6 +131,7 @@ def search(db: Session, project: Project, queries: list[str], only: list[str] | 
     checked = report({p.key for p in chosen}, hits, errors)
     log = dict(project.research or {})
     log["latest"], log["report"] = latest, checked
+    log["last_search"] = {"queries": queries, "providers": only, "per_query": per_query}
     log["queries"] = list(dict.fromkeys(log.get("queries", []) + queries))
     log["providers"] = sorted({p.key for p in chosen})
     log["errors"] = errors
@@ -194,6 +195,49 @@ def search_scenes(db: Session, project: Project, scenes: list[dict], per_scene: 
     workflow.refresh_status(db, project)
     db.commit()
     return {"scenes": plan, "providers": checked, "unavailable_sources": sorted(unavailable), "errors": errors, "unsafe_refused": removed_total}
+
+
+MOST = 50       # per search and source; some sources stop earlier
+
+
+def more(db: Session, project: Project, scene: int | None = None, initiated_by: str = "dashboard") -> dict:
+    """Ask the sources for more than last time, for one scene of the plan or for the last search. Nothing already
+    found is dropped."""
+    log = dict(project.research or {})
+    if scene is None:
+        last = log.get("last_search")
+        if not last:
+            raise StudioError("search for something first")
+        if last["per_query"] >= MOST:
+            raise StudioError("the sources have been asked for as many results as they give: try other words")
+        before = list(log.get("latest", []))
+        found = search(db, project, last["queries"], last["providers"], per_query=min(last["per_query"] + 22, MOST),
+                       initiated_by=initiated_by)
+        fresh = [i for i in found["ranked"] if i not in before]
+        project.research = {**project.research, "latest": before + fresh}       # what was on screen stays where it was
+        db.commit()
+        return {"added": len(fresh)}
+    plan = [dict(x) for x in log.get("scene_plan", [])]
+    entry = next((x for x in plan if x["scene"] == scene), None)
+    if entry is None:
+        raise StudioError("there is no such scene; search for each scene first")
+    asked = entry.get("per_query", 12)
+    if asked >= MOST:
+        raise StudioError("the sources have been asked for as many results as they give: try other words")
+    per_query = min(asked + 20, MOST)
+    chosen = [providers.ALL[k] for k in entry["sources"] if providers.ALL[k].configured()]
+    hits, errors = gather(chosen, entry["queries"], per_query)
+    ranked, added, _ = keep(db, project, hits, entry)
+    have = {r["candidate_id"] for r in entry["results"]}
+    fresh = [{"candidate_id": i, "score": v, "why": why} for i, (v, why) in
+             sorted(ranked.items(), key=lambda kv: (-kv[1][0], kv[0])) if i not in have]
+    entry["results"], entry["per_query"] = entry["results"] + fresh, per_query
+    checked = report({p.key for p in chosen}, hits, errors)
+    project.research = {**log, "scene_plan": plan, "report": checked}
+    db.add(ResearchSession(project_id=project.id, queries=entry["queries"], providers=entry["sources"], errors=errors,
+                           added=added, initiated_by=initiated_by))
+    db.commit()
+    return {"added": len(fresh), "providers": checked}
 
 
 def diverse(db: Session, ranked: list, limit: int) -> list:

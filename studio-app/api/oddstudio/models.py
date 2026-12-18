@@ -134,8 +134,30 @@ class Render(Base):
     thumbnail_key: Mapped[str] = mapped_column(String(500), default="")
     duration: Mapped[float] = mapped_column(Float)
     credits: Mapped[str] = mapped_column(Text, default="")
+    timeline_revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")    # 0: straight from the script
     share_alike: Mapped[bool] = mapped_column(Boolean, default=False)
     approved: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = _created()
+
+
+class Timeline(Base):
+    """The video editor's state for a story (see timeline.py)."""
+    __tablename__ = "story_timelines"
+    project_id: Mapped[int] = mapped_column(ForeignKey("story_projects.id", ondelete="CASCADE"), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, default=0)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_by: Mapped[str] = mapped_column(String(200), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class TimelineRevision(Base):
+    """Every saved timeline, kept."""
+    __tablename__ = "story_timeline_revisions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("story_projects.id", ondelete="CASCADE"), index=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    saved_by: Mapped[str] = mapped_column(String(200), default="")
     created_at: Mapped[datetime] = _created()
 
 

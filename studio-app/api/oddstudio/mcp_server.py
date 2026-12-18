@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from . import discovery, formats, oauth, options, providers, rights, voice, workflow, youtube
+from . import discovery, formats, oauth, options, providers, rights, timeline, voice, workflow, youtube
 from .agents import analyst, publisher, research, writer
 from .config import get_settings
 from .db import session_scope
@@ -61,6 +61,10 @@ one moment: it cannot prove what the whole clip shows. Stock footage is illustra
 Documentary: create_story -> search_scene_footage -> preview_candidates -> inspect_video_source -> acquire_footage ->
 analyse_video -> get_video_frames -> record_video_observations -> generate_narration_script -> update_script ->
 approve_script -> generate_voiceover -> render_video.
+
+The owner can edit the video on its timeline in the dashboard. A clip lasts exactly from its start to its end, and
+narration that does not fit stops the render: check assemble_short first. Once edited_in_dashboard is true, the saved
+timeline is what renders, and changing a scene's footage with update_script does not change it.
 
 Then for every format: get_render_result -> (the user approves the video in the dashboard) ->
 generate_youtube_metadata -> publish_to_youtube.
@@ -640,7 +644,7 @@ def register(server: MCPServer) -> None:
                 "candidates": db.query(Candidate).filter_by(project_id=p.id).count(),
                 "voiceover_ready": bool(p.script_version) and (p.voiceover or {}).get("script_version") == p.script_version,
                 "render": None if not r else {"render_id": r.id, "seconds": r.duration, "approved": r.approved,
-                                              "current": r.script_version == p.script_version},
+                                              "current": workflow.is_current(db, p, r)},
                 "youtube": p.youtube, "jobs": [job_view(j) for j in jobs]}
 
     # -- voiceover
@@ -708,13 +712,16 @@ def register(server: MCPServer) -> None:
                 workflow.require_usable(db, s["asset_id"])
             except StudioError as e:
                 missing.append(str(e))
-        clips = (p.voiceover or {}).get("clips", {})
-        marks = (p.voiceover or {}).get("scenes", [])
-        timeline = [{"scene": i + 1, "asset_id": s["asset_id"], "from": s["start"], "to": s["end"],
-                     "narration": s["narration"],
-                     "narration_seconds": clips.get(marks[i], {}).get("seconds") if i < len(marks) and marks[i] else None}
-                    for i, s in enumerate(scenes)]
-        return {"story_id": p.id, "ready": not missing, "missing": sorted(set(missing)), "timeline": timeline,
+        # the owner's saved timeline when there is one; narration never changes a clip's length
+        plan = timeline.layout(p, timeline.current(db, p))
+        missing += plan["problems"] if scenes else []
+        lines = {x["scene"]: x for x in plan["lines"]}
+        shown = [{"scene": None if c["scene"] is None else c["scene"] + 1, "asset_id": c["asset_id"], "from": c["in"], "to": c["out"],
+                  "at": c["start"], "narration": lines.get(c["scene"], {}).get("text", ""),
+                  "narration_seconds": lines[c["scene"]]["seconds"] if lines.get(c["scene"], {}).get("voiced") else None}
+                 for c in plan["clips"]]
+        return {"story_id": p.id, "ready": not missing, "missing": sorted(set(missing)), "timeline": shown,
+                "seconds": plan["total"], "edited_in_dashboard": timeline.revision(db, p) > 0,
                 "edit": {**options.get(db, "edit"), **(p.edit or {})}}
 
     @tool(WRITE)
@@ -737,7 +744,7 @@ def register(server: MCPServer) -> None:
         r = workflow.latest_render(db, p)
         if r is None:
             raise StudioError("nothing has been rendered for this story yet")
-        current = r.script_version == p.script_version
+        current = workflow.is_current(db, p, r)
         lines = [f"render_id: {r.id}", f"seconds: {r.duration}", f"video_url: {_media_url(r.video_key)}",
                  f"thumbnail_url: {_media_url(r.thumbnail_key)}", f"matches the current script: {current}",
                  f"approved by the owner: {r.approved}", "The owner approves the final video in the dashboard (Video Editor)."]
@@ -770,7 +777,7 @@ def register(server: MCPServer) -> None:
         p = _story(db, story_id)
         r = workflow.latest_render(db, p)
         missing = []
-        if r is None or r.script_version != p.script_version:
+        if r is None or not workflow.is_current(db, p, r):
             missing.append("a render of the current script")
         elif not r.approved:
             missing.append("the owner's approval of the final video (dashboard)")

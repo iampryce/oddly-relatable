@@ -9,7 +9,7 @@ from difflib import SequenceMatcher
 
 from sqlalchemy.orm import Session
 
-from . import formats, rights
+from . import formats, rights, timeline
 from .errors import StudioError
 from .models import (Asset, Candidate, Event, Job, Project, ProjectAsset, Publication, Render, ResearchSession,
                      RightsRecord, ScriptRevision, now)
@@ -32,7 +32,7 @@ def refresh_status(db: Session, p: Project) -> str:
     jobs = db.query(Job).filter(Job.project_id == p.id).order_by(Job.id.desc()).all()
     active = next((j for j in reversed(jobs) if j.status in ("queued", "running", "cancelling")), None)
     render = latest_render(db, p)
-    current = render is not None and render.script_version == p.script_version
+    current = render is not None and is_current(db, p, render)
     if active and active.kind in ACTIVE:
         status = ACTIVE[active.kind]
     elif jobs and jobs[0].status in ("failed", "cancelled") and jobs[0].kind in ACTIVE:
@@ -247,10 +247,15 @@ def latest_render(db: Session, p: Project) -> Render | None:
     return db.query(Render).filter_by(project_id=p.id).order_by(Render.id.desc()).first()
 
 
+def is_current(db: Session, p: Project, r: Render) -> bool:
+    """A video is out of date as soon as the script or the timeline it was made from has changed."""
+    return r.script_version == p.script_version and r.timeline_revision == timeline.revision(db, p)
+
+
 def approve_render(db: Session, p: Project, user: str, render_id: int) -> Render:
     r = latest_render(db, p)
-    if r is None or r.id != render_id or r.script_version != p.script_version:
-        raise StudioError("that video is out of date; render the current script and review it")
+    if r is None or r.id != render_id or not is_current(db, p, r):
+        raise StudioError("that video is out of date; render the current script and timeline and review it")
     r.approved = True
     refresh_status(db, p)
     log(db, p.id, f"{user} approved the final video")
@@ -264,7 +269,7 @@ def publish(db: Session, p: Project, user: str, *, render_id: int, privacy: str,
     r = latest_render(db, p)
     if not confirm:
         raise StudioError("publishing needs your explicit confirmation")
-    if r is None or r.id != render_id or not r.approved or r.script_version != p.script_version:
+    if r is None or r.id != render_id or not r.approved or not is_current(db, p, r):
         raise StudioError("approve the current video before publishing it")
     if privacy not in ("private", "unlisted", "public"):
         raise StudioError("privacy must be private, unlisted or public")
@@ -272,8 +277,8 @@ def publish(db: Session, p: Project, user: str, *, render_id: int, privacy: str,
         raise StudioError("prepare the YouTube title and description first")
     if db.query(Publication).filter(Publication.render_id == r.id, Publication.status != "failed").count():
         raise StudioError("this video has already been sent to YouTube")
-    for s in p.script["scenes"]:
-        require_usable(db, s["asset_id"])
+    for clip in timeline.current(db, p)["clips"]:
+        require_usable(db, clip["asset_id"])
     pub = Publication(project_id=p.id, render_id=r.id, privacy=privacy, publish_at=publish_at[:40], approved_by=user)
     db.add(pub)
     log(db, p.id, f"{user} approved publishing to YouTube ({privacy}{', scheduled' if publish_at else ''})")
@@ -353,10 +358,21 @@ def request_voiceover(db: Session, p: Project):
 def request_render(db: Session, p: Project):
     if (p.voiceover or {}).get("script_version") != p.script_version or not p.script_approved:
         raise StudioError("approve the script and generate its voiceover first")
+    problems = timeline.layout(p, timeline.current(db, p))["problems"]
+    if problems:
+        raise StudioError(" ".join(problems))
     job = enqueue(db, "render", project_id=p.id)
     refresh_status(db, p)
     db.commit()
     return job
+
+
+def request_preview(db: Session, p: Project):
+    """A small full-length video of the timeline as it is now. It cannot be approved or published."""
+    if not timeline.current(db, p)["clips"]:
+        raise StudioError("put at least one clip on the timeline first")
+    return enqueue(db, "preview", project_id=p.id, payload={"revision": timeline.revision(db, p), "script": p.script_version,
+                                                            "edit": p.edit or {}})
 
 
 def set_youtube(db: Session, p: Project, values: dict) -> dict:

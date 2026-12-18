@@ -1,13 +1,12 @@
 """The video engine: trims and reframes real footage to 9:16, syncs narration, captions, music and effects (FFmpeg)."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import captions, media
 
 W, H, FPS = 1080, 1920, 30
-PAD = 0.3          # breathing room after each scene's narration
 OUTRO = 2.0
 
 
@@ -17,16 +16,14 @@ class Scene:
     start: float
     end: float
     has_audio: bool
-    voice: Path | None = None
-    words: list = field(default_factory=list)
-    voice_seconds: float = 0.0
     focus: float = 0.5
     transition: str = "cut"
     sfx: Path | None = None
 
     @property
     def seconds(self) -> float:
-        return round(self.voice_seconds + PAD if self.voice else self.end - self.start, 3)
+        # the chosen window, and nothing else: narration never stretches or cuts a clip
+        return round(round((self.end - self.start) * FPS) / FPS, 3)
 
 
 def video_filter(fit: str, focus: float, seconds: float, fade: bool, size: tuple[int, int] = (W, H)) -> str:
@@ -40,7 +37,7 @@ def video_filter(fit: str, focus: float, seconds: float, fade: bool, size: tuple
                  f"gblur=sigma=12,scale={width}:{height},eq=brightness=-0.08[bg];"
                  f"[b]scale={width}:{height}:force_original_aspect_ratio=decrease[fg];"
                  "[bg][fg]overlay=(W-w)/2:(H-h)/2")
-    # tpad holds the last frame when the narration outlasts the clip
+    # tpad holds the frame for a picture, which has only one
     chain += f",setsar=1,fps={FPS},tpad=stop_mode=clone:stop_duration={seconds:.3f},trim=duration={seconds:.3f}"
     if fade:
         chain += f",fade=t=in:d=0.25,fade=t=out:st={max(seconds - 0.25, 0):.3f}:d=0.25"
@@ -59,20 +56,26 @@ def render_scene(scene: Scene, dst: Path, fit: str, original_volume: float, size
     if scene.has_audio and original_volume > 0:
         graph.append(f"[0:a]aresample=48000,volume={original_volume:.3f}[orig]")
         mix.append("[orig]")
-    for path, label, volume in ((scene.voice, "voice", 1.0), (scene.sfx, "sfx", 0.7)):
-        if path:
-            args += [*media.SAFE, "-i", str(path)]
-            graph.append(f"[{index}:a]aresample=48000,volume={volume}[{label}]")
-            mix.append(f"[{label}]")
-            index += 1
+    if scene.sfx:
+        args += [*media.SAFE, "-i", str(scene.sfx)]
+        graph.append(f"[{index}:a]aresample=48000,volume=0.7[sfx]")
+        mix.append("[sfx]")
     graph.append(f"{''.join(mix)}amix=inputs={len(mix)}:duration=first:normalize=0,aformat=channel_layouts=stereo[a]")
     media.ffmpeg(*args, "-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]", "-t", f"{secs:.3f}",
                  "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-c:a", "aac", "-ar", "48000", "-b:a", "192k", str(dst))
 
 
-def assemble(scenes: list[Scene], work: Path, *, fit: str, original_volume: float, music: Path | None = None,
+@dataclass
+class Line:
+    """One narration line, placed on the finished video."""
+    audio: Path
+    at: float
+    words: list
+
+
+def assemble(scenes: list[Scene], work: Path, *, lines: list[Line] = (), fit: str, original_volume: float, music: Path | None = None,
              music_volume: float = 0.18, show_captions: bool = True, caption_words: int = 3, intro_text: str = "",
-             outro_text: str = "", credit_text: str = "", size: tuple[int, int] = (W, H),
+             outro_text: str = "", credit_text: str = "", size: tuple[int, int] = (W, H), text_size: tuple[int, int] | None = None,
              progress=lambda pct, msg: None) -> tuple[Path, float]:
     parts = []
     for i, scene in enumerate(scenes):
@@ -90,12 +93,12 @@ def assemble(scenes: list[Scene], work: Path, *, fit: str, original_volume: floa
     media.ffmpeg("-f", "concat", "-safe", "0", "-i", "list.txt", "-c", "copy", "joined.mp4", cwd=work)
     total = media.probe(work / "joined.mp4")["duration"]
 
-    text = captions.header(*size)
-    t = 0.0
-    for scene in scenes:
-        if show_captions and scene.words:
-            text += captions.caption_events(scene.words, t, caption_words)
-        t += scene.seconds
+    # text is laid out for the full-size picture and scaled with it, so a small preview looks like the final video
+    text = captions.header(*(text_size or size))
+    t = sum(s.seconds for s in scenes)
+    for line in lines:
+        if show_captions and line.words:
+            text += captions.caption_events(line.words, line.at, caption_words)
     if intro_text:
         text += captions.event(0, min(2.5, t), "Title", captions.clean(intro_text))
     if outro_text:
@@ -106,13 +109,22 @@ def assemble(scenes: list[Scene], work: Path, *, fit: str, original_volume: floa
 
     progress(75, "Mixing audio and burning captions")
     args = ["-i", "joined.mp4"]
+    graph, speech = [], "[0:a]"
+    for i, line in enumerate(lines, 1):
+        args += [*media.SAFE, "-i", str(line.audio)]
+        graph.append(f"[{i}:a]aresample=48000,aformat=channel_layouts=stereo,adelay={int(line.at * 1000)}:all=1[l{i}]")
+    if lines:
+        labels = "".join(f"[l{i}]" for i in range(1, len(lines) + 1))
+        graph.append(f"[0:a]{labels}amix=inputs={len(lines) + 1}:duration=first:normalize=0[speech]")
+        speech = "[speech]"
     if music:
         args += ["-stream_loop", "-1", *media.SAFE, "-i", str(music)]
-        audio = (f"[0:a]asplit[main][key];[1:a]aresample=48000,volume={music_volume:.3f}[m];"
-                 "[m][key]sidechaincompress=threshold=0.04:ratio=6:attack=20:release=400[duck];"
-                 "[main][duck]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5,aresample=48000[a]")
+        graph += [f"{speech}asplit[main][key]", f"[{len(lines) + 1}:a]aresample=48000,volume={music_volume:.3f}[m]",
+                  "[m][key]sidechaincompress=threshold=0.04:ratio=6:attack=20:release=400[duck]",
+                  "[main][duck]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5,aresample=48000[a]"]
     else:
-        audio = "[0:a]loudnorm=I=-14:TP=-1.5,aresample=48000[a]"
+        graph.append(f"{speech}loudnorm=I=-14:TP=-1.5,aresample=48000[a]")
+    audio = ";".join(graph)
     media.ffmpeg(*args, "-filter_complex", f"[0:v]ass=text.ass[v];{audio}", "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}",
                  "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-c:a", "aac", "-b:a", "192k",
                  "-movflags", "+faststart", "final.mp4", cwd=work)

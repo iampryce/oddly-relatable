@@ -138,6 +138,27 @@ class OneSearch(StudioTest):
         self.assertEqual({r["key"]: r["status"] for r in found["providers"]}["dailymotion"], "not_asked")
 
 
+class MoreResults(StudioTest):
+    def test_asking_for_more_adds_further_results_and_keeps_what_was_there(self):
+        p = workflow.create_project(self.db, "more")
+        asked = []
+
+        def answer(http, query, limit):
+            asked.append(limit)
+            return [hit(i, f"Flood {i}", duration=20 + i) for i in range(min(limit, 25))]
+        with mock.patch.object(providers.ALL["wikimedia"], "search", side_effect=answer), \
+                mock.patch.object(providers.ALL["internet_archive"], "search", return_value=[]):
+            research.search_scenes(self.db, p, [{"description": "flood", "subject": ["flood"], "queries": ["flood water"]}])
+            first = [r["candidate_id"] for r in p.research["scene_plan"][0]["results"]]
+            added = research.more(self.db, p, scene=1)["added"]
+            now = [r["candidate_id"] for r in p.research["scene_plan"][0]["results"]]
+            self.assertEqual((len(first), added, now[:len(first)]), (12, 13, first))
+            self.assertEqual(asked, [12, 32])
+            research.more(self.db, p, scene=1)
+            with self.assertRaisesRegex(StudioError, "as many results"):
+                research.more(self.db, p, scene=1)
+
+
 class Duplicates(StudioTest):
     def test_another_size_of_the_same_video_is_one_clip(self):
         self.assertEqual(discovery.same_clip("Food Safety Officer (720p) (987616).webm", 60),
