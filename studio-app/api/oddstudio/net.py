@@ -84,31 +84,43 @@ def thumbnail(url: str, max_bytes: int = 3 << 20, http: httpx.Client | None = No
             http.close()
 
 
-def download(url: str, dst: Path, max_bytes: int, progress=lambda done, total: None, http: httpx.Client | None = None) -> None:
+def download(url: str, dst: Path, max_bytes: int, progress=lambda done, total: None, http: httpx.Client | None = None,
+             stalls: int = 8) -> None:
+    """A connection that stalls or drops is picked up where it stopped, when the source allows that."""
     own = http is None
     http = http or client(timeout=httpx.Timeout(60, read=120))
+    done = 0
     try:
-        for _ in range(5):            # redirects are followed by hand so that every hop is checked
+        for _ in range(5 + stalls):     # redirects are followed by hand so that every hop is checked
             if not allowed(url):
                 raise StudioError(f"refusing to download from {urlsplit(url).hostname}: not a supported media host")
-            with http.stream("GET", url, follow_redirects=False) as r:
-                if r.status_code in (301, 302, 303, 307, 308):
-                    url = urljoin(url, r.headers["location"])
-                    continue
-                if r.status_code >= 400:
-                    raise StudioError(f"download failed: HTTP {r.status_code} (access restrictions are respected, not bypassed)")
-                total = int(r.headers.get("content-length") or 0)
-                if total > max_bytes:
-                    raise StudioError(f"file is {total >> 20} MB; the limit is {max_bytes >> 20} MB")
-                done = 0
-                with open(dst, "wb") as f:
-                    for chunk in r.iter_bytes(1 << 20):
-                        done += len(chunk)
-                        if done > max_bytes:
-                            raise StudioError(f"file is larger than the {max_bytes >> 20} MB limit")
-                        f.write(chunk)
-                        progress(done, total)
-                return
+            try:
+                with http.stream("GET", url, follow_redirects=False,
+                                 headers={"Range": f"bytes={done}-"} if done else {}) as r:
+                    if r.status_code in (301, 302, 303, 307, 308):
+                        url = urljoin(url, r.headers["location"])
+                        continue
+                    if r.status_code >= 400:
+                        raise StudioError(f"download failed: HTTP {r.status_code} (access restrictions are respected, not bypassed)")
+                    if r.status_code != 206:       # the whole file from the start
+                        done = 0
+                    length = int(r.headers.get("content-length") or 0)
+                    total = done + length if length else 0
+                    if total > max_bytes:
+                        raise StudioError(f"file is {total >> 20} MB; the limit is {max_bytes >> 20} MB")
+                    with open(dst, "ab" if done else "wb") as f:
+                        for chunk in r.iter_bytes(1 << 16):
+                            done += len(chunk)
+                            if done > max_bytes:
+                                raise StudioError(f"file is larger than the {max_bytes >> 20} MB limit")
+                            f.write(chunk)
+                            progress(done, total)
+                    return
+            except httpx.TransportError as e:
+                if not stalls:
+                    raise StudioError(f"download kept stopping ({type(e).__name__}); try again later")
+                stalls -= 1
+                time.sleep(2)
         raise StudioError("too many redirects")
     finally:
         if own:

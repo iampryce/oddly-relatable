@@ -2,6 +2,8 @@
 import subprocess
 from unittest import mock
 
+import httpx
+
 from oddstudio import moments, net
 from oddstudio.errors import StudioError
 from oddstudio.media import probe
@@ -63,3 +65,23 @@ class Moments(StudioTest):
         self.assertEqual(job.status, "done", job.error)
         out = storage().get_to_file(self.db.query(Render).one().video_key, self.tmp / "out.mp4")
         self.assertGreaterEqual(probe(out)["duration"], 3.9)
+
+class Stalled(httpx.SyncByteStream):
+    def __iter__(self):
+        yield b"a" * (1 << 16)
+        raise httpx.ReadTimeout("stalled")
+
+
+class Downloads(StudioTest):
+    def test_a_stalled_download_is_picked_up_where_it_stopped(self):
+        asked = []
+
+        def reply(request):
+            asked.append(request.headers.get("range"))
+            if len(asked) == 1:
+                return httpx.Response(200, stream=Stalled())
+            return httpx.Response(206, content=b"b" * 10)
+        with mock.patch.object(net.time, "sleep"), httpx.Client(transport=httpx.MockTransport(reply)) as http:
+            net.download("https://archive.org/x.mp4", self.tmp / "x", 10 ** 6, http=http)
+        self.assertEqual(asked, [None, "bytes=65536-"])
+        self.assertEqual((self.tmp / "x").read_bytes(), b"a" * (1 << 16) + b"b" * 10)
