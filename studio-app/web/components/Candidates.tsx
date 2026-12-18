@@ -6,8 +6,11 @@ import {clock} from '@/lib/format';
 import Brand, {brandName} from './Brand';
 import {Badge, Empty, Problem, Thumb} from './ui';
 import Upload from './Upload';
+import {selectable} from '@/lib/picking';
 
-function Card({c, reload}: {c: any; reload: () => void}) {
+export type Picking = {ids: number[]; toggle: (id: number) => void};
+
+function Card({c, reload, picks}: {c: any; reload: () => void; picks?: Picking}) {
   const [open, setOpen] = useState(false);
   const [checked, setChecked] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -60,8 +63,11 @@ function Card({c, reload}: {c: any; reload: () => void}) {
             <button className="btn" disabled={grantedBy.trim().length < 2 || evidence.trim().length < 30 || !!action.busy}
               onClick={() => action.run('perm', () => api(`/candidates/${c.id}/permission`, {body: {granted_by: grantedBy, evidence}}))}>Record written permission</button>
           </div>}
-          {c.downloads && usable && !picking && <button className="btn btn-primary w-full" onClick={() => setPicking(true)}>Use this clip</button>}
-          {c.downloads && usable && picking && <>
+          {picks && selectable(c) && <button type="button" aria-pressed={picks.ids.includes(c.id)}
+            className={`btn w-full ${picks.ids.includes(c.id) ? 'btn-primary' : ''}`} onClick={() => picks.toggle(c.id)}>
+            {picks.ids.includes(c.id) ? '✓ Selected' : 'Select'}</button>}
+          {!picks && c.downloads && usable && !picking && <button className="btn btn-primary w-full" onClick={() => setPicking(true)}>Use this clip</button>}
+          {!picks && c.downloads && usable && picking && <>
             <label className="flex min-h-11 items-center gap-3 text-sm"><input type="checkbox" className="size-5 shrink-0" checked={checked} onChange={e => setChecked(e.target.checked)} />
               I checked the original page. {allowed ? 'The uploader seems to own this video.' : 'The creator has given me permission.'}</label>
             <button className="btn btn-primary w-full" disabled={!checked || !!action.busy}
@@ -80,13 +86,13 @@ function Card({c, reload}: {c: any; reload: () => void}) {
   );
 }
 
-export default function Candidates({items, reload}: {items: any[]; reload: () => void}) {
+export default function Candidates({items, reload, picks}: {items: any[]; reload: () => void; picks?: Picking}) {
   if (!items.length) return <Empty title="No candidates yet">Search above. If nothing fits, try other words, add a source in Settings, or import a creator&apos;s file.</Empty>;
   return (
     <>
       <p className="sub mb-3">Before using a clip, open its original page: licence labels are set by uploaders, and they do not cover the privacy of people shown.</p>
       {items.some(c => c.provider === 'coverr') && <p className="sub mb-3"><a className="link" href="https://coverr.co/?utm_source=barnaby_studio&utm_medium=referral" target="_blank" rel="noreferrer">Videos by Coverr</a></p>}
-      <div className="grid-cards items-start">{items.map(c => <Card key={c.id} c={c} reload={reload} />)}</div>
+      <div className="grid-cards items-start">{items.map(c => <Card key={c.id} c={c} reload={reload} picks={picks} />)}</div>
     </>
   );
 }

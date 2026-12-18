@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import {useParams, useRouter} from 'next/navigation';
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import {api} from '@/lib/api';
 import {useAction, useData, usePoll} from '@/lib/hooks';
 import {nextStep, ORIGINAL_STEP, STEP, when} from '@/lib/format';
@@ -9,6 +9,8 @@ import {ArrowRight, Check, ChevronDown} from 'lucide-react';
 import {Badge, Header, Jobs, Problem} from '@/components/ui';
 import Search from '@/components/Search';
 import Candidates from '@/components/Candidates';
+import SelectionBar from '@/components/SelectionBar';
+import {selectable, stillPicking} from '@/lib/picking';
 import Asset from '@/components/Asset';
 import Upload from '@/components/Upload';
 import Publish from '@/components/Publish';
@@ -16,6 +18,8 @@ import Publish from '@/components/Publish';
 function Step({n, title, done, current, children}: {n: number; title: string; done: boolean; current: number; children: React.ReactNode}) {
   const [open, setOpen] = useState<boolean | null>(null);
   const shown = open ?? n === current;   // only the step you are on is open, unless you choose otherwise
+  // A step that has been open stays open when the story moves on: what you were looking at does not vanish.
+  useEffect(() => { if (n === current) setOpen(o => o ?? true); }, [n, current]);
   return (
     <section id={`step-${n}`} className="mb-3">
       <button type="button" onClick={() => setOpen(!shown)} aria-expanded={shown}
@@ -61,6 +65,14 @@ export default function Story() {
   const [opened, setOpened] = useState<number[]>([]);      // scenes showing every result
   const [none, setNone] = useState<number | null>();         // where the sources had nothing further
   const action = useAction(reload);
+  const [ids, setIds] = useState<number[]>([]);          // ticked clips, remembered while you look elsewhere
+  useEffect(() => { try { setIds(JSON.parse(localStorage.getItem(`picked-${id}`) || '[]')); } catch { setIds([]); } }, [id]);
+  const keepIds = (change: (old: number[]) => number[]) => setIds(old => {
+    const next = change(old);
+    localStorage.setItem(`picked-${id}`, JSON.stringify(next));
+    return next;
+  });
+  const picks = {ids, toggle: (c: number) => keepIds(o => o.includes(c) ? o.filter(x => x !== c) : [...o, c])};
   usePoll(!!busyJobs, reload);    // live progress while a task runs
   if (!s) return <><Problem error={error} /><p className="sub">Loading…</p></>;
   const post = (name: string, path: string, body?: unknown) => action.run(name, () => api(`/stories/${id}${path}`, {method: 'POST', body}));
@@ -73,7 +85,8 @@ export default function Story() {
   const ordered = [...s.candidates].sort((a: any, b: any) => place(a) - place(b));
   const candidates = all ? ordered : ordered.slice(0, 6);
   const original = s.original;
-  const current = original
+  const current = stillPicking(s, footage.length) ? (original ? 2 : 1)
+    : original
     ? ORIGINAL_STEP[s.status] ?? (render || s.voiceover.current ? 4 : s.script_approved ? 3 : 1)
     : STEP[s.status] ?? (render ? 5 : s.voiceover.current ? 5 : s.script_approved ? 4 : scenes.length ? 3 : footage.length ? 2 : 1);
   const at = original ? {voice: 3, video: 4, youtube: 5} : {voice: 4, video: 5, youtube: 6};
@@ -102,7 +115,7 @@ export default function Story() {
         <div key={plan.scene} className="mb-6">
           <h3 className="h2">Scene {plan.scene}</h3>
           <p className="sub mb-3">{plan.description || plan.queries.join(', ')}</p>
-          {found.length ? <Candidates items={opened.includes(plan.scene) ? found : found.slice(0, 3)} reload={reload} /> : <p className="sub">Nothing was found for this scene.</p>}
+          {found.length ? <Candidates items={opened.includes(plan.scene) ? found : found.slice(0, 3)} reload={reload} picks={picks} /> : <p className="sub">Nothing was found for this scene.</p>}
           <div className="mt-3 flex flex-wrap gap-2">
             {found.length > 3 && <button type="button" className="btn" onClick={() => setOpened(opened.includes(plan.scene) ? opened.filter(n => n !== plan.scene) : [...opened, plan.scene])}>
               {opened.includes(plan.scene) ? 'Show top 3' : `Show all ${found.length}`}</button>}
@@ -145,7 +158,7 @@ export default function Story() {
         {original && <p className="sub mb-3">Find footage below or add your own picture or video for each scene, then choose it for that scene under <Link className="link" href={`/editor/${id}`}>Edit scenes</Link> (or ask Claude to). The studio does not generate pictures.</p>}
         {sceneSearch}
         {!s.scene_plan.length && s.candidates.length > 6 && <button className="btn mb-3" onClick={() => setAll(!all)}>{all ? 'Show top 6' : `Show all ${s.candidates.length}`}</button>}
-        {!s.scene_plan.length && !!s.candidates.length && <Candidates items={candidates} reload={reload} />}
+        {!s.scene_plan.length && !!s.candidates.length && <Candidates items={candidates} reload={reload} picks={picks} />}
         {!s.scene_plan.length && !!s.search.latest && <div className="mb-3">{findMore(null)}</div>}
         <div className="mb-3"><Upload projectId={Number(id)} onDone={reload} /></div>
         <div className="grid-cards">{footage.map((a: any) => <Asset key={a.id} a={a} reload={reload} projectId={Number(id)} />)}</div>
@@ -159,7 +172,7 @@ export default function Story() {
           {s.candidates.length > 6 && <button className="btn" onClick={() => setAll(!all)}>{all ? 'Show top 6' : `Show all ${s.candidates.length}`}</button>}
         </div>}
         {sceneSearch}
-        {!s.scene_plan.length && <Candidates items={candidates} reload={reload} />}
+        {!s.scene_plan.length && <Candidates items={candidates} reload={reload} picks={picks} />}
         {!s.scene_plan.length && !!s.search.latest && <div className="mt-3">{findMore(null)}</div>}
       </Step>
 
@@ -213,6 +226,8 @@ export default function Story() {
 
       <details className="card"><summary className="h2 min-h-11 cursor-pointer py-2 md:min-h-8 md:py-0.5">History</summary>
         <ul className="mt-3 space-y-1 text-sm">{s.events.map((e: any) => <li key={e.id}><span className="text-muted">{when(e.created_at)}</span> {e.message}</li>)}</ul></details>
+      <SelectionBar items={s.candidates.filter((c: any) => ids.includes(c.id) && selectable(c))} reload={reload}
+        remove={c => keepIds(o => c === undefined ? [] : o.filter(x => x !== c))} />
     </>
   );
 }
