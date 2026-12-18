@@ -19,7 +19,13 @@ class Coverr(Provider):
     cache_seconds = 6 * 3600      # previews stop working when their signed address expires
 
     def _get(self, http, url: str, **params) -> dict:
-        return get_json(http, url, params=params, headers={"x-api-key": secret(self.needs)})
+        try:
+            return get_json(http, url, params=params, headers={"x-api-key": secret(self.needs)})
+        except StudioError as e:
+            if "HTTP 403" in str(e):    # Coverr answers 403 "Exceeded query limit", not 429
+                raise StudioError("Coverr refused the search: its hourly limit is used up (demo keys: 50 an hour) "
+                                  "or the key is not accepted. Try again later.") from None
+            raise
 
     def _hit(self, v: dict) -> Hit | None:
         urls = v.get("urls") or {}

@@ -1,5 +1,6 @@
 """Footage discovery: queries say what is visible, unsafe results are refused, relevance beats licence, sources are
 asked politely and each scene is searched on its own. No network."""
+import io
 import logging
 import time
 from unittest import mock
@@ -61,6 +62,17 @@ class Words(StudioTest):
             self.assertEqual(discovery.unsafe(text), "", text)
 
 
+class Situations(StudioTest):
+    def test_the_button_searches_everyday_situations_in_plain_words(self):
+        plan = discovery.auto_plan("Friends gisting while sitting together", [], "comedy")[0]
+        self.assertEqual(plan["queries"][0], "friends talking")
+        quarrel = discovery.auto_plan("My wife and I quarrel about money", [], "comedy")[0]
+        self.assertEqual(quarrel["queries"][:2], ["angry", "couple talking"])
+        self.assertNotIn("queries", discovery.auto_plan("A man waits for a bus", [], "comedy")[0])
+        self.assertNotIn("queries", discovery.auto_plan("Farmers argue over the flood", [], "documentary")[0])
+        self.assertNotIn("queries", discovery.auto_plan("Firefighters at work", [], "comedy")[0])
+
+
 class Duplicates(StudioTest):
     def test_another_size_of_the_same_video_is_one_clip(self):
         self.assertEqual(discovery.same_clip("Food Safety Officer (720p) (987616).webm", 60),
@@ -80,6 +92,33 @@ class Sources(StudioTest):
                 providers.ALL["pixabay"].search(http, "people", 3)
         self.assertNotIn("very-secret-key", " ".join(logs.output))
 
+    def test_no_key_reaches_logs_or_errors_at_any_level_or_on_any_failure(self):
+        """Pixabay and YouTube take the key in the address. Every such call, succeeding or failing, at DEBUG."""
+        key = "very-secret-key"
+        outcomes = [lambda r: httpx.Response(200, json={"hits": [], "items": []}), lambda r: httpx.Response(400, text="bad"),
+                    lambda r: httpx.Response(429, headers={"retry-after": "0"}), lambda r: httpx.Response(500),
+                    lambda r: httpx.Response(200, text="not json"),
+                    lambda r: (_ for _ in ()).throw(httpx.ConnectError(f"cannot reach {r.url}", request=r))]
+        calls = [("pixabay", lambda h: providers.ALL["pixabay"].search(h, "people", 3)),
+                 ("youtube", lambda h: providers.ALL["youtube"].search(h, "people", 3))]
+        stream = io.StringIO()
+        handler, root = logging.StreamHandler(stream), logging.getLogger()
+        root.addHandler(handler)
+        self.addCleanup(root.removeHandler, handler)
+        self.addCleanup(root.setLevel, root.level)
+        root.setLevel(logging.DEBUG)
+        with mock.patch.dict("os.environ", {"PIXABAY_API_KEY": key, "YOUTUBE_API_KEY": key}), mock.patch("time.sleep"):
+            secrets_store._cache = None
+            for reply in outcomes:
+                for name, call in calls:
+                    with httpx.Client(transport=httpx.MockTransport(reply)) as http:
+                        try:
+                            call(http)
+                        except Exception:
+                            logging.getLogger("oddstudio").exception("%s failed", name)
+        self.assertIn("failed", stream.getvalue())
+        self.assertNotIn(key, stream.getvalue())
+
     def test_saved_answers_survive_a_restart_and_the_hourly_limit_holds(self):
         coverr = providers.ALL["coverr"]
         search_cache.put(coverr, "a couple", 5, [hit(1, "Couple", provider="coverr")])
@@ -90,6 +129,11 @@ class Sources(StudioTest):
                     pass
             with self.assertRaises(StudioError), search_cache.turn(coverr):
                 pass
+
+    def test_coverr_says_when_its_hourly_limit_is_used_up(self):
+        reply = lambda r: httpx.Response(403, json={"message": "Exceeded query limit"})
+        with httpx.Client(transport=httpx.MockTransport(reply)) as http, self.assertRaisesRegex(StudioError, "hourly limit"):
+            providers.ALL["coverr"].search(http, "people", 3)
 
     def test_coverr_leaves_out_ai_and_premium_clips_and_asks_for_its_credit(self):
         seen = []

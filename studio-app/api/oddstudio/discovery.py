@@ -160,9 +160,31 @@ def shown(candidate) -> bool:
     return not unsafe(candidate.title, candidate.description, candidate.creator, candidate.external_id)
 
 
+# Everyday situations a description names in words no footage title uses. Stock sources need every word of a search to
+# match, so these give plain searches. Only for acted or illustrative footage, never for documentaries.
+SITUATIONS = (
+    (re.compile(r"\b(gist\w*|gossip\w*|chit[- ]?chat\w*)\b", re.I),
+     ["friends"], ["gossiping", "talking", "chatting"], ["friends talking", "gossiping", "friends"]),
+    (re.compile(r"\b(argu\w*|quarrel\w*|fight(ing|s)?|shout(ing|s)?|yell\w*)\b", re.I),
+     ["angry", "argument"], ["arguing", "fighting", "shouting"], ["angry", "people arguing", "upset woman"]),
+    (re.compile(r"\b(relationship\w*|couples?|girlfriend|boyfriend|husband|wife|marriage|dating|break[- ]?up)\b", re.I),
+     ["couple"], ["talking"], ["couple talking", "couple"]),
+)
+
+
+def situation(text: str) -> dict:
+    """Subject, action and searches for the everyday situations in a description (empty when there are none)."""
+    found = [s for s in SITUATIONS if s[0].search(text or "")]
+    if not found:
+        return {}
+    turns = [q for i in range(3) for _, _, _, queries in found for q in queries[i:i + 1]]     # each gets a say
+    return {"subject": [w for _, subject, _, _ in found for w in subject][:5],
+            "action": [w for _, _, action, _ in found for w in action][:4], "queries": list(dict.fromkeys(turns))[:3]}
+
+
 def auto_plan(prompt: str, script_scenes: list[dict], content_format: str) -> list[dict]:
     """A plain plan when nobody wrote one: the script's scenes, or else the idea itself."""
     texts = [s.get("visual") or s.get("narration") or "" for s in script_scenes]
     texts = [t for t in texts if keywords(t)][:10] or [prompt]
     category = "documentary" if content_format == "documentary" else "broll"
-    return [{"description": t, "category": category} for t in texts]
+    return [{"description": t, "category": category, **(situation(t) if category == "broll" else {})} for t in texts]
