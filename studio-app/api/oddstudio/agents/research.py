@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 
 from sqlalchemy.orm import Session
 
 from .. import discovery, providers, rights
+from .. import search_cache
 from ..errors import StudioError
 from ..models import Candidate, Event, Project, ResearchSession
 from ..net import client
@@ -15,30 +15,18 @@ from ..net import client
 keywords = discovery.keywords
 queries_for = discovery.fallback_queries
 _locks: dict[str, threading.Lock] = {}
-_last: dict[str, float] = {}
-_cache: dict[tuple, tuple[float, list]] = {}
-CACHE_SECONDS = 24 * 3600      # Pixabay requires results to be cached for a day; it also spares every source
-CACHE_SIZE = 500
 
 
 def ask(http, provider, query: str, limit: int) -> list:
-    """One source, one question: cached, one request at a time per source, with a pause between them."""
-    key = (provider.key, query.lower(), limit)
-    with _locks.setdefault(provider.key, threading.Lock()):
-        hit = _cache.get(key)
-        if hit and time.time() - hit[0] < CACHE_SECONDS:
-            return hit[1]
-        wait = provider.min_interval - (time.time() - _last.get(provider.key, 0))
-        if wait > 0:
-            time.sleep(wait)
-        try:
-            found = provider.search(http, query, limit)
-        finally:
-            _last[provider.key] = time.time()
-        if len(_cache) >= CACHE_SIZE:
-            _cache.pop(min(_cache, key=lambda k: _cache[k][0]))
-        _cache[key] = (time.time(), found)
-        return found
+    """One source, one question: cached for a day, one request at a time per source, with a pause between them."""
+    found = search_cache.get(provider, query, limit)
+    if found is None:
+        with _locks.setdefault(provider.key, threading.Lock()), search_cache.turn(provider):
+            found = search_cache.get(provider, query, limit)      # someone may have just asked the same thing
+            if found is None:
+                found = provider.search(http, query, limit)
+                search_cache.put(provider, query, limit, found)
+    return found
 
 
 def gather(chosen: list, queries: list[str], per_query: int) -> tuple[list, dict]:

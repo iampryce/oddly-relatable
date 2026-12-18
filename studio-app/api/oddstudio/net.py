@@ -1,6 +1,7 @@
 """Downloads, limited to the media hosts of the providers we integrate (no arbitrary URLs, no SSRF)."""
 from __future__ import annotations
 
+import logging
 import time
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
@@ -10,7 +11,12 @@ import httpx
 from .errors import StudioError
 
 USER_AGENT = "RealFootageStudio/1.0 (media research tool)"
-MEDIA_HOSTS = ("upload.wikimedia.org", "archive.org", "videos.pexels.com", "cdn.pixabay.com")
+MEDIA_HOSTS = ("upload.wikimedia.org", "archive.org", "videos.pexels.com", "cdn.pixabay.com", "storage.coverr.co")
+
+
+# httpx logs every address it calls, and some sources take the key in the address: keep those lines out of the logs.
+for _name in ("httpx", "httpcore"):
+    logging.getLogger(_name).setLevel(logging.WARNING)
 
 
 def client(**kw) -> httpx.Client:
@@ -41,7 +47,7 @@ def get_json(http: httpx.Client, url: str, **kw) -> dict:
 
 
 THUMB_HOSTS = ("upload.wikimedia.org", "thumb.wikimedia.org", "commons.wikimedia.org", "archive.org", "images.pexels.com",
-               "cdn.pixabay.com", "i.ytimg.com")
+               "cdn.pixabay.com", "storage.coverr.co", "i.ytimg.com")
 
 
 def allowed(url: str, hosts: tuple = MEDIA_HOSTS) -> bool:

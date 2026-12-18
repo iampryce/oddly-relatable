@@ -19,8 +19,8 @@ INSTRUCTION = re.compile(r"(free to (re)?use|real footage only|before (any )?dow
                          r"\b\d+[ -]?(second|sec|s)\b|\b(9:16|16:9|1:1)\b|\bchannel\b)", re.I)
 
 CATEGORIES = ("stock", "broll", "documentary", "educational", "historical", "archival")
-ROUTES = {"stock": ("pexels", "pixabay"), "broll": ("pexels", "pixabay"), "documentary": ("wikimedia",),
-          "educational": ("wikimedia", "pexels", "pixabay"), "historical": ("internet_archive", "wikimedia"),
+ROUTES = {"stock": ("pexels", "pixabay", "coverr"), "broll": ("pexels", "pixabay", "coverr"), "documentary": ("wikimedia",),
+          "educational": ("wikimedia", "pexels", "pixabay", "coverr"), "historical": ("internet_archive", "wikimedia"),
           "archival": ("internet_archive", "wikimedia")}
 FALLBACK = ("wikimedia",)       # asked when none of a category's own sources is set up
 

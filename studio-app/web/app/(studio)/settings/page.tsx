@@ -7,7 +7,8 @@ import {Badge, Header, Problem} from '@/components/ui';
 import Brand from '@/components/Brand';
 
 const KEYS = [['elevenlabs_api_key', 'ElevenLabs', 'Premium voices. Paid.'],
-  ['pexels_api_key', 'Pexels', 'Stock footage. Free key.'], ['pixabay_api_key', 'Pixabay', 'Stock footage. Free key.'],
+  ['pexels_api_key', 'Pexels', 'Stock footage. Pexels has paused new keys.'], ['pixabay_api_key', 'Pixabay', 'Stock footage. Free key.'],
+  ['coverr_api_key', 'Coverr', 'Stock footage. Free key, 50 searches an hour.'],
   ['youtube_api_key', 'YouTube search', 'Discovery only. Free quota.'], ['youtube_client_id', 'YouTube upload: client ID', ''],
   ['youtube_client_secret', 'YouTube upload: client secret', ''], ['youtube_refresh_token', 'YouTube upload: refresh token', '']];
 

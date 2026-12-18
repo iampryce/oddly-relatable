@@ -7,7 +7,7 @@
                                                                                │
                            mcp, api ──► PostgreSQL (state) ◄── worker ──► FFmpeg, Piper, Whisper
                                     └─► Redis (job queue) ──┘
-                           providers: Wikimedia, Internet Archive, Pexels, Pixabay, YouTube (search only)
+                           providers: Wikimedia, Internet Archive, Pexels, Pixabay, Coverr, YouTube (search only)
 
 The studio calls no language model. No Anthropic API key exists anywhere in it. Claude does the judging and writing;
 the server does search, rights checks, downloads, measurement, voice, rendering and upload.
@@ -75,9 +75,9 @@ version from the script's visual descriptions, or from the idea.
 
 | Category | Sources, when set up |
 |---|---|
-| stock, broll | Pexels, Pixabay |
+| stock, broll | Pexels, Pixabay, Coverr |
 | documentary | Wikimedia Commons |
-| educational | Wikimedia Commons, Pexels, Pixabay |
+| educational | Wikimedia Commons, Pexels, Pixabay, Coverr |
 | historical, archival | Internet Archive, Wikimedia Commons |
 
 If none of a category's sources is set up, Wikimedia Commons is used and the missing ones are named in the answer.
@@ -92,10 +92,13 @@ Stock footage is marked illustrative: never present it as evidence of a real eve
 - **Safety:** sexually explicit and extremist material is refused by its published text (title, description, creator,
   tags), for every source. Pixabay is also asked for safe results. Pictures are not classified automatically.
 - **Politeness:** one request at a time per source, with a pause; a source that fails is left alone for that search.
-  Answers are cached for 24 hours in memory, so a restart empties the cache.
+  Answers are cached for up to 24 hours (Coverr 6) on the shared work volume, so restarts keep them, and the
+  dashboard, worker and connector share one pace per source. Addresses called are not logged, as some carry keys.
 
-**Keys:** paste them in the dashboard (Settings, Connections) or set `PEXELS_API_KEY` and `PIXABAY_API_KEY`. Pexels
-allows 200 requests an hour and asks for credit; Pixabay allows 100 a minute and requires caching.
+**Keys:** paste them in the dashboard (Settings, Connections) or set `PIXABAY_API_KEY`, `COVERR_API_KEY` or
+`PEXELS_API_KEY` in `.env`. Pexels has paused new keys. Pixabay allows 100 searches a minute. Coverr's free plan allows
+50 an hour and asks for a "Videos by Coverr" link (shown with its results, and kept in a video's credits). Coverr's
+AI-made and premium clips are left out. No source is required.
 
 ## What Claude cannot do
 
@@ -150,7 +153,7 @@ Required (server `.env`): `POSTGRES_PASSWORD`, `SESSION_SECRET`, `OWNER_EMAIL`, 
 (`python -m oddstudio.auth hash`), `PUBLIC_HOST`.
 Optional: `PUBLIC_PORT` (443), `MCP_PUBLIC_URL`, `PUBLIC_URL`, `COOKIE_SECURE`, `AUTH_DISABLED`,
 `MAX_UPLOAD_MB`, `STORAGE_BACKEND`, `S3_BUCKET`, `S3_PREFIX`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`,
-`AWS_SECRET_ACCESS_KEY`, `ELEVENLABS_API_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`, `YOUTUBE_API_KEY`,
+`AWS_SECRET_ACCESS_KEY`, `ELEVENLABS_API_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`, `COVERR_API_KEY`, `YOUTUBE_API_KEY`,
 `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REFRESH_TOKEN`.
 
 ## Deployment

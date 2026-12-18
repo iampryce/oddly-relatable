@@ -249,7 +249,7 @@ def _orientation(width, height) -> str:
 def candidate_view(c: Candidate, full: bool = False) -> dict:
     r = c.rights or {}
     downloads = providers.ALL[c.provider].downloads
-    out = {"candidate_id": c.id, "illustrative_only": c.provider in ("pexels", "pixabay"), "title": c.title, "description": c.description[:2000 if full else 240],
+    out = {"candidate_id": c.id, "illustrative_only": c.provider in ("pexels", "pixabay", "coverr"), "title": c.title, "description": c.description[:2000 if full else 240],
            "source": providers.ALL[c.provider].name, "original_url": c.source_url, "thumbnail_url": c.thumbnail_url,
            "creator": c.creator or "not stated", "duration": c.duration, "width": c.width, "height": c.height,
            "orientation": _orientation(c.width, c.height), "licence": c.license_name or "not stated",
@@ -367,7 +367,7 @@ def register(server: MCPServer) -> None:
                        licence: Literal["any", "reusable"] = "any", page: Page = 1, page_size: Count = 10):
         """Search the footage sources with a plain-language query. Results are kept on a story (one is created when
         story_id is omitted). Filtering by upload date is not supported by these sources. Sources: wikimedia,
-        internet_archive, pexels, pixabay, youtube (youtube is discovery only: no downloading)."""
+        internet_archive, pexels, pixabay, coverr, youtube (youtube is discovery only: no downloading)."""
         p = _story(db, story_id) if story_id else workflow.create_project(db, query[:80], query)
         words = research.keywords(query)
         queries = list(dict.fromkeys([" ".join(words[:5]) or query[:200]] + research.queries_for(query)))[:4]

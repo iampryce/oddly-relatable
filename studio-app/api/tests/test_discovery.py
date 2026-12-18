@@ -1,11 +1,12 @@
 """Footage discovery: queries say what is visible, unsafe results are refused, relevance beats licence, sources are
 asked politely and each scene is searched on its own. No network."""
+import logging
 import time
 from unittest import mock
 
 import httpx
 
-from oddstudio import discovery, mcp_server, net, providers, workflow
+from oddstudio import discovery, mcp_server, net, providers, rights, search_cache, secrets_store, workflow
 from oddstudio.agents import research
 from oddstudio.errors import StudioError
 from oddstudio.models import Candidate
@@ -67,10 +68,53 @@ class Duplicates(StudioTest):
         self.assertNotEqual(discovery.same_clip("Flood 1953", 60), discovery.same_clip("Flood 1954", 60))
 
 
+class Sources(StudioTest):
+    def test_keys_never_reach_the_logs(self):
+        def reply(request):
+            return httpx.Response(200, json={"hits": []})
+        with mock.patch.dict("os.environ", {"PIXABAY_API_KEY": "very-secret-key"}), self.assertLogs(level="INFO") as logs:
+            logging.getLogger().setLevel(logging.INFO)
+            logging.getLogger("test").info("start")
+            with httpx.Client(transport=httpx.MockTransport(reply)) as http:
+                secrets_store._cache = None
+                providers.ALL["pixabay"].search(http, "people", 3)
+        self.assertNotIn("very-secret-key", " ".join(logs.output))
+
+    def test_saved_answers_survive_a_restart_and_the_hourly_limit_holds(self):
+        coverr = providers.ALL["coverr"]
+        search_cache.put(coverr, "a couple", 5, [hit(1, "Couple", provider="coverr")])
+        self.assertEqual(search_cache.get(coverr, "A Couple", 5)[0].title, "Couple")
+        with mock.patch.object(coverr, "per_hour", 2), mock.patch.object(coverr, "min_interval", 0):
+            for _ in range(2):
+                with search_cache.turn(coverr):
+                    pass
+            with self.assertRaises(StudioError), search_cache.turn(coverr):
+                pass
+
+    def test_coverr_leaves_out_ai_and_premium_clips_and_asks_for_its_credit(self):
+        seen = []
+        item = lambda n, **kw: {"id": n, "title": f"Clip {n}", "duration": 8, "max_width": 1920, "max_height": 1080,
+                                "thumbnail": f"https://storage.coverr.co/t/{n}",
+                                "urls": {"mp4": f"https://storage.coverr.co/videos/{n}?token=t"}, **kw}
+
+        def reply(request):
+            seen.append(request)
+            return httpx.Response(200, json={"hits": [item("a"), item("b", is_ai_generated=True), item("c", is_premium=True)]})
+        with mock.patch.dict("os.environ", {"COVERR_API_KEY": "k-123"}), \
+                httpx.Client(transport=httpx.MockTransport(reply)) as http:
+            secrets_store._cache = None
+            found = providers.ALL["coverr"].search(http, "couple", 5)
+        self.assertEqual([h.external_id for h in found], ["a"])
+        self.assertEqual(seen[0].headers["x-api-key"], "k-123")
+        self.assertNotIn("k-123", str(seen[0].url))
+        assessed = rights.assess("coverr", found[0].license_name)
+        self.assertEqual((assessed["status"], assessed["attribution_required"]), ("allowed", True))
+        self.assertEqual(rights.credit_line("Clip", "Coverr", "Coverr License", ""), "Videos by Coverr (coverr.co)")
+
+
 class Search(StudioTest):
     def setUp(self):
         super().setUp()
-        research._cache.clear()
         for p in providers.ALL.values():
             patcher = mock.patch.object(p, "min_interval", 0)
             patcher.start()
@@ -99,7 +143,7 @@ class Search(StudioTest):
         with mock.patch.object(wikimedia, "search", side_effect=slow):
             research.gather([wikimedia], ["one two", "three four", "five six"], 5)
             research.gather([wikimedia], ["one two"], 5)
-        self.assertEqual((max(peak), len(calls)), (1, 3))
+        self.assertEqual((max(peak), len(calls)), (1, 3))       # the second time came from the saved answer
 
     def test_a_source_that_refuses_is_not_hammered(self):
         wikimedia = providers.ALL["wikimedia"]
@@ -122,7 +166,7 @@ class Search(StudioTest):
             found = research.search_scenes(self.db, p, [
                 {"description": "typing", "subject": ["laptop"], "category": "broll", "queries": ["typing laptop"]},
                 {"description": "factory", "subject": ["factory"], "category": "historical", "queries": ["factory workers"]}])
-        self.assertEqual(found["unavailable_sources"], ["pexels", "pixabay"])
+        self.assertEqual(found["unavailable_sources"], ["coverr", "pexels", "pixabay"])
         self.assertEqual(found["scenes"][0]["sources"], ["wikimedia"])                  # no stock key: the fallback
         self.assertEqual(found["scenes"][1]["sources"], ["internet_archive", "wikimedia"])
         self.assertEqual(seen[0], ("wikimedia", "typing laptop"))
@@ -132,9 +176,8 @@ class Search(StudioTest):
         self.assertEqual(len(api.get(f"/api/stories/{p.id}").json()["scene_plan"]), 2)
 
     def test_stock_sources_are_used_once_their_keys_are_set(self):
-        self.assertEqual(discovery.route("broll", {"pexels", "pixabay", "wikimedia"}), (["pexels", "pixabay"], []))
+        self.assertEqual(discovery.route("broll", {"pexels", "pixabay", "coverr", "wikimedia"}), (["pexels", "pixabay", "coverr"], []))
         with mock.patch.dict("os.environ", {"PIXABAY_API_KEY": "k"}):
-            from oddstudio import secrets_store
             secrets_store._cache = None
             self.assertTrue(providers.ALL["pixabay"].configured())
 

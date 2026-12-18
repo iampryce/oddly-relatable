@@ -4,7 +4,7 @@ const API_URL = process.env.API_URL || 'http://127.0.0.1:8000';
 
 // Search previews and thumbnails come straight from the footage sources.
 const SOURCES = ['https://upload.wikimedia.org', 'https://thumb.wikimedia.org', 'https://archive.org', 'https://*.archive.org', 'https://images.pexels.com',
-  'https://videos.pexels.com', 'https://cdn.pixabay.com', 'https://i.ytimg.com'].join(' ');
+  'https://videos.pexels.com', 'https://cdn.pixabay.com', 'https://storage.coverr.co', 'https://i.ytimg.com'].join(' ');
 
 /** @type {import('next').NextConfig} */
 export default {

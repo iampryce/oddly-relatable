@@ -1,0 +1,47 @@
+"""Coverr stock video (free key: 50 searches an hour). AI-made and premium (watermarked) clips are left out.
+
+The key goes in a header, never in the address. Download addresses are signed and expire after about a day, so they
+are fetched again when a clip is approved. https://api.coverr.co/docs/
+"""
+from ..errors import StudioError
+from ..net import get_json
+from ..secrets_store import secret
+from .base import Hit, Provider
+from .stock import STAGED
+
+API = "https://api.coverr.co/videos"
+LICENCE = "Coverr License"
+
+
+class Coverr(Provider):
+    key, name, needs, note = "coverr", "Coverr", "coverr_api_key", STAGED
+    per_hour = 50
+    cache_seconds = 6 * 3600      # previews stop working when their signed address expires
+
+    def _get(self, http, url: str, **params) -> dict:
+        return get_json(http, url, params=params, headers={"x-api-key": secret(self.needs)})
+
+    def _hit(self, v: dict) -> Hit | None:
+        urls = v.get("urls") or {}
+        file = urls.get("mp4_download") or urls.get("mp4")
+        if not file or v.get("is_ai_generated") or v.get("is_premium"):
+            return None
+        tags = v.get("tags") or []
+        return Hit(provider=self.key, external_id=str(v["id"]), title=v.get("title") or f"Coverr {v['id']}",
+                   description=v.get("description") or "", tags=" ".join(map(str, tags)), creator="Coverr",
+                   source_url=f"https://coverr.co/videos/{v.get('slug') or v['id']}", download_url=file,
+                   preview_url=urls.get("mp4_preview") or file, thumbnail_url=v.get("thumbnail") or v.get("poster", ""),
+                   duration=v.get("duration"), width=v.get("max_width"), height=v.get("max_height"),
+                   license_name=LICENCE, license_url="https://coverr.co/license")
+
+    def search(self, http, query, limit):
+        data = self._get(http, API, query=query, page_size=limit, urls="true",
+                         filter="is_ai_generated:false,is_premium:false")
+        return [h for v in data.get("hits", []) if (h := self._hit(v))]
+
+    def resolve(self, http, hit):
+        fresh = self._hit(self._get(http, f"{API}/{hit.external_id}"))
+        if fresh is None:
+            raise StudioError("Coverr no longer offers this clip for download")
+        hit.download_url, hit.preview_url = fresh.download_url, fresh.preview_url
+        return hit

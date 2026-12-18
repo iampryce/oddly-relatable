@@ -48,6 +48,8 @@ class Provider:
     name = ""
     needs = ""           # credential name when one is required
     min_interval = 1.0   # seconds between two requests to this source
+    per_hour = 0         # searches allowed in an hour (0: no hourly limit)
+    cache_seconds = 24 * 3600
     downloads = True     # False: discovery only; the file must come from the creator
     note = ""
 

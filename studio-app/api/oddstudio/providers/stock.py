@@ -35,7 +35,7 @@ class Pixabay(Provider):
     def search(self, http, query, limit):
         data = get_json(http, "https://pixabay.com/api/videos/",
                         params={"key": secret(self.needs), "q": query[:100], "per_page": max(3, limit),
-                                "safesearch": "true"})
+                                "safesearch": "true", "video_type": "film"})
         hits = []
         for v in data.get("hits", [])[:limit]:
             f = v.get("videos", {}).get("medium") or v.get("videos", {}).get("small")
