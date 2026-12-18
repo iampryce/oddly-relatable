@@ -40,10 +40,14 @@ def job_json(j: Job, titles: dict | None = None) -> dict:
 
 
 def candidate_json(c: Candidate) -> dict:
+    p = providers.ALL.get(c.provider)
+    downloads = bool(p) and rights.downloadable(p.downloads, c.license_name)
+    permitted = bool((c.permission or {}).get("confirmed_by"))
+    gate = rights.acquisition(p.name if p else c.provider, bool(p) and p.downloads, c.rights, c.license_name, permitted)
     return {**row(c, "id", "project_id", "provider", "title", "description", "creator", "source_url", "thumbnail_url",
                   "preview_url", "duration", "width", "height", "license_name", "license_url", "rights", "score", "reason", "status",
                   "permission"),
-            "downloads": providers.ALL[c.provider].downloads if c.provider in providers.ALL else False}
+            "downloads": downloads, "acquisition": gate}
 
 
 def asset_json(db: Session, a: Asset) -> dict:

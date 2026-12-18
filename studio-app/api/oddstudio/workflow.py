@@ -187,15 +187,12 @@ def approve_candidate(db: Session, candidate_id: int, user: str, *, checked_sour
         raise StudioError("candidate not found")
     from .providers import ALL
     provider = ALL[c.provider]
-    if not provider.downloads:
-        raise StudioError(f"{provider.name} does not allow downloading. Ask the creator for the file, then import it with "
-                          "their permission.")
+    permission = c.permission if (c.permission or {}).get("confirmed_by") else {}
+    gate = rights.acquisition(provider.name, provider.downloads, c.rights, c.license_name, bool(permission))
+    if gate["blocked"]:
+        raise StudioError(f"Cannot be acquired. {gate['why']} {gate['to_resolve']}")
     if not checked_source:
         raise StudioError("open the source page and check the licence first")
-    permission = c.permission if (c.permission or {}).get("confirmed_by") else {}
-    if c.rights["status"] != "allowed" and not permission:
-        raise StudioError("this licence does not allow the use. It needs the creator's written permission, recorded "
-                          "(register_permission) and confirmed by you in the dashboard")
     c.status = "approved"
     log(db, c.project_id, f"{user} approved footage: {c.title}")
     db.commit()

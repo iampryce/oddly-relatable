@@ -20,8 +20,7 @@ class InternetArchive(Provider):
             return []
         data = get_json(http, "https://archive.org/advancedsearch.php", params={
             "q": f"(title:({words}) OR subject:({words}) OR description:({words})) AND mediatype:movies "
-                 f"AND collection:({' OR '.join(COLLECTIONS)}) AND (licenseurl:*publicdomain* OR licenseurl:*licenses\\/by\\/* "
-                 "OR licenseurl:*licenses\\/by-sa\\/*)",
+                 f"AND collection:({' OR '.join(COLLECTIONS)})",
             "fl[]": ["identifier", "title", "description", "creator", "licenseurl", "subject", "collection"], "rows": limit, "output": "json"})
         hits = []
         for d in data.get("response", {}).get("docs", []):

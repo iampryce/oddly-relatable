@@ -1,4 +1,4 @@
-"""Story research and footage discovery: search every configured provider, assess rights, rank."""
+"""Story research and footage discovery: search every configured provider, rank by what is visible, record the rights."""
 from __future__ import annotations
 
 import threading
@@ -73,7 +73,7 @@ def keep(db: Session, project: Project, hits: list, need: dict) -> tuple[dict[in
         c = by_id.get((h.provider, h.external_id)) or by_url.get(h.download_url) or by_clip.get(clip)
         verdict = c.rights if c else rights.assess(h.provider, h.license_name, h.license_url, h.creator, h.title)
         value, why = discovery.rank(need, title=h.title, description=h.description, tags=h.tags, creator=h.creator,
-                                    provider=h.provider, rights_status=verdict["status"], duration=h.duration,
+                                    provider=h.provider, duration=h.duration,
                                     width=h.width, height=h.height)
         if c is None:
             c = Candidate(project_id=project.id, provider=h.provider, external_id=h.external_id[:300], title=h.title[:500],
@@ -127,10 +127,11 @@ def search(db: Session, project: Project, queries: list[str], only: list[str] | 
 
 
 def search_scenes(db: Session, project: Project, scenes: list[dict], per_scene: int = 10, initiated_by: str = "dashboard") -> dict:
-    """Each scene of a plan is searched on its own, in the sources that suit it, and ranked against what it needs."""
+    """Each scene of a plan is searched on its own, in every configured source, and ranked against what it needs.
+    Every result is kept, best first; per_scene is only how many are shown at once."""
     if not 1 <= len(scenes) <= 10:
         raise StudioError("a scene plan has 1 to 10 scenes")
-    configured = {k for k, p in providers.ALL.items() if p.configured() and p.downloads}
+    configured = {k for k, p in providers.ALL.items() if p.configured()}
     plan, unavailable, errors, removed_total = [], set(), {}, 0
     for i, scene in enumerate(scenes, 1):
         need = {k: scene.get(k) for k in ("subject", "action", "setting")}
@@ -148,7 +149,7 @@ def search_scenes(db: Session, project: Project, scenes: list[dict], per_scene: 
         if not any(need[k] for k in ("subject", "action", "setting")):
             need.update({k: v for k, v in discovery.need_from_words(discovery.keywords(description or " ".join(queries))).items()
                          if k in ("subject", "action", "setting")})
-        use, missing = discovery.route(category, configured)
+        use, missing = discovery.route(category, configured, providers.ALL)
         unavailable.update(missing)
         # a source that refused earlier in this plan is left alone for the rest of it
         hits, failed = gather([providers.ALL[k] for k in use if k not in errors], queries, 12)
@@ -157,6 +158,7 @@ def search_scenes(db: Session, project: Project, scenes: list[dict], per_scene: 
         removed_total += removed
         best = sorted(ranked.items(), key=lambda kv: (-kv[1][0], kv[0]))
         plan.append({"scene": i, "description": description, **need, "queries": queries, "sources": use,
+                     "shown": per_scene,
                      "results": [{"candidate_id": cid, "score": v, "why": why} for cid, (v, why) in diverse(db, best, per_scene)]})
         db.add(ResearchSession(project_id=project.id, queries=queries, providers=use, errors=failed, added=added,
                                initiated_by=initiated_by))
@@ -170,11 +172,11 @@ def search_scenes(db: Session, project: Project, scenes: list[dict], per_scene: 
 
 
 def diverse(db: Session, ranked: list, limit: int) -> list:
-    """The best results, without letting one creator or one source fill the list when others have something close."""
+    """All the results, without letting one creator or one source fill the first places when others have something close."""
     out, held, by_creator = [], [], {}
     for cid, value in ranked:
         c = db.get(Candidate, cid)
         who = (c.provider, c.creator or str(cid))
         by_creator[who] = by_creator.get(who, 0) + 1
         (held if by_creator[who] > 3 else out).append((cid, value))
-    return (out + held)[:limit]
+    return out[:limit] + sorted(out[limit:] + held, key=lambda kv: (-kv[1][0], kv[0]))

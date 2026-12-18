@@ -24,7 +24,7 @@ class YouTube(Provider):
     def search(self, http, query, limit):
         key = secret(self.needs)
         found = get_json(http, API + "search", params={"key": key, "part": "snippet", "type": "video", "q": query,
-                                                       "maxResults": limit, "videoLicense": "creativeCommon",
+                                                       "maxResults": limit,
                                                        "safeSearch": "strict"})
         ids = [i["id"]["videoId"] for i in found.get("items", [])]
         if not ids:

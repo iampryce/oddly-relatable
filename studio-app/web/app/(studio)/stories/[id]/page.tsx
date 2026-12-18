@@ -58,6 +58,7 @@ export default function Story() {
   const {data: s, error, reload} = useData<any>(`/stories/${id}`);
   const busyJobs = s?.jobs.some((j: any) => j.status === 'queued' || j.status === 'running');
   const [all, setAll] = useState(false);
+  const [opened, setOpened] = useState<number[]>([]);      // scenes showing every result
   const action = useAction(reload);
   usePoll(!!busyJobs, reload);    // live progress while a task runs
   if (!s) return <><Problem error={error} /><p className="sub">Loading…</p></>;
@@ -81,7 +82,9 @@ export default function Story() {
         <div key={plan.scene} className="mb-6">
           <h3 className="h2">Scene {plan.scene}</h3>
           <p className="sub mb-3">{plan.description || plan.queries.join(', ')}</p>
-          {found.length ? <Candidates items={found.slice(0, all ? 20 : 3)} reload={reload} /> : <p className="sub">Nothing suitable found for this scene.</p>}
+          {found.length ? <Candidates items={opened.includes(plan.scene) ? found : found.slice(0, 3)} reload={reload} /> : <p className="sub">Nothing was found for this scene.</p>}
+          {found.length > 3 && <button type="button" className="btn mt-3" onClick={() => setOpened(opened.includes(plan.scene) ? opened.filter(n => n !== plan.scene) : [...opened, plan.scene])}>
+            {opened.includes(plan.scene) ? 'Show top 3' : `Show all ${found.length}`}</button>}
         </div>
       );
     })}

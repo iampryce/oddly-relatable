@@ -34,6 +34,9 @@ def assess(provider: str, license_name: str = "", license_url: str = "", creator
     elif provider == "pixabay":
         allow("Pixabay Content License")
         out["restrictions"].append("Do not redistribute the clip unaltered.")
+    elif provider == "coverr" and name == "coverr premium":
+        out["license"] = "Coverr Premium"
+        out["restrictions"].append("Premium clip: needs a paid Coverr licence.")
     elif provider == "coverr":
         allow("Coverr License", attribution=True)
         out["restrictions"].append("Do not sell the clip as it is or register it with YouTube Content ID. Brands shown are not licensed.")
@@ -62,6 +65,30 @@ def assess(provider: str, license_name: str = "", license_url: str = "", creator
         if out["attribution_required"] and not creator:
             out["warnings"].append("Attribution is required but no creator is named; find the name on the source page.")
     return out
+
+
+def downloadable(provider_downloads: bool, license_name: str) -> bool:
+    """Whether the studio itself can fetch the file (not whether it may be used)."""
+    return provider_downloads and license_name != "Coverr Premium"
+
+
+def acquisition(provider: str, provider_downloads: bool, verdict: dict, license_name: str = "",
+                permitted: bool = False) -> dict:
+    """The gate between finding a clip and using it: whether it is blocked, why, and what would resolve that."""
+    def blocked(why, to_resolve):
+        return {"blocked": True, "why": why, "to_resolve": to_resolve}
+    ask = "Ask the creator for written permission, record it, and confirm it in the dashboard. Or choose another clip."
+    if license_name == "Coverr Premium":
+        return blocked("This is a Coverr premium clip: it needs a paid Coverr licence.",
+                       "Buy it on coverr.co, download the file, and import it with your purchase recorded. Or choose another clip.")
+    if not provider_downloads:
+        return blocked(f"{provider} does not allow downloading.",
+                       "Ask the creator for the original file and written permission, then import it here. Or choose another clip.")
+    if permitted or verdict.get("status") == "allowed":
+        return {"blocked": False, "why": "", "to_resolve": ""}
+    if verdict.get("status") == "prohibited":
+        return blocked(f"Its licence ({verdict.get('license') or license_name}) does not allow commercial use or editing.", ask)
+    return blocked("No licence was found that allows this use.", ask)
 
 
 def credit_line(title: str, creator: str, license_name: str, source_url: str) -> str:

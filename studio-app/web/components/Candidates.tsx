@@ -29,10 +29,14 @@ function Card({c, reload}: {c: any; reload: () => void}) {
       <div className="mb-3">
         {permitted ? <Badge value="permission" label="Permission confirmed" />
           : allowed ? <Badge value="allowed" label="Free to use" />
-          : c.rights.status === 'prohibited' ? <Badge value="prohibited" label="Cannot be used" />
+          : c.rights.status === 'prohibited' ? <Badge value="prohibited" label="Licence forbids this use" />
           : <Badge value="permission_required" label="Ask the creator first" />}
         {c.status !== 'found' && <span className="ml-2"><Badge value={c.status} /></span>}
       </div>
+      {c.acquisition?.blocked && <div className="mb-3 rounded-lg border border-line bg-panel2 p-3 text-sm">
+        <p><span className="font-semibold">Why it is blocked: </span>{c.acquisition.why}</p>
+        <p className="mt-1"><span className="font-semibold">To use it: </span>{c.acquisition.to_resolve}</p>
+      </div>}
       {['pexels', 'pixabay', 'coverr'].includes(c.provider) && <p className="mb-3 text-sm text-muted">Stock footage: illustration only, not evidence of a real event.</p>}
       <details className="mb-3 text-sm">
         <summary className="min-h-11 cursor-pointer py-2.5 text-muted md:min-h-8 md:py-1">Details</summary>
@@ -61,7 +65,7 @@ function Card({c, reload}: {c: any; reload: () => void}) {
             <button className="btn btn-primary w-full" disabled={!checked || !!action.busy}
               onClick={() => action.run('approve', () => api(`/candidates/${c.id}/approve`, {body: {checked_source: checked}}))}>Yes, download it</button>
           </>}
-          {!c.downloads && <><p className="text-xs text-muted">This source does not allow downloading. Ask the creator for the file, then import it here.</p><Upload candidate={c} onDone={reload} /></>}
+          {!c.downloads && <Upload candidate={c} onDone={reload} />}
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <a className="link tap" href={c.source_url} target="_blank" rel="noreferrer">Original page ↗</a>
             {(!allowed || !c.downloads) && <button className="link tap text-accent" onClick={() => action.run('ask', async () => setRequest((await api(`/candidates/${c.id}/permission-request`)).text))}>Ask permission</button>}
