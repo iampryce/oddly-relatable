@@ -1,8 +1,8 @@
 # Public HTTPS entry point for the dashboard (the only public service of this project).
 #   PUBLIC_HOST  a DNS name that resolves to the server (e.g. 13-140-218-113.sslip.io or your own domain)
-#   PUBLIC_PORT  the dedicated HTTPS port (8443)
+#   PUBLIC_PORT  the HTTPS port (443; claude.ai connects on no other)
 # Port 80 is used only for Let's Encrypt HTTP-01 validation and renewals; any other request there is redirected.
-# Postgres, Redis, the API and the worker have no published ports. Caddy sends everything to the dashboard container,
+# Postgres, Redis, the API and the worker have no published ports. Caddy sends the Claude connector's paths to it, and everything else to the dashboard container,
 # which forwards /api/* to the API on the private Compose network, with ONE exception: footage uploads
 # (PUT /api/media/upload) go straight to the API, so they never pass through Next.js and are the only route allowed
 # above 50 MB.
@@ -26,6 +26,15 @@ http://{$PUBLIC_HOST} {
 		X-Robots-Tag "noindex, nofollow"
 		-Server
 	}
+	# The Claude connector (barnaby-studio-mcp) and its sign-in share this address with the dashboard. None of these
+	# paths is a dashboard page.
+	@mcp path /mcp /authorize /token /register /revoke /oauth/* /.well-known/* /health
+	handle @mcp {
+		request_body {
+			max_size 2MB
+		}
+		reverse_proxy mcp:8001
+	}
 	@media_upload {
 		method PUT
 		path /api/media/upload
@@ -42,25 +51,5 @@ http://{$PUBLIC_HOST} {
 			max_size 50MB
 		}
 		reverse_proxy web:3000
-	}
-}
-
-# The Claude connector: only the MCP endpoint and its sign-in. Nothing else is served on this port.
-{$PUBLIC_HOST}:{$MCP_PORT} {
-	header {
-		Strict-Transport-Security "max-age=31536000"
-		X-Content-Type-Options nosniff
-		X-Robots-Tag "noindex, nofollow"
-		-Server
-	}
-	@mcp path /mcp /authorize /token /register /revoke /oauth/* /.well-known/* /health
-	handle @mcp {
-		request_body {
-			max_size 2MB
-		}
-		reverse_proxy mcp:8001
-	}
-	handle {
-		respond 404
 	}
 }

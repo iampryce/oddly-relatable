@@ -12,7 +12,7 @@ trap 'rm -rf "$SIM"' EXIT
 export STICKMAN_ROOT="$SIM/root"
 R="$STICKMAN_ROOT"
 mkdir -p "$R"/{backups,shared,releases} "$SIM/bin"
-printf 'PUBLIC_HOST=studio.example.test\nPUBLIC_PORT=8443\nPOSTGRES_PASSWORD=x\n' > "$R/shared/.env"
+printf 'PUBLIC_HOST=studio.example.test\nPUBLIC_PORT=443\nPOSTGRES_PASSWORD=x\n' > "$R/shared/.env"
 for rel in old new; do
   mkdir -p "$R/releases/$rel/studio-app/deploy"
   cp "$HERE"/*.sh "$HERE"/*.yml "$HERE/Caddyfile" "$R/releases/$rel/studio-app/deploy/"
@@ -78,7 +78,7 @@ rc=$(run UPLOAD_CODE=409 UPLOAD_BODY='{"detail":"confirm that you have the right
 check '[[ $rc == 0 && "$(readlink "$R/current")" == releases/new ]]' "deploy succeeds"
 ln -sfn releases/old "$R/current"
 
-echo "4b. the Claude connector's port taken by something else stops the deploy before anything changes"
+echo "4b. the HTTPS port taken by something else stops the deploy before anything changes"
 : > "$SIM/docker.log"
 rc=$(run PORT_TAKEN=LISTEN)
 check '[[ $rc == 1 && "$(readlink "$R/current")" == releases/old ]]' "deploy fails, the old release stays"

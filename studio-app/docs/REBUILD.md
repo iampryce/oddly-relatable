@@ -39,7 +39,7 @@ Merging to `main` deploys automatically if CI passes. Deploying will:
 Sign-in is currently off on the server (owner's choice), so the dashboard, including its approve and publish buttons,
 is open to anyone with the address. The Claude connector asks for the owner password regardless.
 
-The connector needs port 443 (or `MCP_PORT`) free and reachable; `deploy.sh` stops before changing anything if
+The studio needs port 443 free and reachable (dashboard and connector share it); `deploy.sh` stops before changing anything if
 something else holds it.
 
 ## Progress log

@@ -20,11 +20,11 @@ A separate server needs no change to the live one and can be deleted afterwards.
 ## Architecture
 
     claude.ai ──HTTPS 443──┐
-    Your browser ─HTTPS 8443─┤   staging server (only ports 22, 80, 443, 8443 open)
+    Your browser ─HTTPS 443─┤   staging server (only ports 22, 80, 443 open)
                            ▼
                     Caddy (certificates from Let's Encrypt)
-                      443  → mcp    : /mcp and sign-in only, OAuth 2.1 + PKCE
-                      8443 → web    : dashboard, owner sign-in
+                      /mcp and sign-in paths → mcp : OAuth 2.1 + PKCE
+                      everything else        → web : dashboard, owner sign-in
                              web → api ─┬─ PostgreSQL   (volume postgres_data)
                              mcp ───────┤─ Redis        (volume redis_data)
                              worker ────┴─ media files  (volume work_data)
@@ -50,7 +50,7 @@ which survive restarts and new releases. `deploy.sh` backs them up before every 
   than 3), 8 GB RAM, 40 GB disk, a public IPv4 address. It is a paid resource.
 - A domain name such as `studio-staging.<your domain>` with an `A` record to that address. claude.ai connects over IPv4.
 - Docker with the Compose plugin, `curl` and `ss` on the server.
-- Firewall: 22 (your address only), 80, 443, 8443.
+- Firewall: 22 (your address only), 80, 443.
 
 ## Deploy
 
@@ -87,7 +87,7 @@ which survive restarts and new releases. `deploy.sh` backs them up before every 
 
        python3 studio-app/deploy/check-connector.py https://studio-staging.<your domain>
 
-2. Sign in to the dashboard at `https://studio-staging.<your domain>:8443`.
+2. Sign in to the dashboard at `https://studio-staging.<your domain>`.
 3. Connect Claude: see [CLAUDE-STUDIO.md](CLAUDE-STUDIO.md#connect-claude-after-deployment).
 4. Run its test prompts through to a rendered video.
 5. Restart test: `docker restart $(docker ps -q --filter label=com.docker.compose.project=oddstudio)`, then check the

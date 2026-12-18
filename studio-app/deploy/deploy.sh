@@ -41,13 +41,12 @@ public=0
 if grep -q "^PUBLIC_HOST=." "$ROOT/shared/.env"; then
   public=1
   env_value() { sed -n "s/^$1=//p" "$ROOT/shared/.env" | tail -n 1 | tr -d "\"'"; }
-  host=$(env_value PUBLIC_HOST); port=$(env_value PUBLIC_PORT); port=${port:-8443}
-  mcp_port=$(env_value MCP_PORT); mcp_port=${mcp_port:-443}
-  # The Claude connector needs a port of its own. If something else on the host already has it, stop before changing
-  # anything (once our proxy is running, the listener is ours).
-  if [[ -z $(docker ps -q --filter "publish=$mcp_port" --filter label=com.docker.compose.project=oddstudio) ]] \
-      && [[ -n $(ss -ltnH "sport = :$mcp_port" 2>/dev/null) ]]; then
-    echo "deploy: port $mcp_port is already used on this server; free it, or set MCP_PORT in shared/.env (claude.ai can only connect on 443). Nothing was changed." >&2
+  host=$(env_value PUBLIC_HOST); port=$(env_value PUBLIC_PORT); port=${port:-443}
+  # If something else on the host already has the HTTPS port, stop before changing anything (once our proxy is
+  # running, the listener is ours).
+  if [[ -z $(docker ps -q --filter "publish=$port" --filter label=com.docker.compose.project=oddstudio) ]] \
+      && [[ -n $(ss -ltnH "sport = :$port" 2>/dev/null) ]]; then
+    echo "deploy: port $port is already used on this server; free it (claude.ai can only connect on 443). Nothing was changed." >&2
     exit 1
   fi
 fi
@@ -69,7 +68,7 @@ healthy() {
   code=${out##*$'\n'}
   [[ "$code" == 401 || "$code" == 409 ]] && [[ "${out%$'\n'*}" == *'"detail"'* ]] || return 1
   # the Claude connector answers, and refuses a caller who has not signed in
-  code=$(curl -k -s --max-time 10 --resolve "$host:$mcp_port:127.0.0.1" -o /dev/null -w '%{http_code}' -X POST "https://$host:$mcp_port/mcp") || return 1
+  code=$(curl -k -s --max-time 10 --resolve "$host:$port:127.0.0.1" -o /dev/null -w '%{http_code}' -X POST "https://$host:$port/mcp") || return 1
   [[ "$code" == 401 ]]
 }
 # releases.log: one line per release that went live (UTC time, release), the deploy order maintenance.sh keeps by

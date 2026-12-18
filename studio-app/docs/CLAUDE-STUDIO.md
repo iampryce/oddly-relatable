@@ -3,7 +3,7 @@
 ## How it fits together
 
     Claude app (your subscription) ── HTTPS :443 /mcp, OAuth ──► Caddy ──► mcp  (barnaby-studio-mcp)
-    You, in a browser ─────────────── HTTPS :8443 ─────────────► Caddy ──► web ──► api
+    You, in a browser ─────────────── HTTPS :443 ──────────────► Caddy ──► web ──► api
                                                                                │
                            mcp, api ──► PostgreSQL (state) ◄── worker ──► FFmpeg, Piper, Whisper
                                     └─► Redis (job queue) ──┘
@@ -18,7 +18,7 @@ dashboard, directly, so there is no internal HTTP API to expose.
 ## Connect Claude (after deployment)
 
 The server must be reachable on the public internet at `https://<host>/mcp`, on **port 443**, with a valid certificate
-and a public IPv4 address. A different `MCP_PORT` will not work with claude.ai. Check it first with
+and a public IPv4 address. claude.ai connects on no other port. The dashboard shares the address: `https://<host>`. Check it first with
 `python3 studio-app/deploy/check-connector.py https://<host>`.
 
 | Setting in Claude | Value |
@@ -98,7 +98,7 @@ button to disconnect. `AUTH_DISABLED` does not affect the connector. "Disconnect
 
 Required (server `.env`): `POSTGRES_PASSWORD`, `SESSION_SECRET`, `OWNER_EMAIL`, `OWNER_PASSWORD_HASH`
 (`python -m oddstudio.auth hash`), `PUBLIC_HOST`.
-Optional: `PUBLIC_PORT` (8443), `MCP_PORT` (443), `MCP_PUBLIC_URL`, `PUBLIC_URL`, `COOKIE_SECURE`, `AUTH_DISABLED`,
+Optional: `PUBLIC_PORT` (443), `MCP_PUBLIC_URL`, `PUBLIC_URL`, `COOKIE_SECURE`, `AUTH_DISABLED`,
 `MAX_UPLOAD_MB`, `STORAGE_BACKEND`, `S3_BUCKET`, `S3_PREFIX`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`,
 `AWS_SECRET_ACCESS_KEY`, `ELEVENLABS_API_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`, `YOUTUBE_API_KEY`,
 `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REFRESH_TOKEN`.
