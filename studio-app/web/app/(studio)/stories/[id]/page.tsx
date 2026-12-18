@@ -67,7 +67,7 @@ export default function Story() {
   const scenes = s.script.scenes || [];
   const render = s.render;
   // The last search first, in its own order; older results after it.
-  const latest: number[] = s.research.latest || [];
+  const latest: number[] = s.search.latest || [];
   const place = (c: any) => latest.includes(c.id) ? latest.indexOf(c.id) : latest.length;
   const ordered = [...s.candidates].sort((a: any, b: any) => place(a) - place(b));
   const candidates = all ? ordered : ordered.slice(0, 6);
@@ -77,9 +77,9 @@ export default function Story() {
     : STEP[s.status] ?? (render ? 5 : s.voiceover.current ? 5 : s.script_approved ? 4 : scenes.length ? 3 : footage.length ? 2 : 1);
   const at = original ? {voice: 3, video: 4, youtube: 5} : {voice: 4, video: 5, youtube: 6};
   // Search results, scene by scene. Every format shows them here, whoever searched (this button or Claude).
-  const sources = !!s.research.report && (
+  const sources = !!s.search.report.length && (
     <ul className="card mb-3 grid gap-1 text-sm sm:grid-cols-2" aria-label="Sources searched">
-      {s.research.report.map((r: any) => <li key={r.key}><span className="font-medium">{r.name}</span> <span className="text-muted">({r.kind})</span>: {
+      {s.search.report.map((r: any) => <li key={r.key}><span className="font-medium">{r.name}</span> <span className="text-muted">({r.kind})</span>: {
         r.status === 'searched' ? `${r.results} result(s)` : r.status === 'not_asked' ? 'not asked'
           : <span className="text-bad">{r.status === 'not_set_up' ? 'not searched. ' : r.status === 'failed' ? 'failed. ' : `${r.results} result(s), then failed. `}{r.detail}</span>}</li>)}
     </ul>
@@ -141,7 +141,7 @@ export default function Story() {
       </> : <>
       <Step n={1} title="Find footage" current={current} done={!!footage.length}>
         <Search busy={action.busy === 'search'} initial="" onSearch={(queries, providers) => post('search', '/search', {queries, providers})} />
-        {!!s.research.errors && Object.entries(s.research.errors as Record<string, string>).map(([k, v]) => <p key={k} className="sub text-bad">{k}: {v}</p>)}
+        {Object.entries(s.search.errors as Record<string, string>).map(([k, v]) => <p key={k} className="sub text-bad">{k}: {v}</p>)}
         {!!s.candidates.length && !s.scene_plan.length && <div className="mb-3 flex gap-2">
           {s.candidates.length > 6 && <button className="btn" onClick={() => setAll(!all)}>{all ? 'Show top 6' : `Show all ${s.candidates.length}`}</button>}
         </div>}

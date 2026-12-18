@@ -162,6 +162,8 @@ def story(pid: int, db: Session = Depends(get_db)):
             "voiceover": {"current": bool(vo) and vo.get("script_version") == p.script_version, "provider": vo.get("provider", ""),
                           "clips": clips},
             "youtube": p.youtube, "footage": [asset_json(db, a) for a in footage],
+            # the last search: what each source did, and its results in order ("research" above is the history)
+            "search": {k: (p.research or {}).get(k, empty) for k, empty in (("report", []), ("latest", []), ("errors", {}))},
             "candidates": [candidate_json(c) for c in db.query(Candidate).filter_by(project_id=pid).order_by(Candidate.score.desc())
                            if discovery.shown(c)],
             "scene_plan": (p.research or {}).get("scene_plan", []),
