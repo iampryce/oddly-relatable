@@ -25,7 +25,7 @@ def log(db: Session, project_id: int | None, message: str) -> None:
 
 
 ACTIVE = {"acquire": "acquiring_footage", "analyze": "analysing_footage", "voiceover": "voiceover_generation",
-          "render": "rendering", "publish": "ready_to_publish"}
+          "render": "rendering", "frame": "rendering", "publish": "ready_to_publish"}
 
 
 def refresh_status(db: Session, p: Project) -> str:

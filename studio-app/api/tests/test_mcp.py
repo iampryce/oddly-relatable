@@ -33,7 +33,8 @@ register_permission acquire_footage list_media_assets get_asset_details create_s
 update_script get_story_project generate_voiceover preview_voiceover create_video_project assemble_short render_video
 get_render_status get_render_result generate_youtube_metadata prepare_youtube_upload publish_to_youtube
 get_youtube_publish_status get_job_status cancel_job get_production_history get_video_frames record_video_observations
-approve_script list_formats update_story search_scene_footage preview_candidates reject_candidate""".split()
+approve_script list_formats update_story search_scene_footage preview_candidates reject_candidate
+get_transcript make_clips""".split()
 
 
 class McpServer(StudioTest):

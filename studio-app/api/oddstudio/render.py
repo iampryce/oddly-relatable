@@ -22,6 +22,8 @@ class Scene:
     sfx: Path | None = None
     text: str = ""                # words shown over this clip
     sound: bool = False           # this clip's own sound at full level, not the quiet background level
+    words: list | None = None     # what is said in it, timed from its start: captions for its own sound
+    track: list | None = None     # [[seconds from its start, focus]]: the framing follows from shot to shot
 
     @property
     def seconds(self) -> float:
@@ -29,17 +31,35 @@ class Scene:
         return round(round((self.end - self.start) * FPS) / FPS, 3)
 
 
-def video_filter(fit: str, focus: float, seconds: float, fade: bool, size: tuple[int, int] = (W, H)) -> str:
+def whole(width: int, height: int, source: str = "[0:v]", tag: str = "") -> str:
+    """The whole picture over a blurred copy of itself."""
+    small = f"{width // 4}:{height // 4}"
+    return (f"{source}split[a{tag}][b{tag}];[a{tag}]scale={small}:force_original_aspect_ratio=increase,crop={small},"
+            f"gblur=sigma=12,scale={width}:{height},eq=brightness=-0.08[bg{tag}];"
+            f"[b{tag}]scale={width}:{height}:force_original_aspect_ratio=decrease[fg{tag}];"
+            f"[bg{tag}][fg{tag}]overlay=(W-w)/2:(H-h)/2")
+
+
+def filled(width: int, height: int, focus: float, track: list | None) -> str:
+    return (f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+            f"crop={width}:{height}:{position(focus, width, track)}:(ih-{height})/2")
+
+
+def video_filter(fit: str, focus: float, seconds: float, fade: bool, size: tuple[int, int] = (W, H),
+                 track: list | None = None) -> str:
     width, height = size
-    if fit == "crop":
-        chain = (f"[0:v]scale={width}:{height}:force_original_aspect_ratio=increase,"
-                 f"crop={width}:{height}:(iw-{width})*{focus:.3f}:(ih-{height})/2")
-    else:          # whole picture over a blurred copy of itself
-        small = f"{width // 4}:{height // 4}"
-        chain = (f"[0:v]split[a][b];[a]scale={small}:force_original_aspect_ratio=increase,crop={small},"
-                 f"gblur=sigma=12,scale={width}:{height},eq=brightness=-0.08[bg];"
-                 f"[b]scale={width}:{height}:force_original_aspect_ratio=decrease[fg];"
-                 "[bg][fg]overlay=(W-w)/2:(H-h)/2")
+    if fit != "crop":
+        chain = whole(width, height)
+    elif not track or all(f >= 0 for _, f in track):
+        chain = "[0:v]" + filled(width, height, focus, track)
+    else:       # the crop, with the whole picture laid over it for the shots that need it
+        ends = [at for at, _ in track[1:]] + [seconds + 1]
+        when = "+".join(f"between(t,{at:.3f},{end - 0.001:.3f})" for (at, f), end in zip(track, ends) if f < 0)
+        crop = []
+        for at, f in track:      # the crop holds still where it is not seen
+            crop.append([at, f if f >= 0 else (crop[-1][1] if crop else focus)])
+        chain = (f"[0:v]split[one][two];[one]{filled(width, height, focus, crop)}[cropped];"
+                 f"{whole(width, height, '[two]', '2')}[all];[cropped][all]overlay=enable='{when}'")
     # tpad holds the frame for a picture, which has only one
     chain += f",setsar=1,fps={FPS},tpad=stop_mode=clone:stop_duration={seconds:.3f},trim=duration={seconds:.3f}"
     if fade:
@@ -47,10 +67,19 @@ def video_filter(fit: str, focus: float, seconds: float, fade: bool, size: tuple
     return chain + ",format=yuv420p[v]"
 
 
+def position(focus: float, width: int, track: list | None) -> str:
+    if not track:
+        return f"(iw-{width})*{focus:.3f}"
+    where = f"{track[0][1]:.3f}"
+    for at, value in track[1:]:
+        where = f"if(gte(t,{at:.3f}),{value:.3f},{where})"
+    return f"'(iw-{width})*{where}'"
+
+
 def render_scene(scene: Scene, dst: Path, fit: str, original_volume: float, size: tuple[int, int] = (W, H)) -> None:
     secs = scene.seconds
     args = ["-ss", f"{scene.start:.3f}", "-t", f"{scene.end - scene.start:.3f}", *media.SAFE, "-i", str(scene.source)]
-    graph = [video_filter(fit, scene.focus, secs, scene.transition == "fade", size)]
+    graph = [video_filter(fit, scene.focus, secs, scene.transition == "fade", size, scene.track)]
     mix = []
     args += ["-f", "lavfi", "-t", f"{secs:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
     graph.append("[1:a]anull[silence]")
@@ -103,6 +132,8 @@ def assemble(scenes: list[Scene], work: Path, *, lines: list[Line] = (), fit: st
     for scene in scenes:
         if scene.text:
             text += captions.event(at, at + scene.seconds, "Label", captions.clean(scene.text))
+        if show_captions and scene.words:
+            text += captions.caption_events(scene.words, at, caption_words)
         at += scene.seconds
     for line in lines:
         if show_captions and line.words:

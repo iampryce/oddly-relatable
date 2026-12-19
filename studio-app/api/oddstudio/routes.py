@@ -11,7 +11,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import ConfigDict, BaseModel, Field
 from sqlalchemy.orm import Session
 
-from . import assets, discovery, formats, moments, net, options, providers, rights, secrets_store, timeline, usage, voice, workflow, youtube
+from . import assets, clips, discovery, formats, moments, net, options, providers, rights, secrets_store, timeline, usage, voice, workflow, youtube
 from .agents import publisher, research, writer
 from .auth import current_user
 from .config import get_settings
@@ -513,6 +513,64 @@ class Picked(BaseModel):
 @router.post("/stories/{pid}/moments")
 def add_moments(pid: int, body: Picked, db: Session = Depends(get_db), user: str = Depends(current_user)):
     return {"added": moments.add(db, workflow.project(db, pid), body.asset_id, body.shots, user)}
+
+
+# ---- clipping ------------------------------------------------------------------------------------------------------
+
+@router.get("/stories/{pid}/clips")
+def list_clips(pid: int, db: Session = Depends(get_db)):
+    p = workflow.project(db, pid)
+    videos = []
+    for a in writer.footage(db, p):
+        if a.kind == "footage" and a.has_audio and (a.duration or 0) >= clips.MIN_SECONDS:
+            words = clips.read(a)
+            videos.append({"id": a.id, "title": a.title, "duration": a.duration, "url": url(a.storage_key),
+                           "sentences": None if words is None else clips.sentences(words)})
+    made = []
+    for sid in reversed((p.research or {}).get("clips", [])):
+        clip = db.get(Project, sid)
+        if clip is None:        # deleted since
+            continue
+        workflow.refresh_status(db, clip)
+        r = workflow.latest_render(db, clip)
+        made.append({"story_id": clip.id, "title": clip.title, "status": clip.status, "error": clip.error,
+                     "video": url(r.video_key) if r else "", "thumbnail": url(r.thumbnail_key) if r else "",
+                     "approved": bool(r and r.approved)})
+    jobs = db.query(Job).filter(Job.project_id == pid, Job.kind == "transcribe").order_by(Job.id.desc()).limit(1)
+    return {"title": p.title, "videos": videos, "made": made, "jobs": [job_json(j) for j in jobs]}
+
+
+class Speech(BaseModel):
+    asset_id: int
+
+
+@router.post("/stories/{pid}/speech")
+def read_speech(pid: int, body: Speech, db: Session = Depends(get_db)):
+    p = workflow.project(db, pid)
+    if body.asset_id not in {a.id for a in writer.footage(db, p)}:
+        raise StudioError("that video is not part of this story")
+    clips.source(db, body.asset_id)
+    return job_json(enqueue(db, "transcribe", project_id=pid, payload={"asset_id": body.asset_id}))
+
+
+class Passage(BaseModel):
+    start: float = Field(ge=0)
+    end: float = Field(gt=0)
+    title: str = Field("", max_length=200)
+    headline: str = Field("", max_length=80)
+
+
+class Passages(BaseModel):
+    asset_id: int
+    clips: list[Passage] = Field(min_length=1, max_length=10)
+
+
+@router.post("/stories/{pid}/clips")
+def make_clips(pid: int, body: Passages, db: Session = Depends(get_db), user: str = Depends(current_user)):
+    p = workflow.project(db, pid)
+    if body.asset_id not in {a.id for a in writer.footage(db, p)}:
+        raise StudioError("that video is not part of this story")
+    return {"clips": clips.make(db, p, body.asset_id, [c.model_dump() for c in body.clips], user)}
 
 
 # ---- media library -------------------------------------------------------------------------------------------------

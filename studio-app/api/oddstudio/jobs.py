@@ -8,7 +8,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from . import assets, formats, media, moments, net, options, render, timeline, voice, workflow, youtube
+from . import assets, clips, formats, media, moments, net, options, render, timeline, voice, workflow, youtube
 from .agents import analyst
 from .config import get_settings
 from .errors import StudioError
@@ -142,7 +142,10 @@ def build_video(ctx: Ctx, p, *, preview: bool) -> dict:
         scenes = []
         for c in plan["clips"]:
             asset, path = fetch(c["asset_id"])
+            said = clips.read(asset) if c.get("sound") else None
             scene = render.Scene(source=path, start=c["in"], end=c["out"], has_audio=asset.has_audio,
+                                 words=clips.between(said, c["in"], c["out"]) if said else None,
+                                 track=[[max(at - c["in"], 0), f] for at, f in c["track"]] if c.get("track") else None,
                                  focus=c["focus"], transition=c["transition"], fit=c.get("fit"),
                                  text=c.get("text", ""), sound=c.get("sound", False))
             if c.get("sfx_asset_id"):
@@ -253,7 +256,16 @@ def shots(ctx: Ctx) -> dict:
     return {"asset_id": asset.id, "shots": moments.cut(ctx.db, asset, ctx.say)}
 
 
-HANDLERS = {"film": film, "shots": shots, "acquire": acquire, "analyze": analyze, "voiceover": voiceover, "render": render_video, "preview": preview_video, "publish": publish}
+def transcribe_speech(ctx: Ctx) -> dict:
+    asset = clips.source(ctx.db, ctx.job.payload["asset_id"])
+    return {"asset_id": asset.id, "words": clips.transcribe(ctx.db, asset, ctx.say)}
+
+
+def frame(ctx: Ctx) -> dict:
+    return clips.frame(ctx.db, workflow.project(ctx.db, ctx.job.project_id), ctx.job.payload["user"], ctx.say)
+
+
+HANDLERS = {"transcribe": transcribe_speech, "frame": frame, "film": film, "shots": shots, "acquire": acquire, "analyze": analyze, "voiceover": voiceover, "render": render_video, "preview": preview_video, "publish": publish}
 
 
 def run_job(db: Session, job_id: int) -> Job | None:

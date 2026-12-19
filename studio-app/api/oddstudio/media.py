@@ -63,7 +63,7 @@ def cuts(path: Path, limit_seconds: float = 900) -> list[float]:
     return [round(float(t), 2) for t in re.findall(r"pts_time:([0-9.]+)", p.stderr)]
 
 
-def transcribe(path: Path) -> dict:
+def transcribe(path: Path, words: bool = False, progress=None) -> dict:
     """Free local transcription (faster-whisper). Returns {"available": False} when it is not installed."""
     try:
         from faster_whisper import WhisperModel
@@ -71,9 +71,16 @@ def transcribe(path: Path) -> dict:
         return {"available": False, "segments": []}
     try:
         model = WhisperModel("base", device="cpu", compute_type="int8", download_root=get_settings().whisper_cache or None)
-        segments, info = model.transcribe(str(path), vad_filter=True)
-        return {"available": True, "language": info.language,
-                "segments": [{"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip()} for s in segments]}
+        segments, info = model.transcribe(str(path), vad_filter=True, word_timestamps=words)
+        heard = []
+        for s in segments:      # transcribed as they are read, so this is where the time goes
+            heard.append({"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip()})
+            if words:
+                heard[-1]["words"] = [{"word": w.word.strip(), "start": round(w.start, 2), "end": round(w.end, 2)}
+                                      for w in s.words or [] if w.word.strip()]
+            if progress:
+                progress(s.end)
+        return {"available": True, "language": info.language, "segments": heard}
     except ValueError as e:
         if "empty sequence" in str(e):      # nothing left after removing non-speech: there are no words
             return {"available": True, "segments": []}

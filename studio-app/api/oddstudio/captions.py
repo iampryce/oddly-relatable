@@ -37,8 +37,12 @@ def event(start: float, end: float, style: str, text: str) -> str:
 def caption_events(words: list[dict], offset: float, per_line: int) -> str:
     out = []
     per_line = max(1, min(per_line, 6))
-    for i in range(0, len(words), per_line):
-        group = words[i:i + per_line]
+    groups: list[list[dict]] = []
+    for w in words:      # a new line when the last is full, or after a pause
+        if not groups or len(groups[-1]) >= per_line or w["start"] - groups[-1][-1]["end"] > 0.7:
+            groups.append([])
+        groups[-1].append(w)
+    for group in groups:
         for j, w in enumerate(group):
             end = group[j + 1]["start"] if j + 1 < len(group) else w["end"]
             text = " ".join((YELLOW if k == j else WHITE) + clean(g["word"]).upper() for k, g in enumerate(group))

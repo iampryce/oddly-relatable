@@ -81,11 +81,24 @@ def check(db: Session, p: Project, data: dict) -> dict:
                       "transition": "fade" if c.get("transition") == "fade" else "cut",
                       "sfx_asset_id": c.get("sfx_asset_id") or None, "fit": c.get("fit") if c.get("fit") in FITS else None,
                       "text": str(c.get("text") or "").strip()[:80], "sound": bool(c.get("sound"))})
+        if track := followed(c.get("track"), focus):
+            clips[-1]["track"] = track
     muted = sorted({m for m in data.get("muted", []) if isinstance(m, int) and 0 <= m < scenes})
     captions = data.get("captions")
     return {"clips": clips, "muted": muted, "script_version": p.script_version,
             "fit": data.get("fit") if data.get("fit") in FITS else None,
             "captions": captions if isinstance(captions, bool) else None}
+
+
+def followed(track, focus: float) -> list | None:
+    """Framing that follows faces: [[seconds into the file, focus, or -1 for the whole picture]]. It is dropped once
+    the owner sets the focus."""
+    try:
+        points = sorted([round(float(t), 2), -1 if float(f) < 0 else min(float(f), 1.0)] for t, f in (track or [])[:60])
+    except (TypeError, ValueError):
+        return None
+    first = next((f for _, f in points if f >= 0), None)
+    return points if len(points) > 1 and first is not None and abs(first - focus) < 0.001 else None
 
 
 def needs_voice(p: Project, data: dict) -> bool:
