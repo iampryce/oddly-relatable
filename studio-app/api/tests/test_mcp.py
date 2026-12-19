@@ -295,6 +295,28 @@ class McpServer(StudioTest):
             self.call("reject_candidate", candidate_id=cid, reason="not a flood")
             self.assertEqual([c.type for c in self.call("preview_candidates", story_id=sid, scene=1)], ["text"])
 
+    def test_claude_searches_with_the_same_period_and_ranking_as_the_dashboard(self):
+        self.token = self.sign_in()[1]["access_token"]
+        asked = []
+
+        def search(http, query, limit, since=None):
+            asked.append(since)
+            return [Hit(provider="wikimedia", external_id=str(n), title=f"Flood water {n}", source_url=f"https://x.test/{n}",
+                        published_at=when, duration=10 + n) for n, when in ((1, "1990-01-01T00:00:00Z"), (2, ""))]
+        with mock.patch.object(ALL["wikimedia"], "search", side_effect=search):
+            out = self.call("search_footage", query="flood water", sources=["wikimedia"])
+            self.assertEqual((out["publication_period"], out["ranked_by"], out["total"]), ("last 10 years", "popularity", 1))
+            self.assertEqual((out["candidates"][0]["published"], out["candidates"][0]["popularity"]), ("unknown", "not reported"))
+            self.assertIsNotNone(asked[0])
+            old = self.call("search_story_footage", story_id=out["story_id"], queries=["flood water"], sources=["wikimedia"],
+                            published="any", ranking="relevance")
+            self.assertEqual((old["publication_period"], old["ranked_by"], old["total"]), ("any time", "relevance", 2))
+            scenes = self.call("search_scene_footage", story_id=out["story_id"], published="1y",
+                               scenes=[{"description": "flood", "subject": ["flood"], "category": "broll",
+                                       "queries": ["flood water"]}])
+            self.assertEqual((scenes["publication_period"], [c["published"] for c in scenes["scenes"][0]["results"]]),
+                             ("last 1 year", ["unknown"]))
+
     def test_a_production_from_claude(self):
         self.token = self.sign_in()[1]["access_token"]
         clip = make_clip(self.tmp / "c.mp4", 4)
@@ -311,7 +333,7 @@ class McpServer(StudioTest):
             shutil.copy(clip, dst)
             return h
 
-        with mock.patch.object(wiki, "search", lambda http, q, limit: [hit, blocked]), \
+        with mock.patch.object(wiki, "search", lambda http, q, limit, **_: [hit, blocked]), \
                 mock.patch.object(wiki, "acquire", fetch), mock.patch.object(wiki, "resolve", lambda http, h: h), \
                 mock.patch.dict(voice.PROVIDERS, {"piper": tone_voice}):
             found = self.call("search_footage", query="volunteers sandbags flood", sources=["wikimedia"])

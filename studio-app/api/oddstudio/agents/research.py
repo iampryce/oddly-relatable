@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from sqlalchemy.orm import Session
 
-from .. import discovery, providers, rights
+from .. import discovery, providers, recency, rights
 from .. import search_cache
 from ..errors import StudioError
 from ..models import Candidate, Event, Project, ResearchSession
@@ -17,26 +17,30 @@ queries_for = discovery.fallback_queries
 _locks: dict[str, threading.Lock] = {}
 
 
-def ask(http, provider, query: str, limit: int) -> list:
+def ask(http, provider, query: str, limit: int, period: str, ranking: str) -> list:
     """One source, one question: cached for a day, one request at a time per source, with a pause between them."""
-    found = search_cache.get(provider, query, limit)
+    asked = (provider, query, limit, period, ranking)
+    found = search_cache.get(*asked)
     if found is None:
         with _locks.setdefault(provider.key, threading.Lock()), search_cache.turn(provider):
-            found = search_cache.get(provider, query, limit)      # someone may have just asked the same thing
+            found = search_cache.get(*asked)      # someone may have just asked the same thing
             if found is None:
-                found = provider.search(http, query, limit)
-                search_cache.put(provider, query, limit, found)
+                since = recency.cutoff(period) if provider.filters_date else None
+                found = provider.search(http, query, limit, **({"since": since} if since else {}))
+                search_cache.put(*asked, found)
+    for i, hit in enumerate(found):
+        hit.position = i / len(found)
     return found
 
 
-def gather(chosen: list, queries: list[str], per_query: int) -> tuple[list, dict]:
+def gather(chosen: list, queries: list[str], per_query: int, period: str, ranking: str) -> tuple[list, dict]:
     """Different sources in parallel; each source's own queries one after another."""
     def one(provider):
         out, error, failed = [], "", 0
         with client() as http:
             for query in queries:
                 try:
-                    out += ask(http, provider, query, per_query)
+                    out += ask(http, provider, query, per_query, period, ranking)
                     failed = 0
                 except StudioError as e:      # its own retries with backoff are already spent
                     error, failed = str(e), failed + 1
@@ -56,18 +60,28 @@ def gather(chosen: list, queries: list[str], per_query: int) -> tuple[list, dict
     return hits, errors
 
 
-def keep(db: Session, project: Project, hits: list, need: dict) -> tuple[dict[int, tuple[float, str]], int, int]:
-    """Refuse unsafe results, merge duplicates, rank, and store what is new. Returns {candidate id: (score, why)}."""
+def best_first(ranked: dict) -> list:
+    return sorted(ranked.items(), key=lambda kv: (-kv[1][2], kv[0]))
+
+
+def keep(db: Session, project: Project, hits: list, need: dict, period: str,
+         ranking: str) -> tuple[dict[int, tuple[float, str, float]], int, int, dict]:
+    """Refuse unsafe results, leave out ones older than the period, merge duplicates, rank, and store what is new.
+    Returns ({candidate id: (relevance, why, order)}, added, unsafe refused, {source: older ones left out})."""
     rows = db.query(Candidate).filter_by(project_id=project.id).all()
     by_id = {(c.provider, c.external_id): c for c in rows}
     by_url = {c.download_url: c for c in rows if c.download_url}
     by_clip = {k: c for c in rows if (k := discovery.same_clip(c.title, c.duration))}
-    ranked, added, removed = {}, 0, 0
+    ranked, added, removed, older = {}, 0, 0, {}
+    popular = recency.popularity(hits)
     for h in hits:
         if not h.source_url:
             continue
         if discovery.unsafe(h.title, h.description, h.tags, h.creator, h.external_id):
             removed += 1
+            continue
+        if not recency.within(period, h.published_at, h.original_date):
+            older[h.provider] = older.get(h.provider, 0) + 1
             continue
         clip = discovery.same_clip(h.title, h.duration)
         c = by_id.get((h.provider, h.external_id)) or by_url.get(h.download_url) or by_clip.get(clip)
@@ -91,12 +105,23 @@ def keep(db: Session, project: Project, hits: list, need: dict) -> tuple[dict[in
             if clip:
                 by_clip[clip] = c
         c.score, c.reason = value, why
-        if c.status != "rejected" and value >= ranked.get(c.id, (-1e9, ""))[0]:
-            ranked[c.id] = (value, why)
-    return ranked, added, removed
+        if (c.provider, c.external_id) == (h.provider, h.external_id[:300]):      # not another source's copy
+            c.published_at = h.published_at or c.published_at or ""
+            c.original_date = h.original_date or c.original_date or ""
+            c.popularity = h.stats or c.popularity or {}
+        order = value
+        if ranking == "popularity":
+            # how well the words match decides the group; popularity only reorders inside it
+            fit, _ = discovery.rank(need, title=h.title, description=h.description, tags=h.tags, creator=h.creator)
+            named, _ = discovery.rank(need, title=h.title)      # the title says it, not only a long list of tags
+            group = (fit > 0) + (fit >= 35) + (named >= 35)
+            order += 1000 * group + recency.POPULARITY_WEIGHT * popular[(h.provider, h.external_id)]
+        if c.status != "rejected" and order >= ranked.get(c.id, (0, "", -1e9))[2]:
+            ranked[c.id] = (value, why, order)
+    return ranked, added, removed, older
 
 
-def report(asked: set[str], hits: list, errors: dict) -> list[dict]:
+def report(asked: set[str], hits: list, errors: dict, older: dict) -> list[dict]:
     """What happened at every source, so nothing looks searched that was not."""
     out = []
     for key, p in providers.ALL.items():
@@ -109,12 +134,15 @@ def report(asked: set[str], hits: list, errors: dict) -> list[dict]:
             status, detail = "failed" if not found else "partly_failed", errors[key]
         else:
             status, detail = "searched", ""
-        out.append({"key": key, "name": p.name, "kind": p.kind, "status": status, "results": found, "detail": detail})
+        out.append({"key": key, "name": p.name, "kind": p.kind, "status": status, "results": found, "detail": detail,
+                    "older_left_out": older.get(key, 0), "popularity": p.popularity,
+                    "date_filter": "at_source" if p.filters_date else "after_search" if p.gives_date else "no_dates"})
     return out
 
 
 def search(db: Session, project: Project, queries: list[str], only: list[str] | None = None, per_query: int = 8,
-           initiated_by: str = "dashboard") -> dict:
+           initiated_by: str = "dashboard", period: str | None = None, ranking: str | None = None) -> dict:
+    period, ranking = recency.settings(period, ranking)
     queries = [q.strip()[:200] for q in queries if q and q.strip() and discovery.keywords(q)][:5]
     if not queries:
         raise StudioError("enter something to search for: words for what should be visible")
@@ -123,15 +151,17 @@ def search(db: Session, project: Project, queries: list[str], only: list[str] | 
         missing = ", ".join(f"{p.name} needs {p.needs.upper()}" for p in providers.ALL.values()
                             if not p.configured() and (not only or p.key in only))
         raise StudioError("no footage provider is configured for that choice" + (f": {missing}" if missing else ""))
-    hits, errors = gather(chosen, queries, per_query)
+    hits, errors = gather(chosen, queries, per_query, period, ranking)
     need = discovery.need_from_words(discovery.keywords(" ".join(queries)))
     need["aspect"] = project.aspect
-    ranked, added, removed = keep(db, project, hits, need)
-    latest = [cid for cid, _ in sorted(ranked.items(), key=lambda kv: (-kv[1][0], kv[0]))]
-    checked = report({p.key for p in chosen}, hits, errors)
+    ranked, added, removed, older = keep(db, project, hits, need, period, ranking)
+    latest = [cid for cid, _ in best_first(ranked)]
+    checked = report({p.key for p in chosen}, hits, errors, older)
     log = dict(project.research or {})
     log["latest"], log["report"] = latest, checked
-    log["last_search"] = {"queries": queries, "providers": only, "per_query": per_query}
+    log["last_search"] = {"queries": queries, "providers": only, "per_query": per_query,
+                          "period": period, "ranking": ranking}
+    log["settings"] = {"period": period, "ranking": ranking}
     log["queries"] = list(dict.fromkeys(log.get("queries", []) + queries))
     log["providers"] = sorted({p.key for p in chosen})
     log["errors"] = errors
@@ -145,16 +175,19 @@ def search(db: Session, project: Project, queries: list[str], only: list[str] | 
     workflow.refresh_status(db, project)
     db.commit()
     return {"research_session_id": session.id, "added": added, "errors": errors, "searched": [p.key for p in chosen],
-            "queries": queries, "ranked": latest, "providers": checked}
+            "queries": queries, "ranked": latest, "providers": checked, "period": period, "ranking": ranking}
 
 
 
 
-def search_scenes(db: Session, project: Project, scenes: list[dict], per_scene: int = 10, initiated_by: str = "dashboard") -> dict:
+def search_scenes(db: Session, project: Project, scenes: list[dict], per_scene: int = 10, initiated_by: str = "dashboard",
+                  period: str | None = None, ranking: str | None = None) -> dict:
     """Each scene of a plan is searched on its own, in every configured source, and ranked against what it needs.
     Every result is kept, best first; per_scene is only how many are shown at once."""
     if not 1 <= len(scenes) <= 10:
         raise StudioError("a scene plan has 1 to 10 scenes")
+    period, ranking = recency.settings(period, ranking)
+    older_total: dict[str, int] = {}
     configured = {k for k, p in providers.ALL.items() if p.configured()}
     plan, unavailable, errors, removed_total, everything = [], set(), {}, 0, []
     for i, scene in enumerate(scenes, 1):
@@ -176,33 +209,39 @@ def search_scenes(db: Session, project: Project, scenes: list[dict], per_scene: 
         use, missing = discovery.route(configured, providers.ALL)
         unavailable.update(missing)
         # a source that refused earlier in this plan is left alone for the rest of it
-        hits, failed = gather([providers.ALL[k] for k in use if k not in errors], queries, 12)
+        hits, failed = gather([providers.ALL[k] for k in use if k not in errors], queries, 12, period, ranking)
         errors.update(failed)
         everything += hits
-        ranked, added, removed = keep(db, project, hits, need)
+        ranked, added, removed, older = keep(db, project, hits, need, period, ranking)
         removed_total += removed
-        best = sorted(ranked.items(), key=lambda kv: (-kv[1][0], kv[0]))
+        for key, n in older.items():
+            older_total[key] = older_total.get(key, 0) + n
+        best = best_first(ranked)
         plan.append({"scene": i, "description": description, **need, "queries": queries, "sources": use,
-                     "shown": per_scene,
-                     "results": [{"candidate_id": cid, "score": v, "why": why} for cid, (v, why) in diverse(db, best, per_scene)]})
+                     "shown": per_scene, "period": period, "ranking": ranking,
+                     "results": [{"candidate_id": cid, "score": v, "why": why} for cid, (v, why, _) in diverse(db, best, per_scene)]})
         db.add(ResearchSession(project_id=project.id, queries=queries, providers=use, errors=failed, added=added,
                                initiated_by=initiated_by))
-    checked = report(configured, everything, errors)
-    project.research = {**(project.research or {}), "scene_plan": plan, "report": checked}
+    checked = report(configured, everything, errors, older_total)
+    project.research = {**(project.research or {}), "scene_plan": plan, "report": checked,
+                        "settings": {"period": period, "ranking": ranking}}
     db.add(Event(project_id=project.id, message=f"Searched footage for {len(plan)} scene(s)"
                  + (f", {removed_total} unsafe result(s) refused" if removed_total else "")))
     from .. import workflow
     workflow.refresh_status(db, project)
     db.commit()
-    return {"scenes": plan, "providers": checked, "unavailable_sources": sorted(unavailable), "errors": errors, "unsafe_refused": removed_total}
+    return {"scenes": plan, "providers": checked, "unavailable_sources": sorted(unavailable), "errors": errors,
+            "unsafe_refused": removed_total, "period": period, "ranking": ranking}
 
 
 MOST = 50       # per search and source; some sources stop earlier
 
 
-def more(db: Session, project: Project, scene: int | None = None, initiated_by: str = "dashboard") -> dict:
-    """Ask the sources for more than last time, for one scene of the plan or for the last search. Nothing already
-    found is dropped."""
+def more(db: Session, project: Project, scene: int | None = None, initiated_by: str = "dashboard",
+         period: str | None = None, ranking: str | None = None) -> dict:
+    """Ask the sources for more than last time, for one scene of the plan or for the last search, with the same period
+    and ranking unless others are given. Nothing already found is dropped. Searches made before there was a period
+    had no date limit, so they carry on without one."""
     log = dict(project.research or {})
     if scene is None:
         last = log.get("last_search")
@@ -216,7 +255,8 @@ def more(db: Session, project: Project, scene: int | None = None, initiated_by: 
             raise StudioError("the sources have been asked for as many results as they give: try other words")
         before = list(log.get("latest", []))
         found = search(db, project, last["queries"], last["providers"], per_query=min(last["per_query"] + 22, MOST),
-                       initiated_by=initiated_by)
+                       initiated_by=initiated_by, period=period or last.get("period", "any"),
+                       ranking=ranking or last.get("ranking", "relevance"))
         fresh = [i for i in found["ranked"] if i not in before]
         project.research = {**project.research, "latest": before + fresh}       # what was on screen stays where it was
         db.commit()
@@ -229,15 +269,16 @@ def more(db: Session, project: Project, scene: int | None = None, initiated_by: 
     if asked >= MOST:
         raise StudioError("the sources have been asked for as many results as they give: try other words")
     per_query = min(asked + 20, MOST)
+    period, ranking = recency.settings(period or entry.get("period", "any"), ranking or entry.get("ranking", "relevance"))
     chosen = [providers.ALL[k] for k in entry["sources"] if providers.ALL[k].configured()]
-    hits, errors = gather(chosen, entry["queries"], per_query)
-    ranked, added, _ = keep(db, project, hits, entry)
+    hits, errors = gather(chosen, entry["queries"], per_query, period, ranking)
+    ranked, added, _, older = keep(db, project, hits, entry, period, ranking)
     have = {r["candidate_id"] for r in entry["results"]}
-    fresh = [{"candidate_id": i, "score": v, "why": why} for i, (v, why) in
-             sorted(ranked.items(), key=lambda kv: (-kv[1][0], kv[0])) if i not in have]
+    fresh = [{"candidate_id": i, "score": v, "why": why} for i, (v, why, _) in best_first(ranked) if i not in have]
     entry["results"], entry["per_query"] = entry["results"] + fresh, per_query
-    checked = report({p.key for p in chosen}, hits, errors)
-    project.research = {**log, "scene_plan": plan, "report": checked}
+    entry["period"], entry["ranking"] = period, ranking
+    checked = report({p.key for p in chosen}, hits, errors, older)
+    project.research = {**log, "scene_plan": plan, "report": checked, "settings": {"period": period, "ranking": ranking}}
     db.add(ResearchSession(project_id=project.id, queries=entry["queries"], providers=entry["sources"], errors=errors,
                            added=added, initiated_by=initiated_by))
     db.commit()
@@ -252,4 +293,4 @@ def diverse(db: Session, ranked: list, limit: int) -> list:
         who = (c.provider, c.creator or str(cid))
         by_creator[who] = by_creator.get(who, 0) + 1
         (held if by_creator[who] > 3 else out).append((cid, value))
-    return out[:limit] + sorted(out[limit:] + held, key=lambda kv: (-kv[1][0], kv[0]))
+    return out[:limit] + sorted(out[limit:] + held, key=lambda kv: (-kv[1][2], kv[0]))

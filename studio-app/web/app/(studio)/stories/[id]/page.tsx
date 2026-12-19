@@ -14,6 +14,8 @@ import {obtainable, selectable, stillPicking} from '@/lib/picking';
 import Asset from '@/components/Asset';
 import Upload from '@/components/Upload';
 import Publish from '@/components/Publish';
+import SearchOptions from '@/components/SearchOptions';
+import {DEFAULT_SEARCH, describe, inView, type SearchSettings} from '@/lib/recency';
 
 function Step({n, title, done, current, children}: {n: number; title: string; done: boolean; current: number; children: React.ReactNode}) {
   const [open, setOpen] = useState<boolean | null>(null);
@@ -75,6 +77,7 @@ export default function Story() {
   const picks = {ids, toggle: (c: number) => keepIds(o => o.includes(c) ? o.filter(x => x !== c) : [...o, c])};
   const [mine, setMine] = useState(false);                // show only clips that can be downloaded
   useEffect(() => { setMine(localStorage.getItem('only-downloadable') === '1'); }, []);
+  const [choice, setChoice] = useState<Partial<SearchSettings>>({});   // only what you changed
   usePoll(!!busyJobs, reload);    // live progress while a task runs
   if (!s) return <><Problem error={error} /><p className="sub">Loading…</p></>;
   const post = (name: string, path: string, body?: unknown) => action.run(name, () => api(`/stories/${id}${path}`, {method: 'POST', body}));
@@ -84,7 +87,11 @@ export default function Story() {
   // The last search first, in its own order; older results after it.
   const latest: number[] = s.search.latest || [];
   const place = (c: any) => latest.includes(c.id) ? latest.indexOf(c.id) : latest.length;
-  const ordered = s.candidates.filter((c: any) => !mine || obtainable(c)).sort((a: any, b: any) => place(a) - place(b));
+  const last: SearchSettings | null = s.search.settings ?? null;
+  const settings: SearchSettings = {...DEFAULT_SEARCH, ...last, ...choice};
+  const setSettings = (change: Partial<SearchSettings>) => setChoice({...choice, ...change});
+  const inPeriod = s.candidates.filter((c: any) => inView(c, ids));
+  const ordered = inPeriod.filter((c: any) => !mine || obtainable(c)).sort((a: any, b: any) => place(a) - place(b));
   const candidates = all ? ordered : ordered.slice(0, 6);
   const original = s.original;
   const current = stillPicking(s, footage.length) ? (original ? 2 : 1)
@@ -96,30 +103,33 @@ export default function Story() {
   // None of these will do: ask the sources for further results, keeping what is here.
   const findMore = (scene: number | null) => <button type="button" className="btn" disabled={!!action.busy}
     onClick={() => action.run(`more${scene}`, async () => {
-      const {added} = await api(`/stories/${id}/search-more`, {body: {scene}});
+      const {added} = await api(`/stories/${id}/search-more`, {body: {scene, ...choice}});
       setNone(added ? undefined : scene);
       if (scene === null) setAll(true); else setOpened(o => o.includes(scene) ? o : [...o, scene]);
     })}>{action.busy === `more${scene}` ? 'Asking the sources…' : none === scene ? 'Nothing further, try other words' : 'Find more'}</button>;
   const sources = !!s.search.report.length && (
     <ul className="card mb-3 grid gap-1 text-sm sm:grid-cols-2" aria-label="Sources searched">
       {s.search.report.map((r: any) => <li key={r.key}><span className="font-medium">{r.name}</span> <span className="text-muted">({r.kind})</span>: {
-        r.status === 'searched' ? `${r.results} result(s)` : r.status === 'not_asked' ? 'not asked'
+        r.status === 'searched' ? `${r.results} result(s)${r.older_left_out ? `, ${r.older_left_out} older left out` : ''}${
+          r.date_filter === 'no_dates' ? ', gives no publication dates' : ''}${r.popularity === '' ? ', no popularity numbers' : ''}` : r.status === 'not_asked' ? 'not asked'
           : <span className="text-bad">{r.status === 'not_set_up' ? 'not searched. ' : r.status === 'failed' ? 'failed. ' : `${r.results} result(s), then failed. `}{r.detail}</span>}</li>)}
     </ul>
   );
-  const usable = s.candidates.filter(obtainable).length;
+  const usable = inPeriod.filter(obtainable).length;
   const onlyMine = !!s.candidates.length && (
     <label className="mb-3 flex min-h-11 items-center gap-3 text-sm"><input type="checkbox" className="size-5 shrink-0" checked={mine}
       onChange={e => { setMine(e.target.checked); localStorage.setItem('only-downloadable', e.target.checked ? '1' : '0'); }} />
-      Show only clips I can download ({usable} of {s.candidates.length}). The others are for looking: you would need the creator&apos;s permission and file.</label>
+      Show only clips I can download ({usable} of {inPeriod.length}). The others are for looking: you would need the creator&apos;s permission and file.</label>
   );
   const sceneSearch = (
     <>
+    {last && <p className="sub mb-2">{describe(last)}{s.candidates.length > inPeriod.length && ` ${s.candidates.length - inPeriod.length} older result(s) from earlier searches are put away.`}</p>}
     {sources}
     {!!s.scene_plan.length && onlyMine}
-    <div className="mb-3"><button type="button" className="btn" disabled={!!action.busy} onClick={() => post('scenes', '/search-scenes')}>{action.busy === 'scenes' ? 'Searching each scene…' : scenes.length ? 'Find footage for each scene' : 'Find footage for this idea'}</button></div>
+    {original && <div className="mb-3"><SearchOptions value={settings} onChange={setSettings} /></div>}
+    <div className="mb-3"><button type="button" className="btn" disabled={!!action.busy} onClick={() => post('scenes', '/search-scenes', settings)}>{action.busy === 'scenes' ? 'Searching each scene…' : scenes.length ? 'Find footage for each scene' : 'Find footage for this idea'}</button></div>
     {s.scene_plan.map((plan: any) => {
-      const found = plan.results.map((r: any) => s.candidates.find((c: any) => c.id === r.candidate_id)).filter((c: any) => c && c.status !== 'rejected' && (!mine || obtainable(c)));
+      const found = plan.results.map((r: any) => s.candidates.find((c: any) => c.id === r.candidate_id)).filter((c: any) => c && c.status !== 'rejected' && inView(c, ids) && (!mine || obtainable(c)));
       return (
         <div key={plan.scene} className="mb-6">
           <h3 className="h2">Scene {plan.scene}</h3>
@@ -177,7 +187,8 @@ export default function Story() {
 
       </> : <>
       <Step n={1} title="Find footage" current={current} done={!!footage.length}>
-        <Search busy={action.busy === 'search'} initial="" onSearch={(queries, providers) => post('search', '/search', {queries, providers})} />
+        <Search busy={action.busy === 'search'} initial="" settings={settings} onSettings={setSettings}
+          onSearch={(queries, providers) => post('search', '/search', {queries, providers, ...settings})} />
         {Object.entries(s.search.errors as Record<string, string>).map(([k, v]) => <p key={k} className="sub text-bad">{k}: {v}</p>)}
         {!!s.candidates.length && !s.scene_plan.length && <div className="mb-3 flex gap-2">
           {ordered.length > 6 && <button className="btn" onClick={() => setAll(!all)}>{all ? 'Show top 6' : `Show all ${ordered.length}`}</button>}

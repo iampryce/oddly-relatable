@@ -3,6 +3,7 @@ from __future__ import annotations
 import html
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 
 
 @dataclass
@@ -23,6 +24,10 @@ class Hit:
     license_url: str = ""
     tags: str = ""          # categories, subjects or keywords the source gives
     raw: dict = field(default_factory=dict)
+    published_at: str = ""   # when the source published it, UTC (recency.stamp); "" when the source does not say
+    original_date: str = ""  # the work's own date, where the source states one
+    stats: dict = field(default_factory=dict)    # recency.counts(): only what the source reports
+    position: float = 0.0    # place in the source's own answer, 0 first to 1 last
 
 
 def plain(text, limit: int = 2000) -> str:
@@ -53,6 +58,9 @@ class Provider:
     downloads = True     # False: discovery only; the file must come from the creator
     note = ""
     kind = "Stock footage"      # what sort of source it is, shown beside every result
+    filters_date = False        # True: search(since=) asks the source itself for newer videos
+    gives_date = True           # False: its search says nothing about when a video was published
+    popularity = ""             # what it reports about popularity; "" when nothing
 
     def configured(self) -> bool:
         if not self.needs:
@@ -60,7 +68,7 @@ class Provider:
         from ..secrets_store import secret
         return bool(secret(self.needs))
 
-    def search(self, http, query: str, limit: int) -> list[Hit]:
+    def search(self, http, query: str, limit: int, since: datetime | None = None) -> list[Hit]:
         raise NotImplementedError
 
     def resolve(self, http, hit: Hit) -> Hit:

@@ -73,6 +73,9 @@ class Candidate(Base):
     rights: Mapped[dict] = mapped_column(JSON, default=dict)        # rights.assess()
     score: Mapped[float] = mapped_column(Float, default=0.0)
     reason: Mapped[str] = mapped_column(Text, default="")
+    published_at: Mapped[str] = mapped_column(String(20), default="", server_default="")     # UTC, "" unknown
+    original_date: Mapped[str] = mapped_column(String(20), default="", server_default="")    # the work's own date
+    popularity: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")        # what the source reports
     status: Mapped[str] = mapped_column(String(16), default="found")   # found | rejected | approved
     # A written permission recorded for this video: {granted_by, evidence, recorded_by, confirmed_by}
     permission: Mapped[dict] = mapped_column(JSON, default=dict)

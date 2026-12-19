@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from . import discovery, formats, oauth, options, providers, rights, timeline, voice, workflow, youtube
+from . import discovery, formats, oauth, options, providers, recency, rights, timeline, voice, workflow, youtube
 from .agents import analyst, publisher, research, writer
 from .config import get_settings
 from .db import session_scope
@@ -55,7 +55,9 @@ not send fiction through footage search or licensing.
 
 Finding footage (scene first, any format): read the idea or script, split it into scenes, and call search_scene_footage
 with what each scene needs to SHOW. Then preview_candidates for each scene, look at the pictures, and reject_candidate
-the ones that do not match. Offer the user the good ones per scene; say so plainly when a scene has none. A thumbnail is
+the ones that do not match. Offer the user the good ones per scene; say so plainly when a scene has none. Searches cover videos published in the last
+10 years, ranked by popularity; say so. Pass published="any" only when the user wants old or historical footage, and
+never present a publication date as the date something was filmed. A thumbnail is
 one moment: it cannot prove what the whole clip shows. Stock footage is illustration, never evidence of a real event.
 
 Documentary: create_story -> search_scene_footage -> preview_candidates -> inspect_video_source -> acquire_footage ->
@@ -190,6 +192,12 @@ def app():
             allowed_origins=[s.mcp_public_url, "https://claude.ai", "https://claude.com", "http://localhost:*"]))
 
 
+Published = Annotated[Literal["1y", "5y", "10y", "any"], Field(
+    description="publication period. Leave at 10y; use any only when the user wants old or historical footage")]
+Ranking = Annotated[Literal["popularity", "relevance"], Field(
+    description="popularity (default): among clips that match as well, the more watched first. relevance: words only")]
+
+
 class Scene(BaseModel):
     asset_id: int | None = Field(None, description="leave empty only for a planned scene of an original video")
     visual: str = Field("", max_length=600, description="what is on screen (the storyboard)")
@@ -274,7 +282,10 @@ def candidate_view(c: Candidate, full: bool = False) -> dict:
            "orientation": _orientation(c.width, c.height), "licence": c.license_name or "not stated",
            "rights_status": r.get("status"), "commercial_use": r.get("commercial_use"),
            "modification": r.get("modification"), "attribution_required": r.get("attribution_required"),
-           "download_available": downloads, "acquisition": gate, "relevance": c.score, "why": c.reason, "status": c.status}
+           "download_available": downloads, "acquisition": gate, "relevance": c.score, "why": c.reason, "status": c.status,
+           "published": c.published_at or "unknown", "popularity": c.popularity or "not reported"}
+    if c.original_date:
+        out["dated_by_source"] = c.original_date      # the work's own date; not proof of when it was filmed
     if c.permission:
         out["permission"] = "confirmed by the owner" if c.permission.get("confirmed_by") else \
             "recorded, waiting for the owner to confirm it in the dashboard"
@@ -282,6 +293,11 @@ def candidate_view(c: Candidate, full: bool = False) -> dict:
         out.update(licence_url=c.license_url, restrictions=r.get("restrictions", []), warnings=r.get("warnings", []),
                    preview_url=c.preview_url)
     return out
+
+
+def _applied(found: dict) -> dict:
+    """The period and ranking a search used, to tell the user."""
+    return {"publication_period": recency.PERIOD_NAMES[found["period"]], "ranked_by": found["ranking"]}
 
 
 def preview_picture(url: str) -> bytes:
@@ -386,17 +402,20 @@ def register(server: MCPServer) -> None:
     def search_footage(db, query: Text, story_id: int | None = None, sources: list[str] | None = None,
                        min_duration: float | None = None, max_duration: float | None = None, min_height: int | None = None,
                        orientation: Literal["vertical", "horizontal", "square"] | None = None,
-                       licence: Literal["any", "reusable"] = "any", page: Page = 1, page_size: Count = 10):
+                       licence: Literal["any", "reusable"] = "any", page: Page = 1, page_size: Count = 10,
+                       published: Published = "10y", ranking: Ranking = "popularity"):
         """Search the footage sources with a plain-language query. Results are kept on a story (one is created when
-        story_id is omitted). Filtering by upload date is not supported by these sources. Sources: wikimedia,
+        story_id is omitted). By default only videos published in the last 10 years, the more popular first among
+        those that match as well. Sources without publication dates are still searched and their results say
+        published "unknown". Sources: wikimedia,
         internet_archive, pexels, pixabay, coverr, youtube, dailymotion (youtube and dailymotion are web video:
         discovery and preview only). Tell the user what `providers` says about any source that was not searched."""
         p = _story(db, story_id) if story_id else workflow.create_project(db, query[:80], query)
         words = research.keywords(query)
         queries = list(dict.fromkeys([" ".join(words[:5]) or query[:200]] + research.queries_for(query)))[:4]
-        found = research.search(db, p, queries, only=sources, initiated_by="claude")
+        found = research.search(db, p, queries, only=sources, initiated_by="claude", period=published, ranking=ranking)
         workflow.refresh_status(db, p)
-        return {**results(db, p, page, page_size, only=found["ranked"], min_duration=min_duration, max_duration=max_duration,
+        return {**_applied(found), **results(db, p, page, page_size, only=found["ranked"], min_duration=min_duration, max_duration=max_duration,
                           min_height=min_height, orientation=orientation, licence=licence),
                 "searched": found["searched"], "source_errors": found["errors"], "providers": found["providers"],
                 "research_session_id": found["research_session_id"]}
@@ -404,24 +423,27 @@ def register(server: MCPServer) -> None:
     @tool(ONLINE)
     def search_story_footage(db, story_id: int, queries: Annotated[list[str], Field(min_length=1, max_length=5)],
                              sources: list[str] | None = None, licence: Literal["any", "reusable"] = "any",
-                             page: Page = 1, page_size: Count = 10):
+                             page: Page = 1, page_size: Count = 10, published: Published = "10y",
+                             ranking: Ranking = "popularity"):
         """Run several short keyword queries you chose for a story (visual concepts work best: 'volunteers flood
         sandbags') and return the ranked candidates. Ranking uses titles and descriptions only."""
         p = _story(db, story_id)
-        found = research.search(db, p, queries, only=sources, initiated_by="claude")
+        found = research.search(db, p, queries, only=sources, initiated_by="claude", period=published, ranking=ranking)
         workflow.refresh_status(db, p)
-        return {**results(db, p, page, page_size, only=found["ranked"], min_duration=None, max_duration=None, min_height=None, orientation=None,
+        return {**_applied(found), **results(db, p, page, page_size, only=found["ranked"], min_duration=None, max_duration=None, min_height=None, orientation=None,
                           licence=licence), "searched": found["searched"], "source_errors": found["errors"],
                 "providers": found["providers"]}
 
     @tool(ONLINE)
     def search_scene_footage(db, story_id: int, scenes: Annotated[list[ScenePlan], Field(min_length=1, max_length=10)],
-                             per_scene: Annotated[int, Field(ge=1, le=20)] = 8):
+                             per_scene: Annotated[int, Field(ge=1, le=20)] = 8, published: Published = "10y",
+                             ranking: Ranking = "popularity"):
         """Search for each scene separately, in every set-up source, ranked by how well the published text matches
         what the scene needs. Licences never filter or reorder results. per_scene sets how many are returned; the rest
         are kept in more_candidate_ids. Then look at the results with preview_candidates."""
         p = _story(db, story_id)
-        found = research.search_scenes(db, p, [s.model_dump() for s in scenes], per_scene, initiated_by="claude")
+        found = research.search_scenes(db, p, [s.model_dump() for s in scenes], per_scene, initiated_by="claude",
+                                       period=published, ranking=ranking)
         out = []
         for s in found["scenes"]:
             rows = [(db.get(Candidate, r["candidate_id"]), r) for r in s["results"]]
@@ -430,7 +452,7 @@ def register(server: MCPServer) -> None:
                         "more_candidate_ids": [c.id for c, _ in more], "sources": s["sources"], "results": [
                             {**candidate_view(c), "relevance": r["score"], "why": r["why"]} for c, r in rows]})
         missing = [providers.ALL[k].name for k in found["unavailable_sources"]]
-        return {"story_id": p.id, "scenes": out, "source_errors": found["errors"], "unsafe_refused": found["unsafe_refused"],
+        return {**_applied(found), "story_id": p.id, "scenes": out, "source_errors": found["errors"], "unsafe_refused": found["unsafe_refused"],
                 "not_set_up": missing, "providers": found["providers"], "note": "Not searched because no key is set: " + ", ".join(missing) if missing else ""}
 
     @tool(ONLINE, images=True)
@@ -455,7 +477,7 @@ def register(server: MCPServer) -> None:
         for c in rows:
             v = candidate_view(c)
             out.append(f"candidate {c.id} | {v['source']} | {c.title[:120]} | by {v['creator']} | {v['licence']} "
-                       f"({v['rights_status']}) | {c.duration or '?'}s {c.width or '?'}x{c.height or '?'} | {c.source_url}")
+                       f"({v['rights_status']}) | published {v['published'][:10]} | {c.duration or '?'}s {c.width or '?'}x{c.height or '?'} | {c.source_url}")
             try:
                 out.append(Image(data=preview_picture(c.thumbnail_url), format="jpeg"))
             except StudioError as e:
