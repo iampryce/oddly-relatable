@@ -20,6 +20,7 @@ def header(width: int = W, height: int = H) -> str:
     style = "Style: {name},DejaVu Sans,{size},&H00FFFFFF,&H00FFFFFF,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,{outline},2,{align},70,70,{mv},1"
     styles = [style.format(name="Caption", size=82, outline=7, align=2, mv=round(520 * height / H)),
               style.format(name="Title", size=78, outline=7, align=8, mv=round(230 * height / H)),
+              style.format(name="Label", size=68, outline=6, align=8, mv=round(420 * height / H)),
               style.format(name="Outro", size=96, outline=8, align=5, mv=0),
               style.format(name="Credit", size=28, outline=2, align=1, mv=60)]
     return ("[Script Info]\nScriptType: v4.00+\nWrapStyle: 0\nScaledBorderAndShadow: yes\n"

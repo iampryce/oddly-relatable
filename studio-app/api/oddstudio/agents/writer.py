@@ -112,7 +112,8 @@ def validate(db: Session, project: Project, script: dict) -> dict:
                        "narration": str(s.get("narration", "")).strip()[:600], "basis": str(s.get("basis", ""))[:600],
                        "focus": min(max(focus, 0), 1),
                        "transition": s.get("transition") if s.get("transition") in ("cut", "fade") else "cut",
-                       "sfx_asset_id": s.get("sfx_asset_id") or None})
+                       "sfx_asset_id": s.get("sfx_asset_id") or None,
+                       "text": str(s.get("text") or "").strip()[:80], "sound": bool(s.get("sound"))})
     if not scenes or len(scenes) > 30:
         raise StudioError("a story needs between 1 and 30 scenes")
     return {"title": str(script.get("title") or project.title)[:200], "scenes": scenes,

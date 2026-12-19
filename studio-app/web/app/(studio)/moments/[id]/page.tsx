@@ -54,7 +54,7 @@ export default function Moments() {
           <button className="btn w-full" disabled={!checked.includes(f.identifier) || !!action.busy || working}
             onClick={() => action.run(f.identifier, async () => { await api(`/stories/${id}/films`, {body: {identifier: f.identifier, checked: true}}); setFilms(null); setVideo(null); setPicked([]); })}>Get this film and cut it</button>
         </div>)}</div>}
-        <div className="mt-3"><p className="sub mb-2">Or cut a long video of your own, or one you have permission for:</p><Upload projectId={Number(id)} onDone={reload} /></div>
+        <div className="mt-3"><p className="sub mb-2">Or cut a long video of your own, one you have permission for, or a film for your commentary:</p><Upload projectId={Number(id)} onDone={reload} /></div>
       </section>
 
       {!!data.jobs.length && data.jobs[0].status !== 'done' && <div className="card mb-4"><Jobs jobs={data.jobs.slice(0, 1)} retry={j => action.run('retry', () => api(`/jobs/${j}/retry`, {method: 'POST'}))} /></div>}

@@ -2,7 +2,8 @@
 // window, never the file. The server checks every saved timeline again (api/oddstudio/timeline.py).
 
 export type Clip = {id: string; asset_id: number; in: number; out: number; scene: number | null; focus?: number;
-  transition?: 'cut' | 'fade'; sfx_asset_id?: number | null; fit?: Fit | null};
+  transition?: 'cut' | 'fade'; sfx_asset_id?: number | null; fit?: Fit | null;
+  text?: string; sound?: boolean};
 // crop: full screen. blur: the whole picture over a blurred copy of itself.
 export type Fit = 'crop' | 'blur';
 export type Doc = {clips: Clip[]; muted: number[]; fit?: Fit | null; captions?: boolean | null};

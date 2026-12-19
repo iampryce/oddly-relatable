@@ -20,6 +20,8 @@ class Scene:
     fit: str | None = None        # this clip's own framing; None follows the video
     transition: str = "cut"
     sfx: Path | None = None
+    text: str = ""                # words shown over this clip
+    sound: bool = False           # this clip's own sound at full level, not the quiet background level
 
     @property
     def seconds(self) -> float:
@@ -82,7 +84,7 @@ def assemble(scenes: list[Scene], work: Path, *, lines: list[Line] = (), fit: st
     for i, scene in enumerate(scenes):
         progress(5 + int(65 * i / len(scenes)), f"Scene {i + 1} of {len(scenes)}")
         dst = work / f"scene{i:02d}.mp4"
-        render_scene(scene, dst, scene.fit or fit, original_volume, size)
+        render_scene(scene, dst, scene.fit or fit, 1.0 if scene.sound else original_volume, size)
         parts.append(dst)
     if outro_text:
         dst = work / "outro.mp4"
@@ -97,6 +99,11 @@ def assemble(scenes: list[Scene], work: Path, *, lines: list[Line] = (), fit: st
     # text is laid out for the full-size picture and scaled with it, so a small preview looks like the final video
     text = captions.header(*(text_size or size))
     t = sum(s.seconds for s in scenes)
+    at = 0.0
+    for scene in scenes:
+        if scene.text:
+            text += captions.event(at, at + scene.seconds, "Label", captions.clean(scene.text))
+        at += scene.seconds
     for line in lines:
         if show_captions and line.words:
             text += captions.caption_events(line.words, line.at, caption_words)

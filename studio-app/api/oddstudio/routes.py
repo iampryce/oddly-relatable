@@ -530,8 +530,12 @@ async def upload(request: Request, title: str, basis: str, kind: str = "footage"
     """Import a file you made, or have permission or a licence for. The file is the request body."""
     if kind not in ("footage", "music", "sfx"):
         raise StudioError("kind must be footage, music or sfx")
-    if basis not in ("own", "permission", "licensed"):
-        raise StudioError("say why you may use it: own, permission or licensed")
+    if basis not in ("own", "permission", "licensed", "commentary"):
+        raise StudioError("say why you may use it: own, permission, licensed, or commentary")
+    if basis == "commentary":
+        if kind != "footage" or candidate_id:
+            raise StudioError("commentary excerpts come from a film file you upload yourself")
+        license_name, evidence = "No licence: short excerpts for commentary", "The owner accepted that it may be claimed or blocked."
     if not confirm:
         raise StudioError("confirm that you have the right to use this file")
     if basis == "permission" and (len(evidence.strip()) < 30 or not creator.strip()):

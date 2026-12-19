@@ -170,6 +170,8 @@ export default function TimelinePage() {
               <label><span className="label">Transition</span><select className="input" value={clip.transition || 'cut'} onChange={e => patch({transition: e.target.value as 'cut' | 'fade'})}><option value="cut">Cut</option><option value="fade">Fade through black</option></select></label>
             </div>
             <div className="grid grid-cols-2 gap-2">
+              <label className="col-span-full"><span className="label">Words on screen over this clip</span><input className="input" maxLength={80} value={clip.text || ''} onChange={e => patch({text: e.target.value})} /></label>
+              <label className="col-span-full flex min-h-11 items-center gap-3 text-sm"><input type="checkbox" className="size-5 shrink-0" checked={!!clip.sound} onChange={e => patch({sound: e.target.checked})} />Play this clip&apos;s own sound loud (a quoted line)</label>
               <label><span className="label">Framing of this clip</span><select className="input" value={clip.fit || ''} onChange={e => patch({fit: (e.target.value || null) as Clip['fit']})}>
                 <option value="">Same as the video</option><option value="crop">Full screen</option><option value="blur">Blurred background</option></select></label>
               {(clip.fit || doc.fit) === 'crop' && <label><span className="label">Keep in view: left to right</span><input type="range" className="w-full" min={0} max={1} step={0.05} value={clip.focus ?? 0.5} onChange={e => patch({focus: Number(e.target.value)})} /></label>}

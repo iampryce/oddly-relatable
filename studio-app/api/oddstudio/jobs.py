@@ -143,7 +143,8 @@ def build_video(ctx: Ctx, p, *, preview: bool) -> dict:
         for c in plan["clips"]:
             asset, path = fetch(c["asset_id"])
             scene = render.Scene(source=path, start=c["in"], end=c["out"], has_audio=asset.has_audio,
-                                 focus=c["focus"], transition=c["transition"], fit=c.get("fit"))
+                                 focus=c["focus"], transition=c["transition"], fit=c.get("fit"),
+                                 text=c.get("text", ""), sound=c.get("sound", False))
             if c.get("sfx_asset_id"):
                 scene.sfx = fetch(c["sfx_asset_id"])[1]
             scenes.append(scene)
