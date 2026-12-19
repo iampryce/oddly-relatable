@@ -15,7 +15,9 @@ from .models import (Asset, Candidate, Event, Job, Project, ProjectAsset, Public
                      RightsRecord, ScriptRevision, now)
 from .queue import enqueue
 
-USABLE = {"licensed", "permission", "own"}
+# "commentary" is not a licence: the owner uses short excerpts of someone's film under their own narration, at their own
+# risk. timeline.layout holds such a video to that.
+USABLE = {"licensed", "permission", "own", "commentary"}
 
 
 def log(db: Session, project_id: int | None, message: str) -> None:
@@ -148,8 +150,9 @@ def make_rights(*, status: str, confirmed_by: str, provider: str, source_url: st
         commercial_use=status in ("own", "permission") or bool(a.get("commercial_use")),
         modification=status in ("own", "permission") or bool(a.get("modification")),
         share_alike=status == "licensed" and bool(a.get("share_alike")),
-        attribution=rights.credit_line(title, creator, license_name or a.get("license", "") or "used with permission",
-                                       source_url) if needs_credit else "",
+        attribution=f"Film excerpts for commentary: {title}" if status == "commentary" else
+        rights.credit_line(title, creator, license_name or a.get("license", "") or "used with permission", source_url)
+        if needs_credit else "",
         restrictions=restrictions or " ".join(a.get("restrictions", [])), evidence=evidence)
 
 

@@ -171,8 +171,9 @@ def add(db: Session, project: Project, asset_id: int, numbers: list[int], user: 
     if not numbers or any(n < 0 or n >= len(shots) for n in numbers):
         raise StudioError("pick shots from the list")
     data = timeline.current(db, project)
+    longest = timeline.EXCERPT_MAX if timeline.excerpts(db, {asset.id}) else 30
     new = [{"id": f"m{uuid.uuid4().hex[:10]}", "asset_id": asset.id, "in": shots[n]["start"],
-            "out": min(shots[n]["end"], shots[n]["start"] + 30), "scene": None} for n in numbers]
+            "out": min(shots[n]["end"], shots[n]["start"] + longest), "scene": None} for n in numbers]
     timeline.save(db, project, {**data, "clips": data["clips"] + new}, timeline.revision(db, project), user)
     workflow.refresh_status(db, project)
     db.commit()

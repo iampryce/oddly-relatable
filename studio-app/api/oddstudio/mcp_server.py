@@ -66,6 +66,13 @@ The owner can edit the video on its timeline in the dashboard. A clip lasts exac
 narration that does not fit stops the render: check assemble_short first. Once edited_in_dashboard is true, the saved
 timeline is what renders, and changing a scene's footage with update_script does not change it.
 
+Commentary on a film: the user uploads the film file themselves as "short excerpts for my commentary". This is not a
+licence, and YouTube may claim or block such a video: say so once. To write it: analyse_video (what is said) ->
+get_video_frames (what is seen) -> update_script, one scene per excerpt: start and end at most 8 s apart, your own
+narration (an explanation or opinion, not a retelling in the film's words), short on-screen 'text', and sound=true with no
+narration where a line from the film should be heard. Narration must cover at least 40% of the video. Never ask the user to
+get a film by breaking copy protection, and never describe an excerpt as licensed.
+
 Then for every format: get_render_result -> (the user approves the video in the dashboard) ->
 generate_youtube_metadata -> publish_to_youtube.
 
@@ -193,6 +200,8 @@ class Scene(BaseModel):
     focus: float = Field(0.5, ge=0, le=1, description="horizontal centre to keep when cropping: 0 left, 1 right")
     transition: Literal["cut", "fade"] = "cut"
     sfx_asset_id: int | None = None
+    text: str = Field("", max_length=80, description="words shown on screen over this clip")
+    sound: bool = Field(False, description="play the clip's own sound at full level, for a quoted line")
 
 
 class ScenePlan(BaseModel):
@@ -642,6 +651,8 @@ def register(server: MCPServer) -> None:
                 "script_version": p.script_version, "script_approved": p.script_approved, "script": p.script,
                 "edit": p.edit, "assets": [asset_view(db, a) for a in writer.footage(db, p)],
                 "candidates": db.query(Candidate).filter_by(project_id=p.id).count(),
+                "timeline": [{k: c.get(k) for k in ("asset_id", "in", "out", "text", "sound")}
+                             for c in timeline.current(db, p)["clips"]],
                 "voiceover_ready": bool(p.script_version) and (p.voiceover or {}).get("script_version") == p.script_version,
                 "render": None if not r else {"render_id": r.id, "seconds": r.duration, "approved": r.approved,
                                               "current": workflow.is_current(db, p, r)},

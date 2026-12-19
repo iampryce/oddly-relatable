@@ -14,16 +14,18 @@ clip's own choice wins over the video's, which wins over the studio setting. Non
 """
 from __future__ import annotations
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from .agents import writer
 from .errors import StudioError
-from .models import Asset, Project, Timeline, TimelineRevision, now
+from .models import Asset, Project, RightsRecord, Timeline, TimelineRevision, now
 
 FPS = 30
 MIN_CLIP = 0.2
 MAX_STILL = 60.0        # a picture has no length of its own
 FITS = ("crop", "blur")
+EXCERPT_MAX = 8.0       # seconds of someone's film in one piece
+NARRATED = 0.4          # and this share of such a video, at least, is the owner's commentary
 
 
 def row(db: Session, p: Project) -> Timeline | None:
@@ -37,7 +39,8 @@ def revision(db: Session, p: Project) -> int:
 
 def from_script(p: Project) -> dict:
     clips = [{"id": f"s{i + 1}", "asset_id": s["asset_id"], "in": s["start"], "out": s["end"], "scene": i,
-              "focus": s.get("focus", 0.5), "transition": s.get("transition", "cut"), "sfx_asset_id": s.get("sfx_asset_id")}
+              "focus": s.get("focus", 0.5), "transition": s.get("transition", "cut"), "sfx_asset_id": s.get("sfx_asset_id"),
+              "text": s.get("text", ""), "sound": bool(s.get("sound"))}
              for i, s in enumerate(p.script.get("scenes", [])) if s.get("asset_id")]
     return {"clips": clips, "muted": [], "script_version": p.script_version}
 
@@ -76,7 +79,8 @@ def check(db: Session, p: Project, data: dict) -> dict:
         seen.add(cid)
         clips.append({"id": cid, "asset_id": asset.id, "in": start, "out": end, "scene": scene, "focus": focus,
                       "transition": "fade" if c.get("transition") == "fade" else "cut",
-                      "sfx_asset_id": c.get("sfx_asset_id") or None, "fit": c.get("fit") if c.get("fit") in FITS else None})
+                      "sfx_asset_id": c.get("sfx_asset_id") or None, "fit": c.get("fit") if c.get("fit") in FITS else None,
+                      "text": str(c.get("text") or "").strip()[:80], "sound": bool(c.get("sound"))})
     muted = sorted({m for m in data.get("muted", []) if isinstance(m, int) and 0 <= m < scenes})
     captions = data.get("captions")
     return {"clips": clips, "muted": muted, "script_version": p.script_version,
@@ -144,4 +148,25 @@ def layout(p: Project, data: dict) -> dict:
             over = line["start"] + line["seconds"] - total
             problems.append(f"Line {line['scene'] + 1} runs {over:.1f} s past the end of the video. Lengthen a clip, "
                             "shorten the line, or leave it out.")
+    problems += commentary_problems(p, clips, lines, total)
     return {"clips": clips, "lines": lines, "total": total, "problems": problems}
+
+
+def excerpts(db: Session, asset_ids: set[int]) -> set[int]:
+    """Which of these files are someone's film, used only as commentary excerpts."""
+    latest = {r.asset_id: r.status for r in db.query(RightsRecord).filter(RightsRecord.asset_id.in_(asset_ids))
+              .order_by(RightsRecord.id)}
+    return {a for a, status in latest.items() if status == "commentary"}
+
+
+def commentary_problems(p: Project, clips: list, lines: list, total: float) -> list[str]:
+    films = excerpts(object_session(p), {c["asset_id"] for c in clips}) if clips else set()
+    if not films:
+        return []
+    out = [f"Clip {n} shows {c['length']:.0f} s of a film. Keep each excerpt to {EXCERPT_MAX:.0f} s."
+           for n, c in enumerate(clips, 1) if c["asset_id"] in films and c["length"] > EXCERPT_MAX + 0.05]
+    said = sum(x["seconds"] for x in lines if x["start"] is not None and not x["muted"])
+    if said < NARRATED * total:
+        out.append(f"A video with film excerpts needs your commentary: narration covers {said:.0f} s of {total:.0f} s, "
+                   f"and it needs at least {NARRATED * total:.0f} s.")
+    return out
