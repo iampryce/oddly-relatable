@@ -4,6 +4,7 @@ needing a paid licence; they cannot be downloaded here.
 The key goes in a header, never in the address. Coverr's docs say file addresses may be signed and expire, so they
 are fetched again when a clip is approved. https://api.coverr.co/docs/
 """
+from .. import recency
 from ..errors import StudioError
 from ..net import get_json
 from ..secrets_store import secret
@@ -17,6 +18,7 @@ LICENCE, PREMIUM = "Coverr License", "Coverr Premium"
 class Coverr(Provider):
     key, name, needs, note = "coverr", "Coverr", "coverr_api_key", STAGED
     per_hour = 50
+    popularity = "views and downloads"
     cache_seconds = 6 * 3600      # previews stop working when their signed address expires
 
     def _get(self, http, url: str, **params) -> dict:
@@ -40,9 +42,11 @@ class Coverr(Provider):
                    source_url=f"https://coverr.co/videos/{v.get('slug') or v['id']}", download_url="" if premium else file,
                    preview_url=urls.get("mp4_preview") or file or "", thumbnail_url=v.get("thumbnail") or v.get("poster", ""),
                    duration=number(v.get("duration")), width=v.get("max_width"), height=v.get("max_height"),
-                   license_name=PREMIUM if premium else LICENCE, license_url="https://coverr.co/license")
+                   license_name=PREMIUM if premium else LICENCE, license_url="https://coverr.co/license",
+                   published_at=recency.stamp(v.get("published_at")),
+                   stats=recency.counts(views=v.get("views"), downloads=v.get("downloads")))
 
-    def search(self, http, query, limit):
+    def search(self, http, query, limit, since=None):
         data = self._get(http, API, query=query, page_size=limit, urls="true",
                          filter="is_ai_generated:false")
         return [h for v in data.get("hits", []) if (h := self._hit(v))]

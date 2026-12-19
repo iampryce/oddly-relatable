@@ -2,6 +2,7 @@
 videos, so a chosen video must be obtained as a file from its creator and imported with their permission."""
 import re
 
+from .. import recency
 from ..net import get_json
 from ..secrets_store import secret
 from .base import Hit, Provider, plain
@@ -20,17 +21,20 @@ def iso_seconds(value: str) -> float | None:
 class YouTube(Provider):
     key, name, needs, downloads = "youtube", "YouTube (discovery only)", "youtube_api_key", False
     kind = "Web video"
+    filters_date = True
+    popularity = "views, likes and comments"
     note = "Finds videos; ask the creator for the file and permission. Nothing is downloaded from YouTube."
 
-    def search(self, http, query, limit):
+    def search(self, http, query, limit, since=None):
         key = secret(self.needs)
         found = get_json(http, API + "search", params={"key": key, "part": "snippet", "type": "video", "q": query,
                                                        "maxResults": limit,
-                                                       "safeSearch": "strict"})
+                                                       "safeSearch": "strict",
+                                                       **({"publishedAfter": f"{since:%Y-%m-%dT%H:%M:%SZ}"} if since else {})})
         ids = [i["id"]["videoId"] for i in found.get("items", [])]
         if not ids:
             return []
-        data = get_json(http, API + "videos", params={"key": key, "part": "snippet,contentDetails,status", "id": ",".join(ids)})
+        data = get_json(http, API + "videos", params={"key": key, "part": "snippet,contentDetails,status,statistics", "id": ",".join(ids)})
         hits = []
         for v in data.get("items", []):
             sn = v["snippet"]
@@ -40,5 +44,9 @@ class YouTube(Provider):
                             thumbnail_url=sn.get("thumbnails", {}).get("high", {}).get("url", ""),
                             duration=iso_seconds(v.get("contentDetails", {}).get("duration", "")),
                             license_name=v.get("status", {}).get("license", ""),
-                            license_url="https://support.google.com/youtube/answer/2797468"))
+                            license_url="https://support.google.com/youtube/answer/2797468",
+                            published_at=recency.stamp(sn.get("publishedAt")),
+                            stats=recency.counts(views=v.get("statistics", {}).get("viewCount"),
+                                                 likes=v.get("statistics", {}).get("likeCount"),
+                                                 comments=v.get("statistics", {}).get("commentCount"))))
         return hits

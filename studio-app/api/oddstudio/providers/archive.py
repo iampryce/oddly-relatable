@@ -1,6 +1,8 @@
 import re
+from datetime import timedelta
 from urllib.parse import quote
 
+from .. import recency
 from ..net import get_json
 from .base import Hit, Provider, number, plain
 
@@ -13,16 +15,22 @@ COLLECTIONS = ("prelinger", "FedFlix", "nasa", "usnationalarchives")
 class InternetArchive(Provider):
     key, name = "internet_archive", "Internet Archive"
     kind = "Archive and documentary film"
+    filters_date = True
+    popularity = "downloads and reviews"
     note = "Historical film from curated collections. Check each item's licence."
 
-    def search(self, http, query, limit):
+    def search(self, http, query, limit, since=None):
         words = " AND ".join(re.findall(r"[A-Za-z0-9]+", query)[:5])
         if not words:
             return []
+        # added to the archive since then, and not dated as an older work (undated items stay)
+        recent = (f" AND publicdate:[{since:%Y-%m-%d} TO 9999-12-31]"
+                  f" AND -date:[0000-01-01 TO {since - timedelta(days=1):%Y-%m-%d}]") if since else ""
         data = get_json(http, "https://archive.org/advancedsearch.php", params={
             "q": f"(title:({words}) OR subject:({words}) OR description:({words})) AND mediatype:movies "
-                 f"AND collection:({' OR '.join(COLLECTIONS)})",
-            "fl[]": ["identifier", "title", "description", "creator", "licenseurl", "subject", "collection"], "rows": limit, "output": "json"})
+                 f"AND collection:({' OR '.join(COLLECTIONS)})" + recent,
+            "fl[]": ["identifier", "title", "description", "creator", "licenseurl", "subject", "collection",
+                     "date", "publicdate", "downloads", "num_reviews"], "rows": limit, "output": "json"})
         hits = []
         for d in data.get("response", {}).get("docs", []):
             ident = d["identifier"]
@@ -32,7 +40,9 @@ class InternetArchive(Provider):
                 source_url=f"https://archive.org/details/{quote(ident)}", description=plain(d.get("description")),
                 creator=plain(creator, 300), license_url=d.get("licenseurl", ""),
                 thumbnail_url=f"https://archive.org/services/img/{quote(ident)}", raw=d,
-                tags=plain(d.get("subject"), 500)))
+                tags=plain(d.get("subject"), 500), published_at=recency.stamp(d.get("publicdate")),
+                original_date=recency.stamp(d.get("date")),
+                stats=recency.counts(downloads=d.get("downloads"), reviews=d.get("num_reviews"))))
         return hits
 
     def resolve(self, http, hit):

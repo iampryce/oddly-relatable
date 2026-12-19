@@ -11,7 +11,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import ConfigDict, BaseModel, Field
 from sqlalchemy.orm import Session
 
-from . import assets, discovery, formats, moments, net, options, providers, rights, secrets_store, timeline, usage, voice, workflow, youtube
+from . import assets, discovery, formats, moments, net, options, providers, recency, rights, secrets_store, timeline, usage, voice, workflow, youtube
 from .agents import publisher, research, writer
 from .auth import current_user
 from .config import get_settings
@@ -39,14 +39,15 @@ def job_json(j: Job, titles: dict | None = None) -> dict:
             "story": (titles or {}).get(j.project_id, "")}
 
 
-def candidate_json(c: Candidate) -> dict:
+def candidate_json(c: Candidate, period: str = "any") -> dict:
     p = providers.ALL.get(c.provider)
     downloads = bool(p) and rights.downloadable(p.downloads, c.license_name)
     permitted = bool((c.permission or {}).get("confirmed_by"))
     gate = rights.acquisition(p.name if p else c.provider, bool(p) and p.downloads, c.rights, c.license_name, permitted)
     return {**row(c, "id", "project_id", "provider", "title", "description", "creator", "source_url", "thumbnail_url",
                   "preview_url", "duration", "width", "height", "license_name", "license_url", "rights", "score", "reason", "status",
-                  "permission"),
+                  "permission", "published_at", "original_date", "popularity"),
+            "in_period": recency.within(period, c.published_at or "", c.original_date or ""),
             "downloads": downloads, "acquisition": gate, "source_type": p.kind if p else ""}
 
 
@@ -163,8 +164,9 @@ def story(pid: int, db: Session = Depends(get_db)):
                           "clips": clips},
             "youtube": p.youtube, "footage": [asset_json(db, a) for a in footage],
             # the last search: what each source did, and its results in order ("research" above is the history)
-            "search": {k: (p.research or {}).get(k, empty) for k, empty in (("report", []), ("latest", []), ("errors", {}))},
-            "candidates": [candidate_json(c) for c in db.query(Candidate).filter_by(project_id=pid).order_by(Candidate.score.desc())
+            "search": {k: (p.research or {}).get(k, empty) for k, empty in (("report", []), ("latest", []), ("errors", {}))}
+            | {"settings": (p.research or {}).get("settings")},
+            "candidates": [candidate_json(c, (p.research or {}).get("settings", {}).get("period", "any")) for c in db.query(Candidate).filter_by(project_id=pid).order_by(Candidate.score.desc())
                            if discovery.shown(c)],
             "scene_plan": (p.research or {}).get("scene_plan", []),
             "render": render_json(db, render, p) if render else None, "timeline_revision": timeline.revision(db, p),
@@ -189,7 +191,13 @@ def delete_story(pid: int, db: Session = Depends(get_db)):
     return {}
 
 
-class Search(BaseModel):
+class Recency(BaseModel):
+    """Left empty: the last 10 years, ranked by popularity (recency.py)."""
+    period: str | None = None
+    ranking: str | None = None
+
+
+class Search(Recency):
     queries: list[str] = []
     providers: list[str] | None = None
 
@@ -198,7 +206,7 @@ class Search(BaseModel):
 def search(pid: int, body: Search, db: Session = Depends(get_db)):
     p = workflow.project(db, pid)
     queries = body.queries or research.queries_for(p.prompt or p.title)
-    return research.search(db, p, queries, body.providers)
+    return research.search(db, p, queries, body.providers, period=body.period, ranking=body.ranking)
 
 
 class Approval(BaseModel):
@@ -228,21 +236,22 @@ def approve_candidate(cid: int, body: Approval, db: Session = Depends(get_db), u
 
 
 @router.post("/stories/{pid}/search-scenes")
-def search_scenes(pid: int, db: Session = Depends(get_db)):
+def search_scenes(pid: int, body: Recency | None = None, db: Session = Depends(get_db)):
     """Footage for each scene of the script (or for the idea, before there is one)."""
     p = workflow.project(db, pid)
     plan = discovery.auto_plan(p.prompt or p.title, p.script.get("scenes", []), p.content_format)
-    return research.search_scenes(db, p, plan)
+    body = body or Recency()
+    return research.search_scenes(db, p, plan, period=body.period, ranking=body.ranking)
 
 
-class More(BaseModel):
+class More(Recency):
     scene: int | None = None
 
 
 @router.post("/stories/{pid}/search-more")
 def search_more(pid: int, body: More, db: Session = Depends(get_db)):
     """Further results when none of those shown will do."""
-    return research.more(db, workflow.project(db, pid), body.scene)
+    return research.more(db, workflow.project(db, pid), body.scene, period=body.period, ranking=body.ranking)
 
 
 @router.post("/candidates/{cid}/reject")

@@ -25,13 +25,13 @@ def _dir():
     return d
 
 
-def _path(provider, query: str, limit: int):
-    name = hashlib.sha256(f"{provider.key}|{query.lower()}|{limit}".encode()).hexdigest()
+def _path(provider, query: str, limit: int, period: str, ranking: str):
+    name = hashlib.sha256(f"{provider.key}|{query.lower()}|{limit}|{period}|{ranking}".encode()).hexdigest()
     return _dir() / f"{name}.json"
 
 
-def get(provider, query: str, limit: int) -> list[Hit] | None:
-    path = _path(provider, query, limit)
+def get(provider, query: str, limit: int, period: str, ranking: str) -> list[Hit] | None:
+    path = _path(provider, query, limit, period, ranking)
     try:
         if time.time() - path.stat().st_mtime > min(SECONDS, provider.cache_seconds):
             return None
@@ -40,8 +40,8 @@ def get(provider, query: str, limit: int) -> list[Hit] | None:
         return None
 
 
-def put(provider, query: str, limit: int, hits: list[Hit]) -> None:
-    path = _path(provider, query, limit)
+def put(provider, query: str, limit: int, period: str, ranking: str, hits: list[Hit]) -> None:
+    path = _path(provider, query, limit, period, ranking)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps([{**asdict(h), "raw": {}} for h in hits]))
     tmp.replace(path)

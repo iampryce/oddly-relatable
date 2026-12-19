@@ -7,6 +7,7 @@ import Brand, {brandName} from './Brand';
 import {Badge, Empty, Problem, Thumb} from './ui';
 import Upload from './Upload';
 import {selectable} from '@/lib/picking';
+import {dateText, popularityText} from '@/lib/recency';
 
 export type Picking = {ids: number[]; toggle: (id: number) => void};
 
@@ -36,6 +37,7 @@ function Card({c, reload, picks}: {c: any; reload: () => void; picks?: Picking})
         <a className="link tap" href={c.source_url} target="_blank" rel="noreferrer">Watch on {brandName(c.provider)} ↗</a></p> : null}
       <p className="font-semibold leading-snug">{c.title.replace(/\.(webm|ogv|mp4|mov)$/i, '')}</p>
       <p className="mb-3 mt-1 flex items-center gap-2 text-sm text-muted"><Brand name={c.provider} size={15} />{brandName(c.provider)} · {c.source_type} · {clock(c.duration)}</p>
+      <p className="-mt-2 mb-3 text-sm text-muted">{dateText(c)}<br />{popularityText(c.popularity)}</p>
       <div className="mb-3">
         {permitted ? <Badge value="permission" label="Permission confirmed" />
           : allowed ? <Badge value="allowed" label="Free to use" />

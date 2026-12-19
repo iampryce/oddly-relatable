@@ -131,7 +131,7 @@ class OneSearch(StudioTest):
     def test_a_search_answers_with_its_own_results_not_the_storys_older_ones(self):
         p = workflow.create_project(self.db, "one story")
         answers = {"cat walking": [hit(1, "Cat walking", duration=20, height=1080)], "street fight": [hit(2, "Street fight")]}
-        with mock.patch.object(providers.ALL["wikimedia"], "search", side_effect=lambda h, q, n: answers.get(q, [])):
+        with mock.patch.object(providers.ALL["wikimedia"], "search", side_effect=lambda h, q, n, **_: answers.get(q, [])):
             research.search(self.db, p, ["cat walking"], only=["wikimedia"])
             found = research.search(self.db, p, ["street fight"], only=["wikimedia"])
         self.assertEqual([self.db.get(Candidate, i).title for i in found["ranked"]], ["Street fight"])
@@ -143,7 +143,7 @@ class MoreResults(StudioTest):
         p = workflow.create_project(self.db, "more")
         asked = []
 
-        def answer(http, query, limit):
+        def answer(http, query, limit, **_):
             asked.append(limit)
             return [hit(i, f"Flood {i}", duration=20 + i) for i in range(min(limit, 25))]
         with mock.patch.object(providers.ALL["wikimedia"], "search", side_effect=answer), \
@@ -162,7 +162,7 @@ class MoreResults(StudioTest):
     def test_a_story_searched_before_searches_were_remembered_can_still_ask_for_more(self):
         p = workflow.create_project(self.db, "old")
         with mock.patch.object(providers.ALL["wikimedia"], "search",
-                               side_effect=lambda http, q, limit: [hit(i, f"Flood {i}", duration=20 + i) for i in range(limit)]), \
+                               side_effect=lambda http, q, limit, **_: [hit(i, f"Flood {i}", duration=20 + i) for i in range(limit)]), \
                 mock.patch.object(providers.ALL["internet_archive"], "search", return_value=[]):
             research.search(self.db, p, ["flood water"], only=["wikimedia"])
             p.research = {k: v for k, v in p.research.items() if k != "last_search"}
@@ -227,8 +227,8 @@ class Sources(StudioTest):
 
     def test_saved_answers_survive_a_restart_and_the_hourly_limit_holds(self):
         coverr = providers.ALL["coverr"]
-        search_cache.put(coverr, "a couple", 5, [hit(1, "Couple", provider="coverr")])
-        self.assertEqual(search_cache.get(coverr, "A Couple", 5)[0].title, "Couple")
+        search_cache.put(coverr, "a couple", 5, "10y", "popularity", [hit(1, "Couple", provider="coverr")])
+        self.assertEqual(search_cache.get(coverr, "A Couple", 5, "10y", "popularity")[0].title, "Couple")
         with mock.patch.object(coverr, "per_hour", 2), mock.patch.object(coverr, "min_interval", 0):
             for _ in range(2):
                 with search_cache.turn(coverr):
@@ -288,7 +288,7 @@ class Search(StudioTest):
         wikimedia = providers.ALL["wikimedia"]
         running, peak, calls = [], [], []
 
-        def slow(http, query, limit):
+        def slow(http, query, limit, **_):
             running.append(1)
             peak.append(len(running))
             calls.append(query)
@@ -296,14 +296,14 @@ class Search(StudioTest):
             running.pop()
             return []
         with mock.patch.object(wikimedia, "search", side_effect=slow):
-            research.gather([wikimedia], ["one two", "three four", "five six"], 5)
-            research.gather([wikimedia], ["one two"], 5)
+            research.gather([wikimedia], ["one two", "three four", "five six"], 5, "any", "relevance")
+            research.gather([wikimedia], ["one two"], 5, "any", "relevance")
         self.assertEqual((max(peak), len(calls)), (1, 3))       # the second time came from the saved answer
 
     def test_a_source_that_refuses_is_not_hammered(self):
         wikimedia = providers.ALL["wikimedia"]
         with mock.patch.object(wikimedia, "search", side_effect=StudioError("HTTP 429")) as search:
-            _, errors = research.gather([wikimedia], ["a flood", "a fire", "a storm"], 5)
+            _, errors = research.gather([wikimedia], ["a flood", "a fire", "a storm"], 5, "any", "relevance")
         self.assertEqual(search.call_count, 2)
         self.assertIn("429", errors["wikimedia"])
 
@@ -312,7 +312,7 @@ class Search(StudioTest):
         seen = []
 
         def answer(provider):
-            def search(http, query, limit):
+            def search(http, query, limit, **_):
                 seen.append((provider, query))
                 return [hit(f"{provider}-{query}", f"{query} by {provider}", provider=provider, duration=20)]
             return search
