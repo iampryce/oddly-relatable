@@ -29,7 +29,7 @@ export default function ClipLook({storyId, aspect, doc, clip, change, reshape}: 
         <label><span className="label">Shape</span><select className="input" value={aspect} onChange={e => reshape(e.target.value)}>
           <option value="9:16">Vertical (9:16)</option><option value="1:1">Square (1:1)</option><option value="16:9">Wide (16:9)</option></select></label>
         <label><span className="label">Volume: {Math.round((doc.look?.volume ?? 1) * 100)}%</span><input type="range" className="w-full" min={0} max={2} step={0.05} value={doc.look?.volume ?? 1} onChange={e => change({...doc, look: {...doc.look, volume: Number(e.target.value)}})} /></label>
-        <label><span className="label">Opening hook (first 2.5 s)</span><input className="input" maxLength={80} value={doc.hook || ''} onChange={e => change({...doc, hook: e.target.value})} /></label>
+        <label><span className="label">Top headline (entire video)</span><input className="input" maxLength={80} value={doc.hook || ''} onChange={e => change({...doc, hook: e.target.value})} /><span className="sub text-xs">Stays in the top safe area from the first frame to the end.</span></label>
       </div>
 
       {clip && <div className="space-y-3 border-t border-line pt-3">
