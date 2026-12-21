@@ -218,7 +218,7 @@ def assemble(scenes: list[Scene], work: Path, *, lines: list[Line] = (), fit: st
     if volume != 1.0:       # after the loudness levelling, which would otherwise undo it
         audio = audio.removesuffix("[a]") + f",volume={volume:.2f},alimiter=limit=0.95[a]"
     media.ffmpeg(*args, "-filter_complex", f"[0:v]{f'pad={canvas[0]}:{canvas[1]}:0:{(canvas[1] - size[1]) // 2}:black,' if canvas else ''}ass=text.ass[v];{audio}", "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}",
-                 "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-c:a", "aac", "-b:a", "192k",
+                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "192k",
                  "-movflags", "+faststart", "final.mp4", cwd=work)
     return work / "final.mp4", total
 
