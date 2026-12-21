@@ -588,16 +588,20 @@ async def upload(request: Request, title: str, basis: str, kind: str = "footage"
                  license_name: str = "", license_url: str = "", evidence: str = "", project_id: int | None = None,
                  candidate_id: int | None = None, confirm: bool = False, db: Session = Depends(get_db),
                  user: str = Depends(current_user)):
-    """Import a file you made, or have permission or a licence for. The file is the request body."""
+    """Import a file. The file is the request body. A video may be added without a reason (`unrecorded`)."""
     if kind not in ("footage", "music", "sfx"):
         raise StudioError("kind must be footage, music or sfx")
-    if basis not in ("own", "permission", "licensed", "commentary"):
+    if basis == "unrecorded":
+        if kind != "footage" or candidate_id:
+            raise StudioError("only a video file of your own choosing can be added without saying why you may use it")
+        evidence = "Added without recording a licence or permission."
+    elif basis not in ("own", "permission", "licensed", "commentary"):
         raise StudioError("say why you may use it: own, permission, licensed, or commentary")
     if basis == "commentary":
         if kind != "footage" or candidate_id:
             raise StudioError("commentary excerpts come from a film file you upload yourself")
         license_name, evidence = "No licence: short excerpts for commentary", "The owner accepted that it may be claimed or blocked."
-    if not confirm:
+    if not confirm and basis != "unrecorded":
         raise StudioError("confirm that you have the right to use this file")
     if basis == "permission" and (len(evidence.strip()) < 30 or not creator.strip()):
         raise StudioError("record the creator and who agreed, how and when (at least 30 characters)")

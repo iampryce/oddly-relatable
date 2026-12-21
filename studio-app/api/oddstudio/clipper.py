@@ -18,7 +18,8 @@ from sqlalchemy.orm import Session
 from . import clips, detect, discovery, media, moments, net, providers, rights, workflow
 from .agents import research, writer
 from .errors import StudioError
-from .models import Asset, Candidate, Job, Project, ProjectAsset, now
+from .models import (Asset, Candidate, Job, Project, ProjectAsset, Publication, Render, ResearchSession, RightsRecord,
+                     ScriptRevision, Timeline, TimelineRevision, now)
 from .providers import Hit
 from .providers.base import number, plain
 from .queue import enqueue
@@ -348,3 +349,52 @@ def make_clip(db: Session, p: Project, user: str, *, start: float, end: float, t
         _write_suggestions(db, asset, [{**s, "status": "used", "story_id": made["story_id"]} if s["id"] == suggestion_id else s
                                        for s in read_suggestions(asset)])
     return made
+
+
+def _published(db: Session, p: Project) -> bool:
+    return bool(db.query(Publication).filter_by(project_id=p.id).count())
+
+
+def _idle(db: Session, stories: list[Project]) -> None:
+    if db.query(Job).filter(Job.project_id.in_([p.id for p in stories]), Job.status.in_(("running", "cancelling"))).count():
+        raise StudioError("something is still being made from it: cancel that or wait for it to finish, then delete")
+
+
+def _erase(db: Session, p: Project) -> list[str]:
+    """Delete a story's rows and name the rendered files to remove once that is saved."""
+    keys = [k for r in db.query(Render).filter_by(project_id=p.id) for k in (r.video_key, r.thumbnail_key) if k]
+    db.query(ProjectAsset).filter_by(project_id=p.id).delete()
+    for model in (Candidate, Render, Job, ResearchSession, ScriptRevision, Timeline, TimelineRevision):
+        db.query(model).filter_by(project_id=p.id).delete()
+    db.delete(p)
+    db.flush()
+    return keys
+
+
+def delete_clip(db: Session, p: Project) -> None:
+    """A clip and its rendered files, for good."""
+    if _published(db, p):
+        raise StudioError("a published clip is kept as a record and cannot be deleted")
+    _idle(db, [p])
+    keys = _erase(db, p)
+    db.commit()
+    for key in keys:
+        storage().delete(key)
+
+
+def delete_video(db: Session, p: Project) -> None:
+    """A video and the clips made from it, with their files. A published clip stays, and so does the video file it or any
+    other story still uses."""
+    if not (p.research or {}).get("clipper"):
+        raise StudioError("that is not a video in the clipper")
+    clips_ = [c for c in made_from(db, p) if not _published(db, c)]
+    _idle(db, [p, *clips_])
+    asset = video_of(db, p)
+    keys = [k for story in [*clips_, p] for k in _erase(db, story)]
+    if asset is not None and not db.query(ProjectAsset).filter_by(asset_id=asset.id).count():
+        keys += [k for k in (asset.storage_key, asset.thumbnail_key, _key(asset.id, "suggestions")) if k]
+        db.query(RightsRecord).filter_by(asset_id=asset.id).delete()
+        db.delete(asset)
+    db.commit()
+    for key in keys:
+        storage().delete(key)

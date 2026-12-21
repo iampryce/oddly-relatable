@@ -44,7 +44,7 @@ class Settings:
     piper_bin: str = field(default_factory=lambda: _env("PIPER_BIN", "piper"))
     piper_voices_dir: str = field(default_factory=lambda: _env("PIPER_VOICES_DIR"))
     whisper_cache: str = field(default_factory=lambda: _env("WHISPER_CACHE"))
-    max_upload_bytes: int = field(default_factory=lambda: int(_env("MAX_UPLOAD_MB", "500")) * 1024 * 1024)
+    max_upload_bytes: int = field(default_factory=lambda: int(_env("MAX_UPLOAD_MB", "1024")) * 1024 * 1024)
     public_url: str = field(default_factory=lambda: _env("PUBLIC_URL"))
     mcp_public_url: str = field(default_factory=lambda: _env("MCP_PUBLIC_URL", "http://localhost:8001").rstrip("/"))
     job_timeout_seconds: int = field(default_factory=lambda: int(_env("JOB_TIMEOUT_SECONDS", "1800")))

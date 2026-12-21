@@ -44,8 +44,8 @@ export default function ClipperVideo() {
     <>
       <Header title={data.title} sub={data.video ? `${stamp(duration)} · transcript ${data.transcript}` : 'No file yet'}>
         <Link className="btn" href="/clipper">Back to library</Link>
-        <button className="btn btn-danger" disabled={!!action.busy} onClick={() => confirm('Remove this video from the clipper? Clips already made and the file in your footage library stay.')
-          && action.run('gone', async () => { await api(`/stories/${id}`, {method: 'DELETE'}); router.push('/clipper'); })}>Remove</button>
+        <button className="btn btn-danger" disabled={!!action.busy} onClick={() => confirm(`Delete this video and its ${data.made.length} clip${data.made.length === 1 ? '' : 's'} for good? The files are removed from the server, so download anything you want to keep first. Published clips are kept.`)
+          && action.run('gone', async () => { await api(`/clipper/videos/${id}`, {method: 'DELETE'}); router.push('/clipper'); })}>Delete video</button>
       </Header>
       <Problem error={action.error || error} />
       {data.job && data.job.status !== 'done' && <div className="card mb-4"><Jobs jobs={[data.job]} retry={j => action.run('retry', () => api(`/jobs/${j}/retry`, {method: 'POST'}))} /></div>}
@@ -114,6 +114,8 @@ export default function ClipperVideo() {
           {m.video ? <video src={m.video} poster={m.thumbnail} controls preload="none" className="mb-2 aspect-[9/16] w-full rounded-lg bg-black" />
             : <p className="sub mb-2">{m.status === 'failed' ? m.error : 'Making this clip…'}</p>}
           <p className="mb-2 font-semibold leading-snug">{m.title}</p>
+          <button className="btn btn-danger mb-2" disabled={!!action.busy} onClick={() => confirm(`Delete the clip “${m.title}” for good? Download it first if you want to keep it.`)
+            && action.run(`del${m.story_id}`, () => api(`/clipper/clips/${m.story_id}`, {method: 'DELETE'}))}>Delete clip</button>
           {m.out_of_date && <p className="mb-2 text-sm text-accent">Edited since this was rendered.</p>}
           <div className="flex flex-wrap items-center gap-2"><Badge value={m.approved ? 'approved' : m.status} />
             <Link className="btn btn-primary" href={`/timeline/${m.story_id}`}>Edit</Link>

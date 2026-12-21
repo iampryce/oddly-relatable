@@ -4,9 +4,10 @@ from unittest import mock
 
 from oddstudio import captions, clipper, clips, detect, media, providers, render, timeline, workflow
 from oddstudio.errors import StudioError
-from oddstudio.models import Candidate, Job, Project
+from oddstudio.models import Asset, Candidate, Job, Project, Render
 from oddstudio.providers import Hit
 from oddstudio.providers.archive import runtime_seconds
+from oddstudio.storage import storage
 
 from .helpers import StudioTest, make_clip
 
@@ -151,6 +152,37 @@ class Studio(StudioTest):
         r = api.put(f"/api/media/upload?title=Sitcom&basis=own&confirm=true&project_id={pid}", content=src.read_bytes())
         self.assertEqual(r.status_code, 200, r.text)
         return pid
+
+    def test_a_video_can_be_added_without_a_licence_and_the_record_says_so(self):
+        api = self.client()
+        pid = api.post("/api/clipper/videos", json={"title": "Mine"}).json()["story_id"]
+        src = make_clip(self.tmp / "n.mp4", 6).read_bytes()
+        r = api.put(f"/api/media/upload?title=Mine&basis=unrecorded&project_id={pid}", content=src)
+        self.assertEqual(r.status_code, 200, r.text)
+        rights = r.json()["rights"]
+        self.assertEqual((rights["status"], rights["commercial_use"]), ("unrecorded", False))
+        workflow.require_usable(self.db, r.json()["id"])
+        self.assertEqual(api.put("/api/media/upload?title=S&basis=unrecorded&kind=music", content=src).status_code, 409)
+
+    def test_deleting_a_video_removes_its_clips_and_files(self):
+        api = self.client()
+        pid = self.analysed(api)
+        first = api.get(f"/api/clipper/videos/{pid}").json()["suggestions"][0]
+        with mock.patch.object(clips, "faces_in", return_value=[]):
+            body = {"start": first["start"], "end": first["end"]}
+            one, two = [api.post(f"/api/clipper/videos/{pid}/clips", json=body).json()["story_id"] for _ in range(2)]
+            self.run_jobs()
+        asset = clipper.video_of(self.db, self.db.get(Project, pid))
+        asset_id, source = asset.id, storage().local_path(asset.storage_key)
+        rendered = [storage().local_path(r.video_key) for r in self.db.query(Render)]
+        self.assertTrue(source.exists() and len(rendered) == 2 and all(f.exists() for f in rendered))
+        self.assertEqual(api.delete(f"/api/clipper/clips/{one}").status_code, 200)
+        self.assertEqual((source.exists(), sum(f.exists() for f in rendered)), (True, 1))
+        self.assertEqual(api.delete(f"/api/clipper/videos/{pid}").status_code, 200)
+        self.db.expire_all()
+        self.assertEqual((self.db.get(Project, pid), self.db.get(Project, two), self.db.get(Asset, asset_id)), (None, None, None))
+        self.assertFalse(source.exists() or any(f.exists() for f in rendered))
+        self.assertEqual(api.get("/api/clipper/library").json()["videos"], [])
 
     def words(self):
         said = talk(["Why would you say that to me?", "I did not mean it.", "You never do, do you?", "Listen to me.",

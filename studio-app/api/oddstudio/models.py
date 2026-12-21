@@ -109,7 +109,7 @@ class RightsRecord(Base):
     __tablename__ = "rights_records"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     asset_id: Mapped[int] = mapped_column(ForeignKey("media_assets.id", ondelete="CASCADE"), index=True)
-    status: Mapped[str] = mapped_column(String(32))          # licensed | permission | own | revoked
+    status: Mapped[str] = mapped_column(String(32))          # licensed | permission | own | commentary | unrecorded | revoked
     provider: Mapped[str] = mapped_column(String(32), default="")
     source_url: Mapped[str] = mapped_column(String(1000), default="")
     creator: Mapped[str] = mapped_column(String(300), default="")
