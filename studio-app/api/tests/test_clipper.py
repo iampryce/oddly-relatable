@@ -357,6 +357,17 @@ class Studio(StudioTest):
         self.assertEqual((len(kept), kept[0]["size"], kept[0]["color"]), (1, 140, "#00FF00"))
 
 
+    def test_top_headline_uses_top_band_and_stays_for_entire_video(self):
+        src = make_clip(self.tmp / "headline.mp4", 6, "1280x720")
+        work = self.tmp / "headline"
+        work.mkdir()
+        with mock.patch.object(captions, "event", wraps=captions.event) as event:
+            render.assemble([render.Scene(source=src, start=0, end=5, has_audio=True, fit="crop")], work,
+                            fit="crop", original_volume=1.0, hook="Women always have the worst timing",
+                            size=(1080, 1080), canvas=(1080, 1920))
+        event.assert_any_call(0, 5.0, "Label", "Women always have the worst timing")
+
+
 class Finding(StudioTest):
     def hit(self, provider="internet_archive", licence="http://creativecommons.org/publicdomain/mark/1.0/", title="Old Comedy"):
         return Hit(provider=provider, external_id="old1", title=title, source_url="https://archive.org/details/old1",
