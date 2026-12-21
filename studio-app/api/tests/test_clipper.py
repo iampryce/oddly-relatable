@@ -55,6 +55,15 @@ class Detecting(StudioTest):
             self.assertTrue(20 <= m["end"] - m["start"] <= 30)
         self.assertFalse({m["start"] for m in first} & {m["start"] for m in more})
 
+    def test_rapid_talk_over_quick_cuts_is_not_called_action(self):
+        sentences = clips.sentences(talk(["Get me the desk now."] * 60, gap=0.1))
+        for s in sentences:
+            s["end"] = s["start"] + 1.5
+        signals = {"loud": [-30.0] * 600, "loud_step": 0.5, "motion": [1.0] * 100 + [20.0] * 200, "cuts": [float(t) for t in range(300)]}
+        found = detect.find(sentences, signals, 250)
+        self.assertTrue(found)
+        self.assertNotIn("action", [m["kind"] for m in found])
+
     def test_action_without_words_is_found_from_picture_and_sound(self):
         signals = {"loud": [-35.0] * 80 + [-12.0] * 40 + [-35.0] * 80, "loud_step": 0.5,
                    "motion": [1.0] * 40 + [30.0] * 20 + [1.0] * 40, "cuts": [float(t) for t in range(40, 60)]}

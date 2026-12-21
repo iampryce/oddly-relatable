@@ -15,6 +15,7 @@ EACH = 3                  # suggestions per length, at most
 OVERLAP = 0.2             # two suggestions may share this much of the shorter one
 SILENT_GAP = 6.0          # a longer stretch without words is judged by picture and sound
 SILENT_PIECE = 8.0
+TALKING = 1.0             # words a second: where people talk this much, quick cuts are a conversation, not action
 
 KINDS = {"funny": "Funny moment", "argument": "Argument", "emotional": "Emotional moment", "romantic": "Romantic moment",
          "dramatic": "Dramatic moment", "reaction": "Strong reaction", "memorable": "Memorable line",
@@ -90,7 +91,11 @@ def measure(pieces: list[dict], signals: dict) -> None:
         movement = _between(motion, 1.0, u["start"], u["end"])
         busy = (statistics.fmean(movement) / (moving + 1)) if movement else 0.0
         shots = sum(1 for c in cuts if u["start"] <= c < u["end"]) / length
-        score["action"] = max(0.0, busy - 1.5) + max(0.0, shots - 0.4) * 2 if len(text.split()) < 6 else 0.0
+        near = (u["start"] - 5, u["end"] + 5)
+        talk = sum(len(p["text"].split()) for p in pieces[max(n - 12, 0):n + 13] if p["start"] < near[1] and p["end"] > near[0])
+        score["action"] = 0.0
+        if talk / (near[1] - near[0]) < TALKING:      # weighted by time, so many tiny pieces do not add up to more
+            score["action"] = (min(max(0.0, busy - 1.5), 3.0) + max(0.0, shots - 0.4) * 2) * min(length / 4, 1.0)
         if score["funny"] and peak >= 6:
             score["funny"] += 0.8
         u.update(score=score, questions=questions, peak=peak, notes=notes)
