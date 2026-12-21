@@ -23,11 +23,12 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
+from starlette.exceptions import HTTPException
 from sqlalchemy.orm import Session
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 
-from . import clipper, clips, discovery, formats, oauth, options, providers, rights, timeline, voice, workflow, youtube
+from . import clipper, clips, discovery, editor, formats, oauth, playback, options, providers, rights, timeline, voice, workflow, youtube
 from .agents import analyst, publisher, research, writer
 from .config import get_settings
 from .db import session_scope
@@ -65,6 +66,11 @@ approve_script -> generate_voiceover -> render_video.
 The owner can edit the video on its timeline in the dashboard. A clip lasts exactly from its start to its end, and
 narration that does not fit stops the render: check assemble_short first. Once edited_in_dashboard is true, the saved
 timeline is what renders, and changing a scene's footage with update_script does not change it.
+
+Changing cut points in the editor: get_editor_timeline -> preview_editor_segment with the start and end you propose ->
+tell the owner the segment, the old times and the new ones, and wait for a clear yes to those exact numbers ->
+update_editor_segment. Never save a cut the owner has not approved in this conversation. If the save is refused because
+the timeline changed, read it again and ask again. Saving a trim renders, approves and publishes nothing.
 
 Clipping (short videos from a long video the user made or may use): the user uploads it on the story's "Make short
 clips" page. Then get_transcript (read every part) -> make_clips. Choose passages that make sense on their own: they open
@@ -105,6 +111,8 @@ RATE, RATE_WINDOW = 120, 60
 READ = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)   # claude.ai needs both hints
 WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
 ONLINE = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=True)
+# replaces values the owner may have set, so clients ask before running it
+OVERWRITE = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=False)
 PUBLISH = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True)
 
 
@@ -180,6 +188,20 @@ def build() -> MCPServer:
     @server.custom_route("/health", methods=["GET"])
     async def health(request: Request):
         return JSONResponse({"ok": True, "service": "barnaby-studio-mcp"})
+
+    @server.custom_route("/mcp/preview/{story_id:int}/{asset_id:int}", methods=["GET"])
+    async def preview(request: Request):
+        """A story's footage for a signed-in connector, in byte ranges. The same sign-in as the tools."""
+        kind, _, token = request.headers.get("authorization", "").partition(" ")
+        access = await oauth.Provider().load_access_token(token) if kind.lower() == "bearer" and token else None
+        if access is None or oauth.SCOPE not in access.scopes or access.resource != oauth.resource_url():
+            return JSONResponse({"error": "sign in first"}, status_code=401, headers={"WWW-Authenticate": "Bearer"})
+        try:
+            with session_scope() as db:
+                asset = editor.source(db, request.path_params["story_id"], request.path_params["asset_id"])
+            return playback.stream(asset, request.headers.get("range"))
+        except (StudioError, HTTPException) as e:
+            return Response(str(getattr(e, "detail", e)), status_code=getattr(e, "status_code", 404))
 
     register(server)
     return server
@@ -743,6 +765,31 @@ def register(server: MCPServer) -> None:
         if asset is None:
             raise StudioError("that video has no file yet")
         return {"moments": clipper.suggest(db, asset, [m.model_dump() for m in moments_found])}
+
+    # -- the editor's timeline
+
+    @tool(READ)
+    def get_editor_timeline(db, story_id: int):
+        """The video editor's timeline for one story, as it would render now: every segment with its id, source times
+        and length, the settings, and the render's state. Read it before proposing a change; update_editor_segment needs
+        its timeline_version."""
+        return editor.view(db, _story(db, story_id))
+
+    @tool(READ)
+    def preview_editor_segment(db, story_id: int, segment_id: str, start_seconds: float | None = None,
+                               end_seconds: float | None = None):
+        """Links to watch one segment's source range: as saved, or with a proposed start_seconds and end_seconds.
+        Changes nothing. Use it to show the owner a cut before asking them to approve it."""
+        return editor.preview(db, _story(db, story_id), segment_id, start_seconds, end_seconds)
+
+    @tool(OVERWRITE)
+    def update_editor_segment(db, story_id: int, segment_id: str, start_seconds: float, end_seconds: float,
+                              timeline_version: str):
+        """Save new start and end times (seconds into the source) for one segment of the editor's timeline. Call only
+        after the owner has explicitly approved these exact times in this conversation. timeline_version is the one from
+        get_editor_timeline; if anything has changed since, nothing is saved. Every other setting is kept. It renders,
+        approves and publishes nothing; an earlier render becomes out of date."""
+        return editor.update(db, _story(db, story_id), segment_id, start_seconds, end_seconds, timeline_version, _who())
 
     # -- voiceover
 

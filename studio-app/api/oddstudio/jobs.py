@@ -166,8 +166,7 @@ def build_video(ctx: Ctx, p, *, preview: bool) -> dict:
                 audio = storage().get_to_file(clip["key"], work / f"voice{x['scene']}{Path(clip['key']).suffix}")
                 lines.append(render.Line(audio=audio, at=x["start"], words=clip["words"]))
         outro = edit.get("outro_text", brand["outro_text"])
-        length = plan["total"] + (render.OUTRO if outro else 0)
-        limit = min(float(edit["max_seconds"]), 180)
+        length, limit = workflow.render_length(db, p, plan["total"])
         if length > limit:
             raise StudioError(f"the video would be {length:.0f}s; the limit is {limit:.0f}s. Shorten or remove a clip.")
         music = fetch(edit["music_asset_id"])[1] if edit.get("music_asset_id") else None

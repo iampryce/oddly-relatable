@@ -28,7 +28,7 @@ http://{$PUBLIC_HOST} {
 	}
 	# The Claude connector (barnaby-studio-mcp) and its sign-in share this address with the dashboard. None of these
 	# paths is a dashboard page.
-	@mcp path /mcp /authorize /token /register /revoke /oauth/* /.well-known/* /health
+	@mcp path /mcp /mcp/preview/* /authorize /token /register /revoke /oauth/* /.well-known/* /health
 	handle @mcp {
 		request_body {
 			max_size 2MB
