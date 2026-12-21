@@ -9,7 +9,7 @@ from difflib import SequenceMatcher
 
 from sqlalchemy.orm import Session
 
-from . import formats, rights, timeline
+from . import formats, options, rights, timeline
 from .errors import StudioError
 from .models import (Asset, Candidate, Event, Job, Project, ProjectAsset, Publication, Render, ResearchSession,
                      RightsRecord, ScriptRevision, now)
@@ -115,6 +115,14 @@ def update_settings(db: Session, p: Project, user: str, *, content_format: str |
         timeline.save(db, p, reshaped_timeline(db, p, old_shape), timeline.revision(db, p), user)
     refresh_status(db, p)
     db.commit()
+
+
+def render_length(db: Session, p: Project, total: float) -> tuple[float, float]:
+    """How long the finished video would be (with its end card) and the longest this story may be."""
+    from .render import OUTRO
+    edit = {**options.get(db, "edit"), **(p.edit or {})}
+    outro = edit.get("outro_text", options.get(db, "brand")["outro_text"])
+    return total + (OUTRO if outro else 0), min(float(edit["max_seconds"]), 180)
 
 
 def reshaped_timeline(db: Session, p: Project, old: str) -> dict:

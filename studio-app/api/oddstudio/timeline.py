@@ -14,6 +14,11 @@ clip's own choice wins over the video's, which wins over the studio setting. Non
 """
 from __future__ import annotations
 
+import hashlib
+import json
+import math
+
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, object_session
 
 from . import captions as text_look
@@ -145,18 +150,77 @@ def needs_voice(p: Project, data: dict) -> bool:
     return any(s.get("narration") and i not in data.get("muted", []) for i, s in enumerate(p.script.get("scenes", [])))
 
 
+STALE = "the timeline was changed elsewhere: reload it and make your edit again"
+
+
 def save(db: Session, p: Project, data: dict, base: int, user: str) -> None:
     """`base` is the revision the edit started from: an older one is refused rather than silently overwriting."""
-    saved = row(db, p)
-    if base != (saved.revision if saved else 0):
-        raise StudioError("the timeline was changed elsewhere: reload it and make your edit again")
-    clean = check(db, p, data)
-    if saved is None:
-        saved = Timeline(project_id=p.id, revision=0, data=clean, updated_by=user)
-        db.add(saved)
-    saved.revision, saved.data, saved.updated_by, saved.updated_at = saved.revision + 1, clean, user, now()
-    db.add(TimelineRevision(project_id=p.id, revision=saved.revision, data=clean, saved_by=user))
-    db.commit()
+    if base != revision(db, p):
+        raise StudioError(STALE)
+    _write(db, p, check(db, p, data), base, user)
+
+
+def _write(db: Session, p: Project, data: dict, base: int, user: str) -> None:
+    """Store it only if nobody has saved since `base`. The test and the change are one statement, so two processes (the
+    dashboard and the connector) cannot both win."""
+    values = {"revision": base + 1, "data": data, "updated_by": user, "updated_at": now()}
+    try:
+        if base == 0 and row(db, p) is None:
+            db.add(Timeline(project_id=p.id, **values))
+        elif not db.query(Timeline).filter_by(project_id=p.id, revision=base).update(values, synchronize_session="fetch"):
+            db.rollback()
+            raise StudioError(STALE)
+        db.add(TimelineRevision(project_id=p.id, revision=base + 1, data=data, saved_by=user))
+        db.commit()
+    except IntegrityError:          # two first saves at once
+        db.rollback()
+        raise StudioError(STALE)
+
+
+def version(db: Session, p: Project) -> str:
+    """Names exactly what was read. It also changes when a timeline nobody has saved changes with its script."""
+    body = json.dumps(current(db, p), sort_keys=True)
+    return f"{revision(db, p)}.{hashlib.sha256(body.encode()).hexdigest()[:12]}"
+
+
+def segment(db: Session, p: Project, segment_id: str) -> dict:
+    clips = current(db, p)["clips"]
+    for c in clips:
+        if c["id"] == segment_id:
+            return c
+    raise StudioError(f"there is no segment {str(segment_id)[:40]!r}; the segments are: "
+                      f"{', '.join(c['id'] for c in clips) or 'none'}")
+
+
+def window(db: Session, p: Project, clip: dict, start: float, end: float) -> tuple[float, float, Asset]:
+    """A proposed in and out for a clip. Unlike a dragged edge, a wrong number is refused rather than moved."""
+    asset = {a.id: a for a in writer.footage(db, p)}.get(clip["asset_id"])
+    if asset is None:
+        raise StudioError("that segment's footage is not part of this story")
+    if not (math.isfinite(start) and math.isfinite(end)):
+        raise StudioError("start and end must be numbers of seconds")
+    start, end, longest = round(start, 3), round(end, 3), round(asset.duration or MAX_STILL, 3)
+    if start < 0 or end > longest:
+        raise StudioError(f"start and end must be inside the source, 0 to {longest} s")
+    if end - start < MIN_CLIP - 1e-6:
+        raise StudioError(f"a segment must end after it starts and be at least {MIN_CLIP} s long")
+    return start, end, asset
+
+
+def trim(db: Session, p: Project, segment_id: str, start: float, end: float, expected: str, user: str) -> bool:
+    """Move one clip's in and out, leaving everything else as it is stored. False when nothing would change."""
+    if expected != version(db, p):
+        raise StudioError("the timeline has changed since it was read: read it again, and confirm the cut points with "
+                          "the owner before saving them")
+    base, data, clip = revision(db, p), current(db, p), segment(db, p, segment_id)
+    start, end, _ = window(db, p, clip, start, end)
+    if (start, end) == (clip["in"], clip["out"]):
+        return False
+    changed = {**data, "clips": [{**c, "in": start, "out": end} if c["id"] == segment_id else c for c in data["clips"]]}
+    checked = check(db, p, changed)
+    # an unsaved timeline is stored as the editor would store it; a saved one keeps every other value untouched
+    _write(db, p, changed if base else checked, base, user)
+    return True
 
 
 def frames(seconds: float) -> float:

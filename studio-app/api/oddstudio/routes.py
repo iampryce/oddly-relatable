@@ -11,7 +11,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import ConfigDict, BaseModel, Field
 from sqlalchemy.orm import Session
 
-from . import assets, clipper, clips, discovery, formats, moments, net, options, providers, rights, secrets_store, timeline, usage, voice, workflow, youtube
+from . import assets, clipper, clips, discovery, editor, formats, moments, net, options, playback, providers, rights, secrets_store, timeline, usage, voice, workflow, youtube
 from .agents import publisher, research, writer
 from .auth import current_user
 from .config import get_settings
@@ -356,6 +356,12 @@ class TimelineSave(BaseModel):
     captions: bool | None = None
     look: dict | None = None
     hook: str = ""
+
+
+@router.get("/stories/{pid}/footage/{asset_id}/stream")
+def stream_footage(pid: int, asset_id: int, request: Request, db: Session = Depends(get_db)):
+    """A story's footage in byte ranges, behind the sign-in: where the connector's preview links lead."""
+    return playback.stream(editor.source(db, pid, asset_id), request.headers.get("range"))
 
 
 @router.put("/stories/{pid}/timeline")

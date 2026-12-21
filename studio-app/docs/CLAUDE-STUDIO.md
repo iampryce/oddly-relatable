@@ -143,9 +143,29 @@ Script approval can be given in chat ("I approve that script"); Claude records y
 | `publish_to_youtube`, `get_youtube_publish_status` | Upload an approved video |
 | `get_transcript`, `make_clips` | Read a long video's speech and cut clips from it |
 | `find_clip_moments`, `suggest_clip_moments` | The Movie Clipper's suggestions, and Claude's own ([CLIPPER.md](CLIPPER.md)) |
+| `get_editor_timeline`, `preview_editor_segment`, `update_editor_segment` | Read the video editor's timeline, watch a segment, and move its start and end after you approve the times ([below](#changing-cut-points-by-conversation)) |
 | `get_job_status`, `cancel_job`, `get_production_history` | Jobs and history |
 
 Every call is logged (dashboard: Overview and Integrations). Limit: 120 calls a minute.
+
+## Changing cut points by conversation
+
+The connector edits the same timeline as the dashboard's video editor.
+
+1. `get_editor_timeline(story_id)`: segments with their ids and source times, settings, render state and a
+   `timeline_version`.
+2. `preview_editor_segment(story_id, segment_id, start_seconds, end_seconds)`: a `watch_url` that plays the proposed
+   range in your signed-in browser, and a `stream_url` (`/mcp/preview/…`) for a client that sends the connection's
+   bearer token. Both answer byte ranges. No storage address or signed link is given out.
+3. You approve the exact times.
+4. `update_editor_segment(story_id, segment_id, start_seconds, end_seconds, timeline_version)`: changes that segment's
+   start and end only. If anyone has edited since step 1, nothing is saved.
+
+Saving renders, approves and publishes nothing. An earlier render shows as out of date. Every saved timeline is kept
+in the story's revisions. Limits: inside the source file, at least 0.2 s, and not past the story's longest video length.
+
+Your approval is asked for by the tool's instructions and the client's own confirmation prompt; the server cannot
+check what was said in the chat.
 
 ## Sign-in and security
 
