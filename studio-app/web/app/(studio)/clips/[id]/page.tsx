@@ -16,6 +16,7 @@ export default function Clips() {
   const action = useAction(reload);
   const [video, setVideo] = useState<number | null>(null);
   const [list, setList] = useState<Passage[]>([]);
+  const [aspect, setAspect] = useState('9:16');
   const [first, setFirst] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const player = useRef<HTMLVideoElement>(null);
@@ -87,8 +88,10 @@ export default function Clips() {
               {problem(lines, p) && <p className="mt-2 text-sm text-bad">{problem(lines, p)}</p>}
               {silence(lines, p) > 3 && <p className="mt-2 text-sm text-bad">{silence(lines, p).toFixed(0)} s in this clip has no talking. Listen before you make it.</p>}
             </li>)}</ul>
+            <label className="mt-3 block max-w-xs"><span className="label">Shape</span><select className="input" value={aspect} onChange={e => setAspect(e.target.value)}>
+              <option value="9:16">Reel (9:16)</option><option value="1:1">Square (1:1)</option></select></label>
             <button type="button" className="btn btn-primary mt-3" disabled={!!action.busy || list.length > MOST || list.some(p => !!problem(lines, p))}
-              onClick={() => action.run('make', async () => { await api(`/stories/${id}/clips`, {body: {asset_id: current.id, clips: request(lines, list)}}); setList([]); })}>
+              onClick={() => action.run('make', async () => { await api(`/stories/${id}/clips`, {body: {asset_id: current.id, clips: request(lines, list).map(c => ({...c, aspect}))}}); setList([]); })}>
               {action.busy === 'make' ? 'Starting…' : `Make ${list.length} clip${list.length > 1 ? 's' : ''}`}</button>
           </section>}
         </>}

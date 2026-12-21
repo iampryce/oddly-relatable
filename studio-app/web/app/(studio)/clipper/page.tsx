@@ -69,7 +69,7 @@ export default function Clipper() {
 
   return (
     <>
-      <Header title="Movie & Entertainment Clipper" sub="Bring in a long video, pick its best moments, and turn them into vertical clips." />
+      <Header title="Movie & Entertainment Clipper" sub="Bring in a long video, pick its best moments, and turn them into square or reel clips." />
       <div role="tablist" className="mb-5 flex flex-wrap gap-2">
         {TABS.map(([k, label]) => <button key={k} role="tab" aria-selected={tab === k} className={`btn ${tab === k ? 'btn-primary' : ''}`} onClick={() => setTab(k)}>{label}</button>)}
       </div>

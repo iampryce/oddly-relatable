@@ -102,6 +102,7 @@ def update_settings(db: Session, p: Project, user: str, *, content_format: str |
             and any(not s.get("asset_id") for s in p.script.get("scenes", [])):
         raise StudioError("this storyboard has scenes with no footage, which a documentary cannot have")
     reshaped = new.get("aspect", p.aspect) != p.aspect and timeline.row(db, p) is not None
+    old_shape = p.aspect
     changed = [f"{k}: {getattr(p, k) or 'none'} -> {v or 'none'}" for k, v in new.items() if getattr(p, k) != v]
     for k, v in new.items():
         setattr(p, k, v)
@@ -110,9 +111,25 @@ def update_settings(db: Session, p: Project, user: str, *, content_format: str |
     if changed:
         log(db, p.id, f"{user} changed the settings ({', '.join(changed)})")
     if reshaped:        # a video rendered in the old shape is out of date
-        timeline.save(db, p, timeline.current(db, p), timeline.revision(db, p), user)
+        timeline.save(db, p, reshaped_timeline(db, p, old_shape), timeline.revision(db, p), user)
     refresh_status(db, p)
     db.commit()
+
+
+def reshaped_timeline(db: Session, p: Project, old: str) -> dict:
+    """The timeline with its framing moved to the new shape, so the same people stay in view."""
+    from .clips import moved
+    data = timeline.current(db, p)
+    clips = []
+    for c in data["clips"]:
+        a = db.get(Asset, c["asset_id"])
+        if a and a.width and a.height:
+            def at(f, a=a):
+                return moved(f, a.width, a.height, formats.ASPECTS[old], formats.ASPECTS[p.aspect])
+            c = {**c, "focus": at(c["focus"]) if c.get("track") or c.get("focus", 0.5) != 0.5 else 0.5,
+                 **({"track": [[t, at(f)] for t, f in c["track"]]} if c.get("track") else {})}
+        clips.append(c)
+    return {**data, "clips": clips}
 
 
 def create_project(db: Session, title: str, prompt: str = "", *, content_format: str = formats.DEFAULT,

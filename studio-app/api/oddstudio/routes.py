@@ -560,6 +560,7 @@ class Passage(BaseModel):
     end: float = Field(gt=0)
     title: str = Field("", max_length=200)
     headline: str = Field("", max_length=80)
+    aspect: str = "9:16"
 
 
 class Passages(BaseModel):

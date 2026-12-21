@@ -21,7 +21,7 @@ def made_json(db: Session, clip: Project) -> dict:
     current = bool(r) and workflow.is_current(db, clip, r)
     return {"story_id": clip.id, "title": clip.title, "status": clip.status, "error": clip.error,
             "video": url(r.video_key) if r else "", "thumbnail": url(r.thumbnail_key) if r else "",
-            "approved": current and r.approved, "out_of_date": bool(r) and not current}
+            "approved": current and r.approved, "aspect": clip.aspect, "out_of_date": bool(r) and not current}
 
 
 @router.get("/library")
@@ -153,6 +153,7 @@ class NewClip(BaseModel):
     hook: str = Field("", max_length=80)
     look: dict | None = None
     suggestion_id: str = ""
+    aspect: str = "1:1"
 
 
 @router.post("/videos/{pid}/clips")

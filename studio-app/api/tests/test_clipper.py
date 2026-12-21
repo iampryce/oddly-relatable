@@ -169,7 +169,7 @@ class Studio(StudioTest):
 
         with mock.patch.object(clips, "faces_in", return_value=[]):
             r = api.post(f"/api/clipper/videos/{pid}/clips", json={
-                "start": first["start"], "end": first["end"], "headline": "When she says she's not angry.", "hook": "Wait for it",
+                "start": first["start"], "end": first["end"], "headline": "When she says she's not angry.", "hook": "Wait for it", "aspect": "9:16",
                 "look": {"top": {"size": 60, "color": "#FFFF00", "position": 0.1}}, "suggestion_id": first["id"]})
             self.assertEqual(r.status_code, 200, r.text)
             self.assertEqual([j.status for j in self.run_jobs()], ["done", "done"])
@@ -205,7 +205,7 @@ class Studio(StudioTest):
         self.assertEqual([w["word"] for w in said[:3]], ["Edited", "words", "here"])
 
         # changing the shape makes the old render out of date, and the next one has the new shape
-        self.assertEqual(api.patch(f"/api/stories/{cid}/settings", json={"aspect": "1:1"}).status_code, 200)
+        self.assertEqual(api.patch(f"/api/stories/{cid}/settings", json={"aspect": "1:1"}).status_code, 200)     # from the reel
         self.assertTrue(api.get(f"/api/clipper/videos/{pid}").json()["made"][0]["out_of_date"])
 
         # reopening: the suggestions are still there and nothing is heard again
@@ -219,6 +219,25 @@ class Studio(StudioTest):
         self.assertEqual((lib[0]["story_id"], lib[0]["transcript"], lib[0]["clips"][0]["story_id"]), (pid, "ready", cid))
         # the holding story stays out of "My videos"; the clip is in it
         self.assertEqual([s["id"] for s in api.get("/api/stories").json()], [cid])
+
+    def test_a_clip_can_be_square_and_its_framing_follows_a_change_of_shape(self):
+        api = self.client()
+        pid = self.analysed(api)
+        first = api.get(f"/api/clipper/videos/{pid}").json()["suggestions"][0]
+        body = {"start": first["start"], "end": first["end"]}
+        self.assertEqual(api.post(f"/api/clipper/videos/{pid}/clips", json={**body, "aspect": "4:3"}).status_code, 409)
+        with mock.patch.object(clips, "faces_in", return_value=[(0.7, 0.1)]):
+            cid = api.post(f"/api/clipper/videos/{pid}/clips", json=body).json()["story_id"]      # square unless chosen
+            self.assertEqual([j.status for j in self.run_jobs()], ["done", "done"])
+        story = api.get(f"/api/stories/{cid}").json()
+        out = self.tmp / "sq.mp4"
+        out.write_bytes(api.get(story["render"]["url"]).content)
+        self.assertEqual((story["aspect"], media.probe(out)["width"], media.probe(out)["height"]), ("1:1", 1080, 1080))
+        square = api.get(f"/api/stories/{cid}/timeline").json()["clips"][0]["focus"]
+        self.assertAlmostEqual(square, clips.focus_for(0.7, 1280, 720, (1080, 1080)), places=2)
+        api.patch(f"/api/stories/{cid}/settings", json={"aspect": "9:16"})
+        tall = api.get(f"/api/stories/{cid}/timeline").json()["clips"][0]["focus"]
+        self.assertAlmostEqual(tall, clips.focus_for(0.7, 1280, 720), places=2)
 
     def test_more_moments_dismissing_and_claudes_own(self):
         api = self.client()

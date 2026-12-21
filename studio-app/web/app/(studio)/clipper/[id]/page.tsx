@@ -18,6 +18,7 @@ export default function ClipperVideo() {
   const [band, setBand] = useState('all');
   const [custom, setCustom] = useState<[number, number]>([20, 40]);
   const [kind, setKind] = useState('');
+  const [aspect, setAspect] = useState('1:1');
   const [edits, setEdits] = useState<Record<string, any>>({});
   const busy = ['waiting', 'importing', 'analysing'].includes(data?.state) || data?.made.some((m: any) => m.status === 'rendering');
   usePoll(!!busy, reload, 4000);
@@ -36,7 +37,7 @@ export default function ClipperVideo() {
   const make = (m: Moment) => {
     const d = draft(m), t = data.templates.find((x: any) => x.name === d.template);
     return action.run(`make${m.id}`, () => api(`/clipper/videos/${id}/clips`, {body: {start: d.start, end: d.end, title: m.title, headline: d.headline,
-      hook: d.hook, suggestion_id: m.id, look: t ? {top: t} : null}}));
+      hook: d.hook, suggestion_id: m.id, aspect, look: t ? {top: t} : null}}));
   };
 
   return (
@@ -55,6 +56,8 @@ export default function ClipperVideo() {
       {data.state === 'ready' && <>
         <section className="card mb-4">
           <div className="flex flex-wrap items-end gap-3">
+            <label><span className="label">Shape of new clips</span><select className="input" value={aspect} onChange={e => setAspect(e.target.value)}>
+              <option value="1:1">Square (1:1)</option><option value="9:16">Reel (9:16)</option></select></label>
             <label><span className="label">Length</span><select className="input" value={band} onChange={e => setBand(e.target.value)}>
               {BANDS.map(b => <option key={b[0]} value={b[0]}>{b[1]}</option>)}<option value="custom">Custom…</option></select></label>
             {band === 'custom' && [0, 1].map(i => <label key={i}><span className="label">{i ? 'Longest (s)' : 'Shortest (s)'}</span>
@@ -97,7 +100,7 @@ export default function ClipperVideo() {
             {wrong && <p className="mt-2 text-sm text-bad">{wrong}</p>}
             <div className="mt-3 flex flex-wrap gap-2">
               <button className="btn" onClick={() => play(d.start, d.end)}>Preview</button>
-              <button className="btn btn-primary" disabled={!!wrong || !!action.busy} onClick={() => make(m)}>{action.busy === `make${m.id}` ? 'Starting…' : 'Make vertical clip'}</button>
+              <button className="btn btn-primary" disabled={!!wrong || !!action.busy} onClick={() => make(m)}>{action.busy === `make${m.id}` ? 'Starting…' : aspect === '1:1' ? 'Make square clip' : 'Make reel'}</button>
               <button className="btn" disabled={!!action.busy} onClick={() => action.run('no', () => api(`/clipper/videos/${id}/suggestions/${m.id}/dismiss`, {method: 'POST'}))}>Not this one</button>
             </div>
           </li>;
@@ -108,7 +111,7 @@ export default function ClipperVideo() {
         <h2 className="h2 mb-2 mt-8">Clips from this video</h2>
         <p className="sub mb-3">Open a clip to trim it, reposition it, edit subtitles and captions, then approve and publish.</p>
         <div className="grid-cards items-start">{data.made.map((m: any) => <div key={m.story_id} className="card">
-          {m.video ? <video src={m.video} poster={m.thumbnail} controls preload="none" className="mb-2 aspect-[9/16] w-full rounded-lg bg-black" />
+          {m.video ? <video src={m.video} poster={m.thumbnail} controls preload="none" className={`mb-2 w-full rounded-lg bg-black ${m.aspect === '1:1' ? 'aspect-square' : 'aspect-[9/16]'}`} />
             : <p className="sub mb-2">{m.status === 'failed' ? m.error : 'Making this clip…'}</p>}
           <p className="mb-2 font-semibold leading-snug">{m.title}</p>
           {m.out_of_date && <p className="mb-2 text-sm text-accent">Edited since this was rendered.</p>}

@@ -7,7 +7,7 @@ ordinary video project with a one-clip timeline.
 
 1. **Add a video.** Upload a file (up to `MAX_UPLOAD_MB`, 500 by default), paste an address, or use **Find videos**.
 2. Wait for the analysis (transcript, loud moments, scene changes). You can leave the page.
-3. On the video's page: preview a suggestion, adjust its times, choose a caption template, **Make vertical clip**.
+3. On the video's page: preview a suggestion, adjust its times, choose a caption template, **Make square clip** (1080×1080) or choose Reel (1080×1920) under "Shape of new clips".
 4. **Edit** opens the video editor: trim, framing, shape, top caption, hook, subtitle words, timing and style, volume.
 5. **Render final video**, approve it, then download or publish.
 

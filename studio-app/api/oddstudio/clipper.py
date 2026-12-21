@@ -337,12 +337,12 @@ def dismiss(db: Session, asset: Asset, sid: str) -> None:
 
 
 def make_clip(db: Session, p: Project, user: str, *, start: float, end: float, title: str = "", headline: str = "",
-              hook: str = "", look: dict | None = None, suggestion_id: str = "") -> dict:
+              hook: str = "", look: dict | None = None, suggestion_id: str = "", aspect: str = "1:1") -> dict:
     asset = video_of(db, p)
     if asset is None:
         raise StudioError("import a video first")
     made = clips.make(db, p, asset.id, [{"start": start, "end": end, "title": title, "headline": headline, "hook": hook,
-                                         "look": look, "silent": True}], user)[0]
+                                         "look": look, "aspect": aspect, "silent": True}], user)[0]
     if suggestion_id:
         db.refresh(asset)
         _write_suggestions(db, asset, [{**s, "status": "used", "story_id": made["story_id"]} if s["id"] == suggestion_id else s

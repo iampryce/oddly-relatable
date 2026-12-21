@@ -15,7 +15,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from . import media, timeline, workflow
+from . import formats, media, timeline, workflow
 from .errors import StudioError
 from .models import Asset, Project
 from .queue import enqueue
@@ -25,6 +25,7 @@ MIN_SECONDS, MAX_SECONDS, MOST = 5.0, 90.0, 10
 PAUSE = 0.7             # a silence this long ends a sentence
 LINE = 14.0             # and a sentence is split if it runs longer than this
 OUT_W, OUT_H = 1080, 1920
+SHAPES = ("9:16", "1:1")     # a reel, or a square
 PART = 600              # seconds of sound transcribed at a time, so memory stays flat and a retry keeps what is done
 SPILL = 5               # each part hears a little past its end, so no word is cut in half
 SAMPLE = 0.5            # seconds between the frames looked at for faces
@@ -154,12 +155,21 @@ def faces_in(picture: Path) -> list[tuple[float, float]]:
     return found
 
 
-def focus_for(centre: float, source_width: int, source_height: int) -> float:
-    """The crop position (0 left, 1 right) that puts a point of the source in the middle of a 9:16 picture."""
-    scaled = source_width * max(OUT_W / source_width, OUT_H / source_height)
-    if scaled - OUT_W < 1:
+def focus_for(centre: float, source_width: int, source_height: int, out: tuple[int, int] = (OUT_W, OUT_H)) -> float:
+    """The crop position (0 left, 1 right) that puts a point of the source in the middle of the finished picture."""
+    width, height = out
+    scaled = source_width * max(width / source_width, height / source_height)
+    if scaled - width < 1:
         return 0.5
-    return round(min(max((centre * scaled - OUT_W / 2) / (scaled - OUT_W), 0.0), 1.0), 3)
+    return round(min(max((centre * scaled - width / 2) / (scaled - width), 0.0), 1.0), 3)
+
+
+def moved(focus: float, source_width: int, source_height: int, old: tuple[int, int], new: tuple[int, int]) -> float:
+    """The same point of the source kept in the middle when the shape of the video changes."""
+    scaled = source_width * max(old[0] / source_width, old[1] / source_height)
+    if focus < 0 or scaled - old[0] < 1:      # the whole picture, or nothing was cut off the sides
+        return focus
+    return focus_for((focus * (scaled - old[0]) + old[0] / 2) / scaled, source_width, source_height, new)
 
 
 def with_faces_changes(samples: list[tuple[float, list]], least: int = 3) -> list[float]:
@@ -178,11 +188,11 @@ def with_faces_changes(samples: list[tuple[float, list]], least: int = 3) -> lis
 
 
 def framing(samples: list[tuple[float, list]], cuts: list[float], start: float, end: float,
-            source_width: int, source_height: int) -> dict:
-    """How to fit a wide picture into a tall one: follow the biggest face shot by shot, and show the whole picture for
+            source_width: int, source_height: int, out: tuple[int, int] = (OUT_W, OUT_H)) -> dict:
+    """How to fit a wide picture into a tall or square one: follow the biggest face shot by shot, and show the whole picture for
     shots without a face (titles, slides) or when the people in it are too far apart to fit. In the track, -1 means the
     whole picture."""
-    window = OUT_W / (source_width * max(OUT_W / source_width, OUT_H / source_height))     # share of the width kept
+    window = out[0] / (source_width * max(out[0] / source_width, out[1] / source_height))     # share of the width kept
     with_faces = [f for _, f in samples if f]
     if window >= 0.95:
         return {"fit": "crop", "focus": 0.5}
@@ -202,7 +212,7 @@ def framing(samples: list[tuple[float, list]], cuts: list[float], start: float, 
     for a, b in zip(edges, edges[1:]):
         inside = [f for t, f in samples if a <= t < b]
         centres = [max(f, key=lambda x: x[1])[0] for f in inside if f]
-        focus = focus_for(statistics.median(centres), source_width, source_height) \
+        focus = focus_for(statistics.median(centres), source_width, source_height, out) \
             if centres and len(centres) * 3 >= len(inside) else -1
         if not track or (focus < 0) != (track[-1][1] < 0) or abs(track[-1][1] - focus) > 0.02:
             track.append([round(a, 2), focus])
@@ -249,11 +259,14 @@ def make(db: Session, origin: Project, asset_id: int, wanted: list[dict], user: 
             raise StudioError(f"clip {n} is {end - start:.0f} s long: keep each clip between {MIN_SECONDS:.0f} and {MAX_SECONDS:.0f} s")
         title = str(w.get("title") or "").strip() or " ".join(x["word"] for x in between(words, start, end)[:8]) \
             or f"Clip at {start:.0f}s"
-        chosen.append((title[:200], str(w.get("headline") or "").strip()[:80], start, end, w.get("look"), w.get("hook")))
+        aspect = w.get("aspect") or "9:16"
+        if aspect not in SHAPES:
+            raise StudioError(f"clip {n}: choose a reel (9:16) or a square (1:1)")
+        chosen.append((title[:200], str(w.get("headline") or "").strip()[:80], start, end, w.get("look"), w.get("hook"), aspect))
     out = []
-    for title, headline, start, end, look_, hook in chosen:
+    for title, headline, start, end, look_, hook, aspect in chosen:
         p = workflow.create_project(db, title, f"Clip of {asset.title} from {start:.0f}s to {end:.0f}s",
-                                    content_format=origin.content_format, channel=origin.channel, aspect="9:16")
+                                    content_format=origin.content_format, channel=origin.channel, aspect=aspect)
         # a clip ends on its own last line, with no end card, and its thumbnail needs no title over its own captions
         p.edit = {"max_seconds": 120, "outro_text": "", "thumbnail_title": False}
         workflow.link_asset(db, p.id, asset.id)
@@ -280,7 +293,8 @@ def frame(db: Session, p: Project, user: str, say) -> dict:
             work = Path(tmp)
             src = storage().get_to_file(asset.storage_key, work / f"source{Path(asset.storage_key).suffix}")
             samples, cuts = look(src, c["in"], c["out"], work)
-        clips.append({**c, **framing(samples, cuts, c["in"], c["out"], asset.width or OUT_W, asset.height or OUT_H)})
+        clips.append({**c, **framing(samples, cuts, c["in"], c["out"], asset.width or OUT_W, asset.height or OUT_H,
+                                     formats.ASPECTS[p.aspect])})
     timeline.save(db, p, {**data, "clips": clips}, timeline.revision(db, p), user)
     say("Framed", 90)
     return {"render_job_id": workflow.request_render(db, p).id}
