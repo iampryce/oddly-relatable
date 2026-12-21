@@ -144,8 +144,8 @@ def assemble(scenes: list[Scene], work: Path, *, lines: list[Line] = (), fit: st
             text += captions.caption_events(line.words, line.at, caption_words)
     if intro_text:
         text += captions.event(0, min(2.5, t), "Title", captions.clean(intro_text))
-    if hook:          # the opening line, in the middle of the picture for the first moments
-        text += captions.event(0, min(2.5, t), "Outro", r"{\fs60\bord6}" + captions.clean(hook))
+    if hook:          # persistent headline in the top safe area, for the full video
+        text += captions.event(0, t, "Label", captions.clean(hook))
     if outro_text:
         text += captions.event(t, total, "Outro", captions.clean(outro_text))
     if credit_text:
