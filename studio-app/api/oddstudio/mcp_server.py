@@ -733,7 +733,7 @@ def register(server: MCPServer) -> None:
             return job_view(clipper.request_analysis(db, p))
         if more:
             clipper.more(db, asset, shortest=shortest, longest=longest)
-        return {"asset_id": asset.id, "moments": [s for s in clipper.read_suggestions(asset) if s["status"] != "dismissed"]}
+        return {"asset_id": asset.id, "moments": [s for s in clipper.read_suggestions(asset) if clipper.state_of(s) != "rejected"]}
 
     @tool(WRITE)
     def suggest_clip_moments(db, story_id: int, moments_found: Annotated[list[MomentPlan], Field(min_length=1, max_length=10)]):

@@ -49,6 +49,16 @@ def probe(path: Path) -> dict:
             "format": data.get("format", {}).get("format_name", "")}
 
 
+def codecs(path: Path) -> dict:
+    """The codec of the first picture and sound streams, by kind."""
+    out = run([get_settings().ffprobe, "-v", "error", *SAFE, "-print_format", "json", "-show_streams", str(path)], 120).stdout
+    found: dict = {}
+    for s in json.loads(out or "{}").get("streams", []):
+        if not s.get("disposition", {}).get("attached_pic"):
+            found.setdefault(s.get("codec_type"), s.get("codec_name", ""))
+    return found
+
+
 def frame(path: Path, at: float, dst: Path, width: int = 640) -> Path:
     ffmpeg("-ss", f"{max(at, 0):.3f}", *SAFE, "-i", str(path), "-frames:v", "1", "-vf", f"scale={width}:-2", "-q:v", "3", str(dst))
     if not dst.exists():

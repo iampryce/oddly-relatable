@@ -169,8 +169,7 @@ class Studio(StudioTest):
         pid = self.analysed(api)
         first = api.get(f"/api/clipper/videos/{pid}").json()["suggestions"][0]
         with mock.patch.object(clips, "faces_in", return_value=[]):
-            body = {"start": first["start"], "end": first["end"]}
-            one, two = [api.post(f"/api/clipper/videos/{pid}/clips", json=body).json()["story_id"] for _ in range(2)]
+            one, two = [self.clip(pid, start=first["start"], end=first["end"])["story_id"] for _ in range(2)]
             self.run_jobs()
         asset = clipper.video_of(self.db, self.db.get(Project, pid))
         asset_id, source = asset.id, storage().local_path(asset.storage_key)
@@ -183,6 +182,11 @@ class Studio(StudioTest):
         self.assertEqual((self.db.get(Project, pid), self.db.get(Project, two), self.db.get(Asset, asset_id)), (None, None, None))
         self.assertFalse(source.exists() or any(f.exists() for f in rendered))
         self.assertEqual(api.get("/api/clipper/library").json()["videos"], [])
+
+    def clip(self, pid, **wanted):
+        """A clip cut and rendered straight away, as the Claude connector does."""
+        asset = clipper.video_of(self.db, self.db.get(Project, pid))
+        return clips.make(self.db, self.db.get(Project, pid), asset.id, [{"aspect": "1:1", **wanted}], "owner@example.com")[0]
 
     def words(self):
         said = talk(["Why would you say that to me?", "I did not mean it.", "You never do, do you?", "Listen to me.",
@@ -206,13 +210,18 @@ class Studio(StudioTest):
             self.assertIn(k, first)
         self.assertEqual(len(page["sentences"]), 6)
 
+        api.put("/api/clipper/templates", json={"templates": [{"name": "Yellow", "text": "Not angry.", "size": 60,
+                                                              "color": "#FFFF00", "position": 0.1}]})
+        moment = f"/api/clipper/videos/{pid}/suggestions/{first['id']}"
+        api.post(moment, json={"status": "kept", "caption": "When she says she's not angry.", "hook": "Wait for it",
+                               "template": "Yellow"})
         with mock.patch.object(clips, "faces_in", return_value=[]):
-            r = api.post(f"/api/clipper/videos/{pid}/clips", json={
-                "start": first["start"], "end": first["end"], "headline": "When she says she's not angry.", "hook": "Wait for it", "aspect": "9:16",
-                "look": {"top": {"size": 60, "color": "#FFFF00", "position": 0.1}}, "suggestion_id": first["id"]})
+            r = api.post(f"{moment}/edit", json={"aspect": "9:16"})
             self.assertEqual(r.status_code, 200, r.text)
-            self.assertEqual([j.status for j in self.run_jobs()], ["done", "done"])
+            self.assertEqual([j.status for j in self.run_jobs()], ["done"])
         cid = r.json()["story_id"]
+        self.assertEqual(api.post(f"/api/stories/{cid}/render").status_code, 200)       # rendering is its own step
+        self.assertEqual([j.status for j in self.run_jobs()], ["done"])
         self.assertFalse(self.db.get(Project, cid).edit["thumbnail_title"])     # no title drawn over the captions
         story = api.get(f"/api/stories/{cid}").json()
         out = self.tmp / "out.mp4"
@@ -222,7 +231,7 @@ class Studio(StudioTest):
         codecs = media.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0", str(out)]).stdout.split()
         self.assertEqual(sorted(codecs), ["aac", "h264"])
         # the video is exactly the timeline: no end card added
-        self.assertAlmostEqual(info["duration"], r.json()["end"] - r.json()["start"], delta=0.15)
+        self.assertAlmostEqual(info["duration"], first["end"] - first["start"], delta=0.15)
 
         view = api.get(f"/api/stories/{cid}/timeline").json()
         self.assertEqual((view["hook"], view["look"]["top"]["color"]), ("Wait for it", "#FFFF00"))
@@ -263,10 +272,11 @@ class Studio(StudioTest):
         api = self.client()
         pid = self.analysed(api)
         first = api.get(f"/api/clipper/videos/{pid}").json()["suggestions"][0]
-        body = {"start": first["start"], "end": first["end"]}
-        self.assertEqual(api.post(f"/api/clipper/videos/{pid}/clips", json={**body, "aspect": "4:3"}).status_code, 409)
+        moment = f"/api/clipper/videos/{pid}/suggestions/{first['id']}"
+        api.post(moment, json={"status": "kept", "caption": ""})
+        self.assertEqual(api.post(f"{moment}/edit", json={"aspect": "4:3"}).status_code, 409)
         with mock.patch.object(clips, "faces_in", return_value=[(0.7, 0.1)]):
-            cid = api.post(f"/api/clipper/videos/{pid}/clips", json=body).json()["story_id"]      # square unless chosen
+            cid = self.clip(pid, start=first["start"], end=first["end"])["story_id"]
             self.assertEqual([j.status for j in self.run_jobs()], ["done", "done"])
         story = api.get(f"/api/stories/{cid}").json()
         out = self.tmp / "sq.mp4"
@@ -314,8 +324,9 @@ class Studio(StudioTest):
         before = api.get(f"/api/clipper/videos/{pid}").json()["suggestions"]
         self.assertEqual(api.post(f"/api/clipper/videos/{pid}/more", json={"shortest": 5, "longest": 12}).status_code, 200)
         self.assertEqual(api.post(f"/api/clipper/videos/{pid}/more", json={"shortest": 50, "longest": 20}).status_code, 409)
-        api.post(f"/api/clipper/videos/{pid}/suggestions/{before[0]['id']}/dismiss")
-        self.assertNotIn(before[0]["id"], [s["id"] for s in api.get(f"/api/clipper/videos/{pid}").json()["suggestions"]])
+        api.post(f"/api/clipper/videos/{pid}/suggestions/{before[0]['id']}", json={"status": "rejected"})
+        now_ = api.get(f"/api/clipper/videos/{pid}").json()["suggestions"]          # still there, marked, not offered again
+        self.assertEqual([s["status"] for s in now_ if s["id"] == before[0]["id"]], ["rejected"])
         p = self.db.get(Project, pid)
         asset = clipper.video_of(self.db, p)
         added = clipper.suggest(self.db, asset, [{"start": 1, "end": 11, "kind": "argument", "title": "A row", "reason": "it escalates"}])

@@ -281,7 +281,8 @@ def find_moments(ctx: Ctx) -> dict:
 
 
 def frame(ctx: Ctx) -> dict:
-    return clips.frame(ctx.db, workflow.project(ctx.db, ctx.job.project_id), ctx.job.payload["user"], ctx.say)
+    return clips.frame(ctx.db, workflow.project(ctx.db, ctx.job.project_id), ctx.job.payload["user"], ctx.say,
+                       then_render=ctx.job.payload.get("render", True))
 
 
 HANDLERS = {"moments": find_moments, "transcribe": transcribe_speech, "frame": frame, "film": film, "shots": shots, "acquire": acquire, "analyze": analyze, "voiceover": voiceover, "render": render_video, "preview": preview_video, "publish": publish}
