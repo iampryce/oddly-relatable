@@ -101,6 +101,7 @@ def update_settings(db: Session, p: Project, user: str, *, content_format: str |
     if not formats.is_original(new.get("content_format", p.content_format)) \
             and any(not s.get("asset_id") for s in p.script.get("scenes", [])):
         raise StudioError("this storyboard has scenes with no footage, which a documentary cannot have")
+    reshaped = new.get("aspect", p.aspect) != p.aspect and timeline.row(db, p) is not None
     changed = [f"{k}: {getattr(p, k) or 'none'} -> {v or 'none'}" for k, v in new.items() if getattr(p, k) != v]
     for k, v in new.items():
         setattr(p, k, v)
@@ -108,6 +109,8 @@ def update_settings(db: Session, p: Project, user: str, *, content_format: str |
         p.edit = {**(p.edit or {}), "max_seconds": render_limit(new["target_seconds"])}
     if changed:
         log(db, p.id, f"{user} changed the settings ({', '.join(changed)})")
+    if reshaped:        # a video rendered in the old shape is out of date
+        timeline.save(db, p, timeline.current(db, p), timeline.revision(db, p), user)
     refresh_status(db, p)
     db.commit()
 
@@ -183,7 +186,7 @@ def confirm_permission(db: Session, candidate_id: int, user: str) -> None:
     db.commit()
 
 
-def approve_candidate(db: Session, candidate_id: int, user: str, *, checked_source: bool):
+def approve_candidate(db: Session, candidate_id: int, user: str, *, checked_source: bool, then: dict | None = None):
     """Footage approval (the owner, in the dashboard or by telling Claude). Records it, then queues the download."""
     c = db.get(Candidate, candidate_id)
     if c is None or c.project_id is None:
@@ -199,7 +202,7 @@ def approve_candidate(db: Session, candidate_id: int, user: str, *, checked_sour
     c.status = "approved"
     log(db, c.project_id, f"{user} approved footage: {c.title}")
     db.commit()
-    job = enqueue(db, "acquire", project_id=c.project_id, payload={"candidate_id": c.id, "user": user})
+    job = enqueue(db, "acquire", project_id=c.project_id, payload={"candidate_id": c.id, "user": user, **(then or {})})
     refresh_status(db, project(db, c.project_id))
     db.commit()
     return job

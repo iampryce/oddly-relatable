@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from . import clips, discovery, formats, oauth, options, providers, rights, timeline, voice, workflow, youtube
+from . import clipper, clips, discovery, formats, oauth, options, providers, rights, timeline, voice, workflow, youtube
 from .agents import analyst, publisher, research, writer
 from .config import get_settings
 from .db import session_scope
@@ -70,7 +70,7 @@ Clipping (short videos from a long video the user made or may use): the user upl
 clips" page. Then get_transcript (read every part) -> make_clips. Choose passages that make sense on their own: they open
 on a line that makes someone want to hear the rest, and end when the point lands, not mid-thought. Never include a long silence (a gap between one line's end and the next one's start). Quote what was said; do
 not give a clip a title that claims more than the words do. You cannot see or hear the video, so ask the user to watch
-each clip. This studio does not download videos from YouTube or other platforms.
+each clip. Videos in the Movie & Entertainment Clipper also have find_clip_moments and suggest_clip_moments. This studio does not download videos from YouTube or other platforms.
 
 Commentary on a film: the user uploads the film file themselves as "short excerpts for my commentary". This is not a
 licence, and YouTube may claim or block such a video: say so once. To write it: analyse_video (what is said) ->
@@ -215,6 +215,16 @@ class ClipPlan(BaseModel):
     end: float = Field(gt=0, description="seconds where it ends; 5 to 90 s after start, usually 20 to 60")
     title: str = Field(max_length=100, description="the clip's title")
     headline: str = Field("", max_length=80, description="optional short line shown at the top of the whole clip")
+
+
+class MomentPlan(BaseModel):
+    start: float = Field(ge=0, description="seconds into the long video")
+    end: float = Field(gt=0, description="seconds; 5 to 90 after start")
+    kind: str = Field("talk", description="funny, argument, emotional, romantic, dramatic, reaction, memorable, action or talk")
+    title: str = Field(max_length=100)
+    description: str = Field(max_length=300, description="what happens in it, from the words")
+    reason: str = Field(max_length=300, description="why someone would watch it")
+    caption: str = Field("", max_length=80, description="a suggested line for the top of the video")
 
 
 class ScenePlan(BaseModel):
@@ -708,6 +718,28 @@ def register(server: MCPServer) -> None:
         if asset_id not in {a.id for a in writer.footage(db, p)}:
             raise StudioError("that video is not part of this story")
         return {"clips": clips.make(db, p, asset_id, [c.model_dump() for c in clips_to_make], _who())}
+
+    @tool(WRITE)
+    def find_clip_moments(db, story_id: int, more: bool = False, shortest: float | None = None, longest: float | None = None):
+        """The studio's own suggestions for a video in the Movie & Entertainment Clipper (story_id as shown there), from
+        loudness, shot changes and words. The first call starts the analysis and returns a job: wait, then call again.
+        `more` adds further ones. They are pointers, not judgement: read get_transcript and choose for yourself."""
+        p = clipper.source_project(db, story_id)
+        asset = clipper.video_of(db, p)
+        if asset is None or "clipper" not in (asset.analysis or {}):
+            return job_view(clipper.request_analysis(db, p))
+        if more:
+            clipper.more(db, asset, shortest=shortest, longest=longest)
+        return {"asset_id": asset.id, "moments": [s for s in clipper.read_suggestions(asset) if s["status"] != "dismissed"]}
+
+    @tool(WRITE)
+    def suggest_clip_moments(db, story_id: int, moments_found: Annotated[list[MomentPlan], Field(min_length=1, max_length=10)]):
+        """Put your own suggestions, from reading the transcript, on the video's page in the clipper, where the owner
+        previews, adjusts and makes them. Use this instead of make_clips when the owner wants to choose."""
+        asset = clipper.video_of(db, clipper.source_project(db, story_id))
+        if asset is None:
+            raise StudioError("that video has no file yet")
+        return {"moments": clipper.suggest(db, asset, [m.model_dump() for m in moments_found])}
 
     # -- voiceover
 

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session, object_session
 
+from . import captions as text_look
 from .agents import writer
 from .errors import StudioError
 from .models import Asset, Project, RightsRecord, Timeline, TimelineRevision, now
@@ -83,11 +84,49 @@ def check(db: Session, p: Project, data: dict) -> dict:
                       "text": str(c.get("text") or "").strip()[:80], "sound": bool(c.get("sound"))})
         if track := followed(c.get("track"), focus):
             clips[-1]["track"] = track
+        if (subs := subtitles(c.get("subs"), n)) is not None:
+            clips[-1]["subs"] = subs
     muted = sorted({m for m in data.get("muted", []) if isinstance(m, int) and 0 <= m < scenes})
     captions = data.get("captions")
-    return {"clips": clips, "muted": muted, "script_version": p.script_version,
-            "fit": data.get("fit") if data.get("fit") in FITS else None,
-            "captions": captions if isinstance(captions, bool) else None}
+    out = {"clips": clips, "muted": muted, "script_version": p.script_version,
+           "fit": data.get("fit") if data.get("fit") in FITS else None,
+           "captions": captions if isinstance(captions, bool) else None}
+    if look_ := looks(data.get("look")):
+        out["look"] = look_
+    if hook := str(data.get("hook") or "").strip()[:80]:
+        out["hook"] = hook
+    return out
+
+
+def subtitles(lines, clip: int) -> list | None:
+    """The owner's own subtitle lines for a clip, timed in seconds of the file so trimming keeps them in place. None means
+    the words as they were heard."""
+    if lines is None:
+        return None
+    try:
+        if len(lines) > 200:
+            raise StudioError(f"clip {clip} has too many subtitle lines")
+        out = [{"start": round(float(x["start"]), 3), "end": round(float(x["end"]), 3), "text": " ".join(str(x["text"]).split())[:120]}
+               for x in lines]
+    except (KeyError, TypeError, ValueError):
+        raise StudioError(f"clip {clip} has a subtitle without a start, end or text")
+    if any(x["start"] < 0 or x["end"] - x["start"] < 0.1 for x in out):
+        raise StudioError(f"clip {clip} has a subtitle that ends before it starts")
+    return sorted((x for x in out if x["text"]), key=lambda x: x["start"])
+
+
+def looks(chosen) -> dict:
+    """The video's own text styles and volume; only what was chosen is kept."""
+    if not isinstance(chosen, dict):
+        return {}
+    out = {k: text_look.look(k, chosen[k]) for k in text_look.LOOKS if isinstance(chosen.get(k), dict)}
+    try:
+        volume = round(min(max(float(chosen["volume"]), 0.0), 2.0), 2)
+        if volume != 1.0:
+            out["volume"] = volume
+    except (KeyError, TypeError, ValueError):
+        pass
+    return out
 
 
 def followed(track, focus: float) -> list | None:

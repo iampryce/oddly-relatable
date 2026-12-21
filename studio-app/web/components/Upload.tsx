@@ -5,7 +5,8 @@ import {useAction} from '@/lib/hooks';
 import {Problem} from './ui';
 
 /** Import a file together with the reason it may be used. */
-export default function Upload({candidate, projectId, onDone}: {candidate?: any; projectId?: number; onDone: () => void}) {
+export default function Upload({candidate, projectId, prepare, noCommentary, onDone}: {candidate?: any; projectId?: number;
+  prepare?: () => Promise<number>; noCommentary?: boolean; onDone: () => void}) {
   const [open, setOpen] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [f, setF] = useState({title: candidate?.title || '', kind: 'footage', basis: candidate ? 'permission' : 'own', creator: candidate?.creator || '',
@@ -21,7 +22,7 @@ export default function Upload({candidate, projectId, onDone}: {candidate?: any;
       {field('title', 'Title')}
       {!candidate && <label className="block"><span className="label">Type</span><select className="input" value={f.kind} onChange={set('kind')}><option value="footage">Picture or video</option><option value="music">Music</option><option value="sfx">Sound effect</option></select></label>}
       <label className="block"><span className="label">Why you may use it</span><select className="input" value={f.basis} onChange={set('basis')}>
-        <option value="own">I made it</option><option value="permission">The creator gave written permission</option><option value="licensed">It has an open licence</option>{!candidate && <option value="commentary">Short excerpts for my commentary</option>}</select></label>
+        <option value="own">I made it</option><option value="permission">The creator gave written permission</option><option value="licensed">It has an open licence</option>{!candidate && !noCommentary && <option value="commentary">Short excerpts for my commentary</option>}</select></label>
       {f.basis === 'commentary' && <p className="text-sm text-bad">This is not a licence. YouTube may claim or block the video. Each excerpt is kept to 8 seconds and your narration must cover much of it. Name the film in the title.</p>}
       {(f.basis === 'permission' || f.basis === 'licensed') && <>{field('creator', 'Creator')}{field('source_url', 'Original link')}</>}
       {f.basis === 'licensed' && <>{field('license_name', 'Licence (CC0, CC BY, CC BY-SA, Public domain)')}{field('license_url', 'Licence link')}</>}
@@ -30,7 +31,8 @@ export default function Upload({candidate, projectId, onDone}: {candidate?: any;
       <Problem error={action.error} />
       <div className="flex gap-2">
         <button className="btn btn-primary" disabled={!file || !confirm || !!action.busy} onClick={() => action.run('up', async () => {
-          const q = new URLSearchParams({...f, confirm: 'true', ...(projectId ? {project_id: String(projectId)} : {}), ...(candidate ? {candidate_id: String(candidate.id)} : {})});
+          const into = prepare ? await prepare() : projectId;
+          const q = new URLSearchParams({...f, confirm: 'true', ...(into ? {project_id: String(into)} : {}), ...(candidate ? {candidate_id: String(candidate.id)} : {})});
           await api(`/media/upload?${q}`, {method: 'PUT', raw: file!});
           setOpen(false);
         })}>{action.busy ? 'Uploading…' : 'Import'}</button>

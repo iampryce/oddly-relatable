@@ -108,7 +108,7 @@ class Line:
 def assemble(scenes: list[Scene], work: Path, *, lines: list[Line] = (), fit: str, original_volume: float, music: Path | None = None,
              music_volume: float = 0.18, show_captions: bool = True, caption_words: int = 3, intro_text: str = "",
              outro_text: str = "", credit_text: str = "", size: tuple[int, int] = (W, H), text_size: tuple[int, int] | None = None,
-             progress=lambda pct, msg: None) -> tuple[Path, float]:
+             looks: dict | None = None, hook: str = "", progress=lambda pct, msg: None) -> tuple[Path, float]:
     parts = []
     for i, scene in enumerate(scenes):
         progress(5 + int(65 * i / len(scenes)), f"Scene {i + 1} of {len(scenes)}")
@@ -126,20 +126,23 @@ def assemble(scenes: list[Scene], work: Path, *, lines: list[Line] = (), fit: st
     total = media.probe(work / "joined.mp4")["duration"]
 
     # text is laid out for the full-size picture and scaled with it, so a small preview looks like the final video
-    text = captions.header(*(text_size or size))
+    looks = looks or {}
+    text = captions.header(*(text_size or size), looks=looks)
     t = sum(s.seconds for s in scenes)
     at = 0.0
     for scene in scenes:
         if scene.text:
             text += captions.event(at, at + scene.seconds, "Label", captions.clean(scene.text))
         if show_captions and scene.words:
-            text += captions.caption_events(scene.words, at, caption_words)
+            text += captions.caption_events(scene.words, at, caption_words, looks.get("subtitles"))
         at += scene.seconds
     for line in lines:
         if show_captions and line.words:
             text += captions.caption_events(line.words, line.at, caption_words)
     if intro_text:
         text += captions.event(0, min(2.5, t), "Title", captions.clean(intro_text))
+    if hook:          # the opening line, in the middle of the picture for the first moments
+        text += captions.event(0, min(2.5, t), "Outro", r"{\fs84\bord7}" + captions.clean(hook))
     if outro_text:
         text += captions.event(t, total, "Outro", captions.clean(outro_text))
     if credit_text:
@@ -164,6 +167,9 @@ def assemble(scenes: list[Scene], work: Path, *, lines: list[Line] = (), fit: st
     else:
         graph.append(f"{speech}loudnorm=I=-14:TP=-1.5,aresample=48000[a]")
     audio = ";".join(graph)
+    volume = looks.get("volume", 1.0)
+    if volume != 1.0:       # after the loudness levelling, which would otherwise undo it
+        audio = audio.removesuffix("[a]") + f",volume={volume:.2f},alimiter=limit=0.95[a]"
     media.ffmpeg(*args, "-filter_complex", f"[0:v]ass=text.ass[v];{audio}", "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}",
                  "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-c:a", "aac", "-b:a", "192k",
                  "-movflags", "+faststart", "final.mp4", cwd=work)

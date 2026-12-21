@@ -96,8 +96,9 @@ def fetch_film(db: Session, project: Project, identifier: str, user: str, say) -
     return asset
 
 
-def shots_of(path: Path) -> list[dict]:
-    """Where the picture jumps is a cut; how much it changes within a shot is its movement. One streamed decode."""
+def changes(path: Path) -> tuple[list[float], list[int]]:
+    """For each of FPS pictures a second: how much it differs from the one before, and how light it is. One streamed
+    decode of a tiny grey copy."""
     args = [get_settings().ffmpeg, "-nostdin", "-v", "error", *media.SAFE, "-i", str(path), "-an", "-vf",
             f"fps={FPS},scale={W}:{H},format=gray", "-f", "rawvideo", "pipe:1"]
     diffs, light, prev = [], [], None
@@ -108,7 +109,17 @@ def shots_of(path: Path) -> list[dict]:
             prev = picture
     if p.returncode or not diffs:
         raise StudioError("the video could not be read")
-    cuts = [0] + [i for i in range(1, len(diffs)) if diffs[i] > 22 and diffs[i] > 2 * (diffs[i - 1] + 1)] + [len(diffs)]
+    return diffs, light
+
+
+def jumps(diffs: list[float]) -> list[int]:
+    return [i for i in range(1, len(diffs)) if diffs[i] > 22 and diffs[i] > 2 * (diffs[i - 1] + 1)]
+
+
+def shots_of(path: Path) -> list[dict]:
+    """Where the picture jumps is a cut; how much it changes within a shot is its movement."""
+    diffs, light = changes(path)
+    cuts = [0] + jumps(diffs) + [len(diffs)]
     out = []
     for a, b in zip(cuts, cuts[1:]):
         if (b - a) / FPS < MIN_SHOT or sum(light[a:b]) / (b - a) < 20:      # too short to use, or a black title card

@@ -3,10 +3,14 @@
 
 export type Clip = {id: string; asset_id: number; in: number; out: number; scene: number | null; focus?: number;
   transition?: 'cut' | 'fade'; sfx_asset_id?: number | null; fit?: Fit | null;
-  text?: string; sound?: boolean};
+  text?: string; sound?: boolean; track?: number[][];
+  // The owner's own subtitle lines, timed in seconds of the file; null or absent: the words as heard.
+  subs?: {start: number; end: number; text: string}[] | null};
 // crop: full screen. blur: the whole picture over a blurred copy of itself.
 export type Fit = 'crop' | 'blur';
-export type Doc = {clips: Clip[]; muted: number[]; fit?: Fit | null; captions?: boolean | null};
+type Style = {font?: string; size?: number; color?: string; highlight?: string; position?: number};
+export type Doc = {clips: Clip[]; muted: number[]; fit?: Fit | null; captions?: boolean | null;
+  look?: {top?: Style; subtitles?: Style; volume?: number}; hook?: string};
 
 export const MIN = 0.2;
 export const STILL = 60;          // a picture has no length of its own

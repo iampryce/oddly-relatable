@@ -43,6 +43,9 @@ def number(value) -> float | None:
     return total or None
 
 
+LONG = 600          # seconds: what counts as a full-length video
+
+
 class Provider:
     key = ""
     name = ""
@@ -62,6 +65,11 @@ class Provider:
 
     def search(self, http, query: str, limit: int) -> list[Hit]:
         raise NotImplementedError
+
+    def search_long(self, http, query: str, limit: int, *, field: str = "title", text: str = "",
+                    full_length: bool = True) -> list[Hit]:
+        """Long videos, for the clipper. A source with a better way to ask for them overrides this."""
+        return [h for h in self.search(http, query, limit) if not full_length or not h.duration or h.duration >= LONG]
 
     def resolve(self, http, hit: Hit) -> Hit:
         """Fill in anything that needs a second request (called once, when the owner approves)."""

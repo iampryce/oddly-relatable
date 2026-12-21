@@ -63,6 +63,14 @@ def cuts(path: Path, limit_seconds: float = 900) -> list[float]:
     return [round(float(t), 2) for t in re.findall(r"pts_time:([0-9.]+)", p.stderr)]
 
 
+def loudness(path: Path, step: float = 0.5) -> list[float]:
+    """How loud each `step` seconds are, in dB. FFmpeg streams the file, so its length does not matter."""
+    rate = 8000
+    p = ffmpeg(*SAFE, "-i", str(path), "-vn", "-af", f"aresample={rate},asetnsamples={int(rate * step)},astats=metadata=1:reset=1,"
+               "ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-", "-f", "null", "-")
+    return [max(float(v), -90.0) if v != "-inf" else -90.0 for v in re.findall(r"RMS_level=(-inf|-?[0-9.]+)", p.stdout)]
+
+
 def transcribe(path: Path, words: bool = False, progress=None) -> dict:
     """Free local transcription (faster-whisper). Returns {"available": False} when it is not installed."""
     try:

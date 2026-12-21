@@ -25,6 +25,8 @@ MIN_SECONDS, MAX_SECONDS, MOST = 5.0, 90.0, 10
 PAUSE = 0.7             # a silence this long ends a sentence
 LINE = 14.0             # and a sentence is split if it runs longer than this
 OUT_W, OUT_H = 1080, 1920
+PART = 600              # seconds of sound transcribed at a time, so memory stays flat and a retry keeps what is done
+SPILL = 5               # each part hears a little past its end, so no word is cut in half
 SAMPLE = 0.5            # seconds between the frames looked at for faces
 
 
@@ -53,23 +55,49 @@ def read(asset: Asset) -> list[dict] | None:
         return json.loads(storage().get_to_file(words_key(asset.id), Path(tmp) / "w.json").read_text())
 
 
-def transcribe(db: Session, asset: Asset, say) -> int:
+def part_key(asset_id: int, part: int) -> str:
+    return f"rf/speech/{asset_id}-part{part}.json"
+
+
+def transcribe(db: Session, asset: Asset, say, *, allow_silent: bool = False) -> int:
+    parts = max(1, math.ceil((asset.duration - SPILL) / PART))
+    done = set((asset.analysis or {}).get("speech_parts", []))
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         say("Getting the sound", 5)
         src = storage().get_to_file(asset.storage_key, work / f"source{Path(asset.storage_key).suffix}")
-        out = media.transcribe(src, words=True,
-                               progress=lambda t: say(f"Heard {int(t // 60)} of {int(asset.duration // 60)} minutes",
-                                                      10 + int(85 * min(t / asset.duration, 1))))
-        if not out["available"]:
-            raise StudioError("speech could not be transcribed on this server: " + out.get("error", "faster-whisper is missing"))
-        words = [w for s in out["segments"] for w in s.get("words", [])]
-        if not words:
+        words: list[dict] = []
+        for n in range(parts):
+            at, saved = n * PART, work / f"part{n}.json"
+            if n in done:
+                heard = json.loads(storage().get_to_file(part_key(asset.id, n), saved).read_text())
+            else:
+                sound = work / "part.wav"
+                media.ffmpeg("-ss", str(at), "-t", str(PART + SPILL), *media.SAFE, "-i", str(src), "-vn", "-ac", "1", "-ar", "16000", str(sound))
+
+                def heard_up_to(t: float, at=at):
+                    t = min(at + t, asset.duration)
+                    say(f"Heard {int(t // 60)} of {int(asset.duration // 60)} minutes", 10 + int(60 * t / asset.duration))
+
+                out = media.transcribe(sound, words=True, progress=heard_up_to)
+                if not out["available"]:
+                    raise StudioError("speech could not be transcribed on this server: " + out.get("error", "faster-whisper is missing"))
+                heard = [{"word": w["word"], "start": round(w["start"] + at, 2), "end": round(w["end"] + at, 2)}
+                         for s in out["segments"] for w in s.get("words", []) if n == parts - 1 or w["start"] < PART]
+                saved.write_text(json.dumps(heard))
+                storage().put_file(part_key(asset.id, n), saved, "application/json")
+                done.add(n)
+                asset.analysis = {**(asset.analysis or {}), "speech_parts": sorted(done)}
+                db.commit()
+            words += [w for w in heard if not words or w["start"] >= words[-1]["end"] - 0.1]
+        if not words and not allow_silent:
             raise StudioError("no speech was heard in that video")
         (work / "w.json").write_text(json.dumps(words))
         storage().put_file(words_key(asset.id), work / "w.json", "application/json")
-    asset.analysis = {**(asset.analysis or {}), "speech_words": len(words)}
+    asset.analysis = {**{k: v for k, v in (asset.analysis or {}).items() if k != "speech_parts"}, "speech_words": len(words)}
     db.commit()
+    for n in range(parts):
+        storage().delete(part_key(asset.id, n))
     return len(words)
 
 
@@ -210,23 +238,29 @@ def make(db: Session, origin: Project, asset_id: int, wanted: list[dict], user: 
     chosen = []
     for n, w in enumerate(wanted, 1):
         try:
-            start, end = bounds(words, float(w["start"]), float(w["end"]), asset.duration)
+            start, end = float(w["start"]), float(w["end"])
         except (KeyError, TypeError, ValueError):
             raise StudioError(f"clip {n} needs a start and an end in seconds")
+        if w.get("silent") and not between(words, start, end):     # a passage chosen for what is seen, not said
+            start, end = round(max(start, 0), 2), round(min(end, asset.duration), 2)
+        else:
+            start, end = bounds(words, start, end, asset.duration)
         if not MIN_SECONDS <= end - start <= MAX_SECONDS:
             raise StudioError(f"clip {n} is {end - start:.0f} s long: keep each clip between {MIN_SECONDS:.0f} and {MAX_SECONDS:.0f} s")
-        title = str(w.get("title") or "").strip() or " ".join(x["word"] for x in between(words, start, end)[:8])
-        chosen.append((title[:200], str(w.get("headline") or "").strip()[:80], start, end))
+        title = str(w.get("title") or "").strip() or " ".join(x["word"] for x in between(words, start, end)[:8]) \
+            or f"Clip at {start:.0f}s"
+        chosen.append((title[:200], str(w.get("headline") or "").strip()[:80], start, end, w.get("look"), w.get("hook")))
     out = []
-    for title, headline, start, end in chosen:
+    for title, headline, start, end, look_, hook in chosen:
         p = workflow.create_project(db, title, f"Clip of {asset.title} from {start:.0f}s to {end:.0f}s",
                                     content_format=origin.content_format, channel=origin.channel, aspect="9:16")
-        p.edit = {"max_seconds": 120}
+        # a clip ends on its own last line, with no end card, and its thumbnail needs no title over its own captions
+        p.edit = {"max_seconds": 120, "outro_text": "", "thumbnail_title": False}
         workflow.link_asset(db, p.id, asset.id)
         db.commit()
         clip = {"id": "clip1", "asset_id": asset.id, "in": start, "out": end, "scene": None, "sound": True,
                 "text": headline, "fit": "crop"}
-        timeline.save(db, p, {"clips": [clip], "muted": [], "captions": True}, 0, user)
+        timeline.save(db, p, {"clips": [clip], "muted": [], "captions": True, "look": look_, "hook": hook}, 0, user)
         job = enqueue(db, "frame", project_id=p.id, payload={"user": user})
         workflow.log(db, origin.id, f"Made a clip: {title}")
         origin.research = {**(origin.research or {}), "clips": (origin.research or {}).get("clips", []) + [p.id]}

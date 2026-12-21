@@ -9,8 +9,9 @@ import {useAction, usePoll} from '@/lib/hooks';
 import {clock} from '@/lib/format';
 import {add, length, MIN, move, positions, remove, split, trim, type Clip, type Doc} from '@/lib/timeline';
 import {Header, Problem, Progress} from '@/components/ui';
+import ClipLook from '@/components/ClipLook';
 
-const docOf = (view: any): Doc => ({clips: view.clips.map(({start, length: _, ...c}: any) => c), muted: view.muted, fit: view.fit, captions: view.captions});
+const docOf = (view: any): Doc => ({clips: view.clips.map(({start, length: _, ...c}: any) => c), muted: view.muted, fit: view.fit, captions: view.captions, look: view.look, hook: view.hook});
 
 export default function TimelinePage() {
   const {id} = useParams<{id: string}>();
@@ -106,6 +107,13 @@ export default function TimelinePage() {
     setView(await api(`/stories/${id}/timeline`));
   });
 
+  // The shape is a setting of the video, not of the timeline; a render in the old shape becomes out of date.
+  const reshape = (aspect: string) => action.run('shape', async () => {
+    await flush();
+    await api(`/stories/${id}/settings`, {method: 'PATCH', body: {aspect}});
+    adopt(await api(`/stories/${id}/timeline`));
+  });
+
   // Drag a clip's edge: the window changes while dragging and is saved once, on release.
   const drag = (e: React.PointerEvent, c: Clip, edge: 'in' | 'out') => {
     e.preventDefault(); e.stopPropagation();
@@ -198,6 +206,8 @@ export default function TimelinePage() {
           onChange={e => change({...doc, muted: e.target.value === 'true' ? [] : view.lines.map((l: any) => l.scene)})}>
           <option value="true">On</option><option value="false">Off (footage sound and music)</option></select></label>
       </div>
+
+      <ClipLook storyId={id} aspect={view.aspect} doc={doc} clip={clip} change={change} reshape={reshape} />
 
       <div className="card mb-4">
         <div className="mb-3 flex items-center justify-between gap-3">
