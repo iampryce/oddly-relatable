@@ -10,6 +10,7 @@ import json
 import re
 import tempfile
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -257,9 +258,27 @@ def read_suggestions(asset: Asset) -> list[dict]:
     return _load(asset, "suggestions") if "clipper" in (asset.analysis or {}) else []
 
 
+def state_of(s: dict) -> str:
+    """new, reviewing, kept or rejected. Suggestions saved before the review stage said used or dismissed."""
+    return {"used": "kept", "dismissed": "rejected"}.get(s["status"], s["status"])
+
+
+@contextmanager
+def writing(db: Session, asset: Asset):
+    """The saved suggestions, held so that nobody else's change is lost, and saved on the way out."""
+    db.refresh(asset, with_for_update=True)
+    try:
+        items = read_suggestions(asset)
+        yield items
+    except BaseException:
+        db.rollback()
+        raise
+    _write_suggestions(db, asset, items)
+
+
 def _write_suggestions(db: Session, asset: Asset, items: list[dict]) -> None:
     _store(asset, "suggestions", items)
-    asset.analysis = {**(asset.analysis or {}), "clipper": {"suggestions": sum(s["status"] != "dismissed" for s in items),
+    asset.analysis = {**(asset.analysis or {}), "clipper": {"suggestions": sum(state_of(s) != "rejected" for s in items),
                                                             "updated": now().isoformat()}}
     db.commit()
 
@@ -301,12 +320,13 @@ def more(db: Session, asset: Asset, *, shortest: float | None = None, longest: f
         if not clips.MIN_SECONDS <= a < b <= clips.MAX_SECONDS:
             raise StudioError(f"choose lengths between {clips.MIN_SECONDS:.0f} and {clips.MAX_SECONDS:.0f} s")
         lengths = ((a, b),)
-    items = read_suggestions(asset)
     words = clips.read(asset) or []
-    found = detect.find(clips.sentences(words), _load(asset, "signals"), asset.duration, lengths=lengths,
-                        taken=[(s["start"], s["end"]) for s in items], each=detect.EACH if len(lengths) > 1 else 8)
-    new = [{**f, "id": uuid.uuid4().hex[:10], "source": "studio", "status": "new", "story_id": None} for f in found]
-    _write_suggestions(db, asset, items + new)
+    signals = _load(asset, "signals")
+    with writing(db, asset) as items:
+        found = detect.find(clips.sentences(words), signals, asset.duration, lengths=lengths,
+                            taken=[(x["start"], x["end"]) for x in items], each=detect.EACH if len(lengths) > 1 else 8)
+        new = [{**f, "id": uuid.uuid4().hex[:10], "source": "studio", "status": "new", "story_id": None} for f in found]
+        items += new
     return new
 
 
@@ -326,29 +346,9 @@ def suggest(db: Session, asset: Asset, wanted: list[dict]) -> list[dict]:
                     "title": str(w.get("title") or said[:80]).strip()[:100], "description": str(w.get("description") or "").strip()[:300],
                     "reason": str(w.get("reason") or "").strip()[:300], "transcript": said[:2000],
                     "caption": str(w.get("caption") or "").strip()[:80]})
-    _write_suggestions(db, asset, read_suggestions(asset) + new)
+    with writing(db, asset) as items:
+        items += new
     return new
-
-
-def dismiss(db: Session, asset: Asset, sid: str) -> None:
-    items = read_suggestions(asset)
-    if not any(s["id"] == sid for s in items):
-        raise StudioError("that suggestion is not there any more")
-    _write_suggestions(db, asset, [{**s, "status": "dismissed"} if s["id"] == sid else s for s in items])
-
-
-def make_clip(db: Session, p: Project, user: str, *, start: float, end: float, title: str = "", headline: str = "",
-              hook: str = "", look: dict | None = None, suggestion_id: str = "", aspect: str = "1:1") -> dict:
-    asset = video_of(db, p)
-    if asset is None:
-        raise StudioError("import a video first")
-    made = clips.make(db, p, asset.id, [{"start": start, "end": end, "title": title, "headline": headline, "hook": hook,
-                                         "look": look, "aspect": aspect, "silent": True}], user)[0]
-    if suggestion_id:
-        db.refresh(asset)
-        _write_suggestions(db, asset, [{**s, "status": "used", "story_id": made["story_id"]} if s["id"] == suggestion_id else s
-                                       for s in read_suggestions(asset)])
-    return made
 
 
 def _published(db: Session, p: Project) -> bool:

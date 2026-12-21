@@ -1,11 +1,11 @@
 """The Movie & Entertainment Clipper's routes. Rules live in clipper.py and clips.py."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from . import captions, clipper, clips, detect, options, timeline, workflow
+from . import captions, clipper, clips, detect, options, playback, review, timeline, workflow
 from .auth import current_user
 from .db import get_db
 from .errors import StudioError
@@ -112,10 +112,12 @@ def video(pid: int, db: Session = Depends(get_db)):
     asset = clipper.video_of(db, p)
     state = clipper.status_of(db, p, asset)
     job = state.pop("job")
-    items = [s for s in clipper.read_suggestions(asset) if s["status"] != "dismissed"] if asset else []
+    items = review.views(db, clipper.read_suggestions(asset)) if asset else []
+    # played through /stream behind the sign-in: the page is given no signed link to the file
+    shown = {k: v for k, v in asset_json(db, asset).items() if k != "url"} if asset else None
     words = clips.read(asset) if asset else None
     return {"story_id": p.id, "title": asset.title if asset else p.title, **state,
-            "job": job_json(job) if job else None, "video": asset_json(db, asset) if asset else None,
+            "job": job_json(job) if job else None, "video": shown,
             "suggestions": items, "kinds": detect.KINDS,
             "sentences": clips.sentences(words) if words is not None else None,
             "made": [made_json(db, c) for c in clipper.made_from(db, p)],
@@ -151,26 +153,38 @@ def more(pid: int, body: MoreMoments, db: Session = Depends(get_db)):
     return {"added": len(clipper.more(db, _asset(db, pid), shortest=body.shortest, longest=body.longest))}
 
 
-@router.post("/videos/{pid}/suggestions/{sid}/dismiss")
-def dismiss(pid: int, sid: str, db: Session = Depends(get_db)):
-    clipper.dismiss(db, _asset(db, pid), sid)
-    return {}
+@router.get("/videos/{pid}/playback")
+def playable(pid: int, db: Session = Depends(get_db)):
+    return playback.check(_asset(db, pid))
 
 
-class NewClip(BaseModel):
-    start: float = Field(ge=0)
-    end: float = Field(gt=0)
-    title: str = Field("", max_length=200)
-    headline: str = Field("", max_length=80)
-    hook: str = Field("", max_length=80)
-    look: dict | None = None
-    suggestion_id: str = ""
+@router.get("/videos/{pid}/stream")
+def stream(pid: int, byte_range: str | None = Header(None, alias="Range"), db: Session = Depends(get_db)):
+    return playback.stream(_asset(db, pid), byte_range)
+
+
+class Review(BaseModel):
+    start: float | None = None      # review.check_cut refuses NaN and infinity: echoing them back in a 422 fails
+    end: float | None = None
+    reset: bool = False
+    status: str | None = None
+    caption: str | None = Field(None, max_length=80)
+    hook: str | None = Field(None, max_length=80)
+    template: str | None = Field(None, max_length=40)
+
+
+@router.post("/videos/{pid}/suggestions/{sid}")
+def review_moment(pid: int, sid: str, body: Review, db: Session = Depends(get_db), user: str = Depends(current_user)):
+    return review.update(db, _asset(db, pid), sid, user, **body.model_dump())
+
+
+class Shape(BaseModel):
     aspect: str = "1:1"
 
 
-@router.post("/videos/{pid}/clips")
-def make(pid: int, body: NewClip, db: Session = Depends(get_db), user: str = Depends(current_user)):
-    return clipper.make_clip(db, clipper.source_project(db, pid), user, **body.model_dump())
+@router.post("/videos/{pid}/suggestions/{sid}/edit")
+def edit_moment(pid: int, sid: str, body: Shape, db: Session = Depends(get_db), user: str = Depends(current_user)):
+    return review.open_in_editor(db, clipper.source_project(db, pid), sid, user, aspect=body.aspect)
 
 
 # ---- caption templates ---------------------------------------------------------------------------------------------

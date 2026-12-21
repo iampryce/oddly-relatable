@@ -251,8 +251,10 @@ def make(db: Session, origin: Project, asset_id: int, wanted: list[dict], user: 
             start, end = float(w["start"]), float(w["end"])
         except (KeyError, TypeError, ValueError):
             raise StudioError(f"clip {n} needs a start and an end in seconds")
-        if w.get("silent") and not between(words, start, end):     # a passage chosen for what is seen, not said
-            start, end = round(max(start, 0), 2), round(min(end, asset.duration), 2)
+        # exact: cut where the owner put it. silent: a passage chosen for what is seen, not said
+        if w.get("exact") or (w.get("silent") and not between(words, start, end)):
+            places = 3 if w.get("exact") else 2
+            start, end = round(max(start, 0), places), round(min(end, asset.duration), places)
         else:
             start, end = bounds(words, start, end, asset.duration)
         if not MIN_SECONDS <= end - start <= MAX_SECONDS:
@@ -262,9 +264,10 @@ def make(db: Session, origin: Project, asset_id: int, wanted: list[dict], user: 
         aspect = w.get("aspect") or "9:16"
         if aspect not in SHAPES:
             raise StudioError(f"clip {n}: choose a reel (9:16) or a square (1:1)")
-        chosen.append((title[:200], str(w.get("headline") or "").strip()[:80], start, end, w.get("look"), w.get("hook"), aspect))
+        chosen.append((title[:200], str(w.get("headline") or "").strip()[:80], start, end, w.get("look"), w.get("hook"), aspect,
+                       w.get("render", True)))
     out = []
-    for title, headline, start, end, look_, hook, aspect in chosen:
+    for title, headline, start, end, look_, hook, aspect, then_render in chosen:
         p = workflow.create_project(db, title, f"Clip of {asset.title} from {start:.0f}s to {end:.0f}s",
                                     content_format=origin.content_format, channel=origin.channel, aspect=aspect)
         # a clip ends on its own last line, with no end card, and its thumbnail needs no title over its own captions
@@ -276,7 +279,7 @@ def make(db: Session, origin: Project, asset_id: int, wanted: list[dict], user: 
         clip = {"id": "clip1", "asset_id": asset.id, "in": start, "out": end, "scene": None, "sound": True,
                 "text": headline, "fit": "crop"}
         timeline.save(db, p, {"clips": [clip], "muted": [], "captions": True, "look": look_, "hook": hook}, 0, user)
-        job = enqueue(db, "frame", project_id=p.id, payload={"user": user})
+        job = enqueue(db, "frame", project_id=p.id, payload={"user": user, "render": then_render})
         workflow.log(db, origin.id, f"Made a clip: {title}")
         origin.research = {**(origin.research or {}), "clips": (origin.research or {}).get("clips", []) + [p.id]}
         db.commit()
@@ -284,10 +287,10 @@ def make(db: Session, origin: Project, asset_id: int, wanted: list[dict], user: 
     return out
 
 
-def frame(db: Session, p: Project, user: str, say) -> dict:
-    """Find the faces, set the framing, then queue the ordinary render."""
+def frame(db: Session, p: Project, user: str, say, *, then_render: bool = True) -> dict:
+    """Find the faces and set the framing; then queue the ordinary render, unless it is for the owner to edit first."""
     data = timeline.current(db, p)
-    clips = []
+    found = {}
     for n, c in enumerate(data["clips"]):
         asset = db.get(Asset, c["asset_id"])
         say(f"Finding faces in clip {n + 1}", 20)
@@ -295,8 +298,11 @@ def frame(db: Session, p: Project, user: str, say) -> dict:
             work = Path(tmp)
             src = storage().get_to_file(asset.storage_key, work / f"source{Path(asset.storage_key).suffix}")
             samples, cuts = look(src, c["in"], c["out"], work)
-        clips.append({**c, **framing(samples, cuts, c["in"], c["out"], asset.width or OUT_W, asset.height or OUT_H,
-                                     formats.ASPECTS[p.aspect])})
-    timeline.save(db, p, {**data, "clips": clips}, timeline.revision(db, p), user)
+        found[c["id"], c["in"], c["out"]] = framing(samples, cuts, c["in"], c["out"], asset.width or OUT_W,
+                                                    asset.height or OUT_H, formats.ASPECTS[p.aspect])
+    db.expire_all()      # finding faces takes a while: keep whatever was edited in the meantime
+    data = timeline.current(db, p)
+    timeline.save(db, p, {**data, "clips": [{**c, **found.get((c["id"], c["in"], c["out"]), {})} for c in data["clips"]]},
+                  timeline.revision(db, p), user)
     say("Framed", 90)
-    return {"render_job_id": workflow.request_render(db, p).id}
+    return {"render_job_id": workflow.request_render(db, p).id} if then_render else {}
