@@ -141,6 +141,8 @@ Script approval can be given in chat ("I approve that script"); Claude records y
 | `render_video`, `get_render_status`, `get_render_result` | 1080x1920 H.264/AAC render; link and frames |
 | `generate_youtube_metadata`, `prepare_youtube_upload` | Title, description, credits; readiness check |
 | `publish_to_youtube`, `get_youtube_publish_status` | Upload an approved video |
+| `get_transcript`, `make_clips` | Read a long video's speech and cut clips from it |
+| `find_clip_moments`, `suggest_clip_moments` | The Movie Clipper's suggestions, and Claude's own ([CLIPPER.md](CLIPPER.md)) |
 | `get_job_status`, `cancel_job`, `get_production_history` | Jobs and history |
 
 Every call is logged (dashboard: Overview and Integrations). Limit: 120 calls a minute.

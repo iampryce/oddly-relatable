@@ -11,7 +11,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import ConfigDict, BaseModel, Field
 from sqlalchemy.orm import Session
 
-from . import assets, discovery, formats, moments, net, options, providers, rights, secrets_store, timeline, usage, voice, workflow, youtube
+from . import assets, clipper, clips, discovery, formats, moments, net, options, providers, rights, secrets_store, timeline, usage, voice, workflow, youtube
 from .agents import publisher, research, writer
 from .auth import current_user
 from .config import get_settings
@@ -81,7 +81,7 @@ def project_json(db: Session, p: Project) -> dict:
 
 @router.get("/overview")
 def overview(db: Session = Depends(get_db)):
-    projects = db.query(Project).order_by(Project.updated_at.desc()).all()
+    projects = [p for p in db.query(Project).order_by(Project.updated_at.desc()) if not clipper.is_source(p)]
     titles = {p.id: p.title for p in projects}
     counts: dict[str, int] = {}
     for p in projects:
@@ -101,7 +101,7 @@ def overview(db: Session = Depends(get_db)):
 
 @router.get("/stories")
 def stories(db: Session = Depends(get_db)):
-    return [project_json(db, p) for p in db.query(Project).order_by(Project.updated_at.desc())]
+    return [project_json(db, p) for p in db.query(Project).order_by(Project.updated_at.desc()) if not clipper.is_source(p)]
 
 
 @router.get("/formats")
@@ -328,7 +328,7 @@ def timeline_json(db: Session, p: Project) -> dict:
     return {**timeline.layout(p, data), "revision": saved.revision if saved else 0, "muted": data.get("muted", []),
             "fit": data.get("fit") or (p.edit or {}).get("fit") or options.get(db, "edit")["fit"],
             "captions": data["captions"] if data.get("captions") is not None else (p.edit or {}).get("captions", options.get(db, "edit")["captions"]),
-            "needs_voice": timeline.needs_voice(p, data),
+            "needs_voice": timeline.needs_voice(p, data), "look": data.get("look", {}), "hook": data.get("hook", ""),
             "script_changed": bool(saved) and data.get("script_version") != p.script_version,
             "title": p.title, "aspect": p.aspect, "script_version": p.script_version, "script_approved": p.script_approved,
             "has_script": bool(p.script.get("scenes")),
@@ -354,6 +354,8 @@ class TimelineSave(BaseModel):
     muted: list[int] = []
     fit: str | None = None
     captions: bool | None = None
+    look: dict | None = None
+    hook: str = ""
 
 
 @router.put("/stories/{pid}/timeline")
@@ -515,6 +517,65 @@ def add_moments(pid: int, body: Picked, db: Session = Depends(get_db), user: str
     return {"added": moments.add(db, workflow.project(db, pid), body.asset_id, body.shots, user)}
 
 
+# ---- clipping ------------------------------------------------------------------------------------------------------
+
+@router.get("/stories/{pid}/clips")
+def list_clips(pid: int, db: Session = Depends(get_db)):
+    p = workflow.project(db, pid)
+    videos = []
+    for a in writer.footage(db, p):
+        if a.kind == "footage" and a.has_audio and (a.duration or 0) >= clips.MIN_SECONDS:
+            words = clips.read(a)
+            videos.append({"id": a.id, "title": a.title, "duration": a.duration, "url": url(a.storage_key),
+                           "sentences": None if words is None else clips.sentences(words)})
+    made = []
+    for sid in reversed((p.research or {}).get("clips", [])):
+        clip = db.get(Project, sid)
+        if clip is None:        # deleted since
+            continue
+        workflow.refresh_status(db, clip)
+        r = workflow.latest_render(db, clip)
+        made.append({"story_id": clip.id, "title": clip.title, "status": clip.status, "error": clip.error,
+                     "video": url(r.video_key) if r else "", "thumbnail": url(r.thumbnail_key) if r else "",
+                     "approved": bool(r and r.approved)})
+    jobs = db.query(Job).filter(Job.project_id == pid, Job.kind == "transcribe").order_by(Job.id.desc()).limit(1)
+    return {"title": p.title, "videos": videos, "made": made, "jobs": [job_json(j) for j in jobs]}
+
+
+class Speech(BaseModel):
+    asset_id: int
+
+
+@router.post("/stories/{pid}/speech")
+def read_speech(pid: int, body: Speech, db: Session = Depends(get_db)):
+    p = workflow.project(db, pid)
+    if body.asset_id not in {a.id for a in writer.footage(db, p)}:
+        raise StudioError("that video is not part of this story")
+    clips.source(db, body.asset_id)
+    return job_json(enqueue(db, "transcribe", project_id=pid, payload={"asset_id": body.asset_id}))
+
+
+class Passage(BaseModel):
+    start: float = Field(ge=0)
+    end: float = Field(gt=0)
+    title: str = Field("", max_length=200)
+    headline: str = Field("", max_length=80)
+    aspect: str = "9:16"
+
+
+class Passages(BaseModel):
+    asset_id: int
+    clips: list[Passage] = Field(min_length=1, max_length=10)
+
+
+@router.post("/stories/{pid}/clips")
+def make_clips(pid: int, body: Passages, db: Session = Depends(get_db), user: str = Depends(current_user)):
+    p = workflow.project(db, pid)
+    if body.asset_id not in {a.id for a in writer.footage(db, p)}:
+        raise StudioError("that video is not part of this story")
+    return {"clips": clips.make(db, p, body.asset_id, [c.model_dump() for c in body.clips], user)}
+
+
 # ---- media library -------------------------------------------------------------------------------------------------
 
 @router.get("/assets")
@@ -548,7 +609,7 @@ async def upload(request: Request, title: str, basis: str, kind: str = "footage"
                               "(CC0, CC BY, CC BY-SA or public domain)")
     candidate = db.get(Candidate, candidate_id) if candidate_id else None
     if candidate:
-        project_id = candidate.project_id
+        project_id = candidate.project_id or project_id      # one saved in the clipper has no story yet
         source_url, creator = source_url or candidate.source_url, creator or candidate.creator
     if project_id:
         workflow.project(db, project_id)
@@ -569,7 +630,7 @@ async def upload(request: Request, title: str, basis: str, kind: str = "footage"
         asset = await run_in_threadpool(assets.store, db, path, kind=kind, title=title, record=record, metadata={"imported": True, "upload_id": uuid.uuid4().hex,
                                        "description": candidate.description if candidate else ""})
     if candidate:
-        candidate.status = "approved"
+        candidate.status, candidate.project_id = "approved", project_id
     if project_id:
         workflow.link_asset(db, project_id, asset.id)
         workflow.refresh_status(db, workflow.project(db, project_id))

@@ -2,11 +2,11 @@
 import Link from 'next/link';
 import {usePathname} from 'next/navigation';
 import {useState} from 'react';
-import {ChevronDown, Clapperboard, FileText, Film, Home, Images, ListChecks, LogOut, Menu, Mic, Plug, Send, Settings, Video} from 'lucide-react';
+import {ChevronDown, Clapperboard, FileText, Film, Home, Images, ListChecks, LogOut, Menu, Mic, Plug, Scissors, Send, Settings, Video} from 'lucide-react';
 import {api} from '@/lib/api';
 
 type Item = [string, string, typeof Home];
-const MAIN: Item[] = [['/', 'Home', Home], ['/stories', 'My videos', Clapperboard], ['/library', 'Footage', Images], ['/published', 'Published', Send]];
+const MAIN: Item[] = [['/', 'Home', Home], ['/stories', 'My videos', Clapperboard], ['/clipper', 'Movie Clipper', Scissors], ['/library', 'Footage', Images], ['/published', 'Published', Send]];
 const MORE: Item[] = [['/scripts', 'Scripts', FileText], ['/voiceovers', 'Voices', Mic], ['/editor', 'Editor', Film], ['/queue', 'Progress', ListChecks]];
 const SETUP: Item[] = [['/integrations', 'Connections', Plug], ['/settings', 'Settings', Settings]];
 

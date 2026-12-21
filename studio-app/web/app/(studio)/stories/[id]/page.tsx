@@ -140,6 +140,7 @@ export default function Story() {
       <Header title={s.title} sub={s.prompt !== s.title ? s.prompt : undefined}>
         <span className="text-sm text-muted">{s.format_name}{s.channel && ` · ${s.channel}`} · {s.aspect}</span>
         <Badge value={s.status} />
+        <Link className="btn" href={`/clips/${id}`}>Make short clips</Link>
         <Link className="btn" href={`/moments/${id}`}>Cut moments from a long video</Link>
         <button className="btn btn-danger" onClick={() => confirm('Delete this story? Downloaded media stays in the library.') && action.run('del', async () => { await api(`/stories/${id}`, {method: 'DELETE'}); router.push('/stories'); })}>Delete video</button>
       </Header>
@@ -225,7 +226,7 @@ export default function Story() {
           <div className="space-y-3">
             {!!footage.length && <Link className="btn btn-primary" href={`/timeline/${id}`}>Open the video editor</Link>}
             {!!s.timeline_revision && <p className="text-sm text-muted">Rendering uses your saved timeline.</p>}
-            <button className="btn" disabled={!s.voiceover.current || !s.script_approved || !!action.busy} onClick={() => post('render', '/render')}>{render ? 'Render again' : 'Render video'}</button>
+            <button className="btn" disabled={(scenes.length ? !s.voiceover.current || !s.script_approved : !footage.length) || !!action.busy} onClick={() => post('render', '/render')}>{render ? 'Render again' : 'Render video'}</button>
             {render && !render.current && <p className="text-sm text-accent">This video is from an older script or timeline.</p>}
             {render?.credits && <p className="max-w-md whitespace-pre-line text-xs text-muted">{render.credits}</p>}
             {render?.current && !render.approved && <button className="btn btn-primary block" onClick={() => post('ok', '/render/approve', {render_id: render.id})}>Approve this video</button>}

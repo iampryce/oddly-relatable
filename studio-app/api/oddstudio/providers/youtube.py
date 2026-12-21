@@ -22,11 +22,14 @@ class YouTube(Provider):
     kind = "Web video"
     note = "Finds videos; ask the creator for the file and permission. Nothing is downloaded from YouTube."
 
-    def search(self, http, query, limit):
+    def search_long(self, http, query, limit, *, field="title", text="", full_length=True):
+        return self.search(http, query, limit, **({"videoDuration": "long"} if full_length else {}))
+
+    def search(self, http, query, limit, **extra):
         key = secret(self.needs)
         found = get_json(http, API + "search", params={"key": key, "part": "snippet", "type": "video", "q": query,
                                                        "maxResults": limit,
-                                                       "safeSearch": "strict"})
+                                                       "safeSearch": "strict", **extra})
         ids = [i["id"]["videoId"] for i in found.get("items", [])]
         if not ids:
             return []

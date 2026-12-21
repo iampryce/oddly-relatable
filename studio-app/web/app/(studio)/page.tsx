@@ -46,6 +46,7 @@ export default function Home() {
         <label><span className="label">Length</span><select className="input" value={seconds} onChange={e => setSeconds(Number(e.target.value))}>{[15, 30, 45, 60, 90, 120].map(n => <option key={n} value={n}>{n} seconds</option>)}</select></label>
         <label><span className="label">Shape</span><select className="input" value={aspect} onChange={e => setAspect(e.target.value)}><option value="9:16">Vertical (9:16)</option><option value="16:9">Wide (16:9)</option><option value="1:1">Square (1:1)</option></select></label>
       </div>
+      <p className="mt-4 text-center text-sm text-muted">Have a film, sitcom, podcast or interview? <Link className="link tap" href="/clipper">Cut it into short clips</Link></p>
       {connections.data && !connections.data.connections.length && <p className="mt-3 text-center text-sm text-muted"><Link className="link" href="/integrations">Connect Claude</Link> to have it do the work for you.</p>}
       {!!data?.stories.length && (
         <div className="mt-12">

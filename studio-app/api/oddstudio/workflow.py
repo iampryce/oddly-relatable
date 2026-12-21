@@ -25,7 +25,7 @@ def log(db: Session, project_id: int | None, message: str) -> None:
 
 
 ACTIVE = {"acquire": "acquiring_footage", "analyze": "analysing_footage", "voiceover": "voiceover_generation",
-          "render": "rendering", "publish": "ready_to_publish"}
+          "render": "rendering", "frame": "rendering", "publish": "ready_to_publish"}
 
 
 def refresh_status(db: Session, p: Project) -> str:
@@ -101,6 +101,8 @@ def update_settings(db: Session, p: Project, user: str, *, content_format: str |
     if not formats.is_original(new.get("content_format", p.content_format)) \
             and any(not s.get("asset_id") for s in p.script.get("scenes", [])):
         raise StudioError("this storyboard has scenes with no footage, which a documentary cannot have")
+    reshaped = new.get("aspect", p.aspect) != p.aspect and timeline.row(db, p) is not None
+    old_shape = p.aspect
     changed = [f"{k}: {getattr(p, k) or 'none'} -> {v or 'none'}" for k, v in new.items() if getattr(p, k) != v]
     for k, v in new.items():
         setattr(p, k, v)
@@ -108,8 +110,26 @@ def update_settings(db: Session, p: Project, user: str, *, content_format: str |
         p.edit = {**(p.edit or {}), "max_seconds": render_limit(new["target_seconds"])}
     if changed:
         log(db, p.id, f"{user} changed the settings ({', '.join(changed)})")
+    if reshaped:        # a video rendered in the old shape is out of date
+        timeline.save(db, p, reshaped_timeline(db, p, old_shape), timeline.revision(db, p), user)
     refresh_status(db, p)
     db.commit()
+
+
+def reshaped_timeline(db: Session, p: Project, old: str) -> dict:
+    """The timeline with its framing moved to the new shape, so the same people stay in view."""
+    from .clips import moved
+    data = timeline.current(db, p)
+    clips = []
+    for c in data["clips"]:
+        a = db.get(Asset, c["asset_id"])
+        if a and a.width and a.height:
+            def at(f, a=a):
+                return moved(f, a.width, a.height, formats.ASPECTS[old], formats.ASPECTS[p.aspect])
+            c = {**c, "focus": at(c["focus"]) if c.get("track") or c.get("focus", 0.5) != 0.5 else 0.5,
+                 **({"track": [[t, at(f)] for t, f in c["track"]]} if c.get("track") else {})}
+        clips.append(c)
+    return {**data, "clips": clips}
 
 
 def create_project(db: Session, title: str, prompt: str = "", *, content_format: str = formats.DEFAULT,
@@ -183,7 +203,7 @@ def confirm_permission(db: Session, candidate_id: int, user: str) -> None:
     db.commit()
 
 
-def approve_candidate(db: Session, candidate_id: int, user: str, *, checked_source: bool):
+def approve_candidate(db: Session, candidate_id: int, user: str, *, checked_source: bool, then: dict | None = None):
     """Footage approval (the owner, in the dashboard or by telling Claude). Records it, then queues the download."""
     c = db.get(Candidate, candidate_id)
     if c is None or c.project_id is None:
@@ -199,7 +219,7 @@ def approve_candidate(db: Session, candidate_id: int, user: str, *, checked_sour
     c.status = "approved"
     log(db, c.project_id, f"{user} approved footage: {c.title}")
     db.commit()
-    job = enqueue(db, "acquire", project_id=c.project_id, payload={"candidate_id": c.id, "user": user})
+    job = enqueue(db, "acquire", project_id=c.project_id, payload={"candidate_id": c.id, "user": user, **(then or {})})
     refresh_status(db, project(db, c.project_id))
     db.commit()
     return job

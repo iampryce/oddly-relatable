@@ -8,7 +8,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from . import assets, formats, media, moments, net, options, render, timeline, voice, workflow, youtube
+from . import assets, captions, clipper, clips, formats, media, moments, net, options, render, timeline, voice, workflow, youtube
 from .agents import analyst
 from .config import get_settings
 from .errors import StudioError
@@ -73,6 +73,12 @@ def acquire(ctx: Ctx) -> dict:
     p = workflow.project(db, c.project_id)
     workflow.log(db, p.id, f"Retrieved footage: {asset.title}")
     db.commit()
+    if payload.get("analyse"):
+        try:
+            clipper.request_analysis(db, p)
+        except StudioError as e:        # the download stands; a video without speech just cannot be analysed
+            workflow.log(db, p.id, f"Not analysed: {e}")
+            db.commit()
     return {"asset_id": asset.id}
 
 
@@ -142,7 +148,12 @@ def build_video(ctx: Ctx, p, *, preview: bool) -> dict:
         scenes = []
         for c in plan["clips"]:
             asset, path = fetch(c["asset_id"])
+            said = clips.read(asset) if c.get("sound") else None
+            if c.get("sound") and c.get("subs") is not None:       # the owner's own wording and timing
+                said = [w for line in c["subs"] for w in captions.edited_words(line, said or [])]
             scene = render.Scene(source=path, start=c["in"], end=c["out"], has_audio=asset.has_audio,
+                                 words=clips.between(said, c["in"], c["out"]) if said else None,
+                                 track=[[max(at - c["in"], 0), f] for at, f in c["track"]] if c.get("track") else None,
                                  focus=c["focus"], transition=c["transition"], fit=c.get("fit"),
                                  text=c.get("text", ""), sound=c.get("sound", False))
             if c.get("sfx_asset_id"):
@@ -154,7 +165,8 @@ def build_video(ctx: Ctx, p, *, preview: bool) -> dict:
                 clip = voiceover["clips"][x["mark"]]
                 audio = storage().get_to_file(clip["key"], work / f"voice{x['scene']}{Path(clip['key']).suffix}")
                 lines.append(render.Line(audio=audio, at=x["start"], words=clip["words"]))
-        length = plan["total"] + (render.OUTRO if brand["outro_text"] else 0)
+        outro = edit.get("outro_text", brand["outro_text"])
+        length = plan["total"] + (render.OUTRO if outro else 0)
         limit = min(float(edit["max_seconds"]), 180)
         if length > limit:
             raise StudioError(f"the video would be {length:.0f}s; the limit is {limit:.0f}s. Shorten or remove a clip.")
@@ -163,17 +175,22 @@ def build_video(ctx: Ctx, p, *, preview: bool) -> dict:
         names = ", ".join(dict.fromkeys(r.creator for r in records.values() if r.attribution and r.creator))
         full = formats.ASPECTS[p.aspect]
         size = (full[0] // 2, full[1] // 2) if preview else full
+        # a square clip is shown on a reel-sized black screen, with its top caption on the black above the picture
+        canvas = None
+        if edit.get("framed") and p.aspect == "1:1":
+            full = formats.ASPECTS["9:16"]
+            canvas = (full[0] // 2, full[1] // 2) if preview else full
         video, seconds = render.assemble(
             scenes, work, lines=lines, fit=data.get("fit") or edit["fit"], original_volume=edit["original_audio_volume"], music=music,
             music_volume=edit["music_volume"], show_captions=edit["captions"] if data.get("captions") is None else data["captions"], caption_words=edit["caption_words"],
-            intro_text=edit.get("intro_text", brand["intro_text"]), outro_text=brand["outro_text"],
-            credit_text=f"Credit: {names}"[:90] if names and brand["show_credits"] else "", size=size, text_size=full,
-            progress=lambda pct, m: ctx.say(m, pct))
+            intro_text=edit.get("intro_text", brand["intro_text"]), outro_text=outro,
+            credit_text=f"Credit: {names}"[:90] if names and brand["show_credits"] else "", size=size, text_size=full, canvas=canvas,
+            looks=data.get("look"), hook=data.get("hook", ""), progress=lambda pct, m: ctx.say(m, pct))
         base = f"rf/{'previews' if preview else 'renders'}/{p.id}-{ctx.job.id}-{ctx.job.attempts}"
         storage().put_file(base + ".mp4", video, "video/mp4")
         if not preview:
-            title = p.youtube.get("thumbnail_text") or p.script.get("title") or p.title
-            storage().put_file(base + ".jpg", render.thumbnail(video, min(1.0, seconds / 2), title, work, size), "image/jpeg")
+            title = p.youtube.get("thumbnail_text") or (p.script.get("title") or p.title if edit.get("thumbnail_title", True) else "")
+            storage().put_file(base + ".jpg", render.thumbnail(video, min(1.0, seconds / 2), title, work, canvas or size), "image/jpeg")
     silent = [x["scene"] + 1 for x in spoken if not x["mark"]]
     notes = plan["problems"] + ([f"No voiceover yet for line(s) {', '.join(map(str, silent))}."] if silent else [])
     return {"key": base, "seconds": seconds, "credits": credits, "notes": notes,
@@ -253,7 +270,21 @@ def shots(ctx: Ctx) -> dict:
     return {"asset_id": asset.id, "shots": moments.cut(ctx.db, asset, ctx.say)}
 
 
-HANDLERS = {"film": film, "shots": shots, "acquire": acquire, "analyze": analyze, "voiceover": voiceover, "render": render_video, "preview": preview_video, "publish": publish}
+def transcribe_speech(ctx: Ctx) -> dict:
+    asset = clips.source(ctx.db, ctx.job.payload["asset_id"])
+    return {"asset_id": asset.id, "words": clips.transcribe(ctx.db, asset, ctx.say)}
+
+
+def find_moments(ctx: Ctx) -> dict:
+    asset = clips.source(ctx.db, ctx.job.payload["asset_id"])
+    return {"asset_id": asset.id, "suggestions": clipper.analyse(ctx.db, asset, ctx.say)}
+
+
+def frame(ctx: Ctx) -> dict:
+    return clips.frame(ctx.db, workflow.project(ctx.db, ctx.job.project_id), ctx.job.payload["user"], ctx.say)
+
+
+HANDLERS = {"moments": find_moments, "transcribe": transcribe_speech, "frame": frame, "film": film, "shots": shots, "acquire": acquire, "analyze": analyze, "voiceover": voiceover, "render": render_video, "preview": preview_video, "publish": publish}
 
 
 def run_job(db: Session, job_id: int) -> Job | None:
