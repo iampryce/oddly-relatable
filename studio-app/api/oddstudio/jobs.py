@@ -175,17 +175,22 @@ def build_video(ctx: Ctx, p, *, preview: bool) -> dict:
         names = ", ".join(dict.fromkeys(r.creator for r in records.values() if r.attribution and r.creator))
         full = formats.ASPECTS[p.aspect]
         size = (full[0] // 2, full[1] // 2) if preview else full
+        # a square clip is shown on a reel-sized black screen, with its top caption on the black above the picture
+        canvas = None
+        if edit.get("framed") and p.aspect == "1:1":
+            full = formats.ASPECTS["9:16"]
+            canvas = (full[0] // 2, full[1] // 2) if preview else full
         video, seconds = render.assemble(
             scenes, work, lines=lines, fit=data.get("fit") or edit["fit"], original_volume=edit["original_audio_volume"], music=music,
             music_volume=edit["music_volume"], show_captions=edit["captions"] if data.get("captions") is None else data["captions"], caption_words=edit["caption_words"],
             intro_text=edit.get("intro_text", brand["intro_text"]), outro_text=outro,
-            credit_text=f"Credit: {names}"[:90] if names and brand["show_credits"] else "", size=size, text_size=full,
+            credit_text=f"Credit: {names}"[:90] if names and brand["show_credits"] else "", size=size, text_size=full, canvas=canvas,
             looks=data.get("look"), hook=data.get("hook", ""), progress=lambda pct, m: ctx.say(m, pct))
         base = f"rf/{'previews' if preview else 'renders'}/{p.id}-{ctx.job.id}-{ctx.job.attempts}"
         storage().put_file(base + ".mp4", video, "video/mp4")
         if not preview:
             title = p.youtube.get("thumbnail_text") or (p.script.get("title") or p.title if edit.get("thumbnail_title", True) else "")
-            storage().put_file(base + ".jpg", render.thumbnail(video, min(1.0, seconds / 2), title, work, size), "image/jpeg")
+            storage().put_file(base + ".jpg", render.thumbnail(video, min(1.0, seconds / 2), title, work, canvas or size), "image/jpeg")
     silent = [x["scene"] + 1 for x in spoken if not x["mark"]]
     notes = plan["problems"] + ([f"No voiceover yet for line(s) {', '.join(map(str, silent))}."] if silent else [])
     return {"key": base, "seconds": seconds, "credits": credits, "notes": notes,

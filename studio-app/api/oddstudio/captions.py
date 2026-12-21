@@ -12,8 +12,8 @@ WHITE = r"{\c&HFFFFFF&}"
 FONTS = {"sans": "DejaVu Sans", "serif": "DejaVu Serif", "mono": "DejaVu Sans Mono"}
 # position: how far down the picture the text starts (0 top, 1 bottom). The defaults keep clear of the buttons and
 # descriptions that TikTok, Reels and Shorts lay over the edges.
-LOOKS = {"top": {"font": "sans", "size": 68, "color": "#FFFFFF", "position": 0.12},
-         "subtitles": {"font": "sans", "size": 76, "color": "#FFFFFF", "highlight": "#FFE426", "position": 0.66}}
+LOOKS = {"top": {"font": "sans", "size": 50, "color": "#FFFFFF", "position": 0.12},
+         "subtitles": {"font": "sans", "size": 54, "color": "#FFFFFF", "highlight": "#FFE426", "position": 0.66}}
 HEX = re.compile(r"#[0-9a-fA-F]{6}")
 
 
@@ -48,7 +48,8 @@ def clean(text: str) -> str:
     return text.replace("\\", "/").replace("{", "(").replace("}", ")").replace("\n", " ")
 
 
-def header(width: int = W, height: int = H, looks: dict | None = None) -> str:
+def header(width: int = W, height: int = H, looks: dict | None = None, band: int = 0) -> str:
+    """`band` is the height of the black strip above a square picture: the top caption then sits wholly inside it."""
     style = "Style: {name},DejaVu Sans,{size},&H00FFFFFF,&H00FFFFFF,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,{outline},2,{align},70,70,{mv},1"
     styles = [style.format(name="Caption", size=82, outline=7, align=2, mv=round(520 * height / H)),
               style.format(name="Title", size=78, outline=7, align=8, mv=round(230 * height / H)),
@@ -61,6 +62,10 @@ def header(width: int = W, height: int = H, looks: dict | None = None) -> str:
             n = 0 if name == "Caption" else 2
             styles[n] = (f"Style: {name},{FONTS[chosen['font']]},{chosen['size']},{colour(chosen['color'])[:-1]},&H00FFFFFF,&H00101010,"
                          f"&H80000000,-1,0,0,0,100,100,0,0,1,6,2,8,70,70,{round(chosen['position'] * height)},1")
+    if band:        # anchored to the picture's top edge and growing upwards, so it never covers the picture
+        chosen = look("top", (looks or {}).get("top"))
+        styles[2] = (f"Style: Label,{FONTS[chosen['font']]},{min(chosen['size'], 72)},{colour(chosen['color'])[:-1]},&H00FFFFFF,"
+                     f"&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,6,0,2,60,60,{height - band + 24},1")
     return ("[Script Info]\nScriptType: v4.00+\nWrapStyle: 0\nScaledBorderAndShadow: yes\n"
             f"PlayResX: {width}\nPlayResY: {height}\n\n[V4+ Styles]\n"
             "Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,"
@@ -103,9 +108,13 @@ def caption_events(words: list[dict], offset: float, per_line: int, subtitles: d
         chosen = look("subtitles", subtitles)
         yellow, white = "{\\c" + colour(chosen["highlight"]) + "}", "{\\c" + colour(chosen["color"]) + "}"
     out = []
-    for group in lines_of(words, per_line):
+    groups = lines_of(words, per_line)
+    for i, group in enumerate(groups):
+        after = groups[i + 1][0]["start"] if i + 1 < len(groups) else float("inf")
         for j, w in enumerate(group):
-            end = group[j + 1]["start"] if j + 1 < len(group) else w["end"]
+            # never past the next word or line: two on screen at once push each other out of place
+            limit = group[j + 1]["start"] if j + 1 < len(group) else after
+            end = limit if j + 1 < len(group) else min(w["end"], after)
             text = " ".join((yellow if k == j else white) + clean(g["word"]).upper() for k, g in enumerate(group))
-            out.append(event(offset + w["start"], offset + max(end, w["start"] + 0.05), "Caption", text))
+            out.append(event(offset + w["start"], offset + max(end, min(w["start"] + 0.05, limit)), "Caption", text))
     return "".join(out)

@@ -15,7 +15,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from . import formats, media, timeline, workflow
+from . import captions, formats, media, timeline, workflow
 from .errors import StudioError
 from .models import Asset, Project
 from .queue import enqueue
@@ -268,9 +268,11 @@ def make(db: Session, origin: Project, asset_id: int, wanted: list[dict], user: 
         p = workflow.create_project(db, title, f"Clip of {asset.title} from {start:.0f}s to {end:.0f}s",
                                     content_format=origin.content_format, channel=origin.channel, aspect=aspect)
         # a clip ends on its own last line, with no end card, and its thumbnail needs no title over its own captions
-        p.edit = {"max_seconds": 120, "outro_text": "", "thumbnail_title": False}
+        p.edit = {"max_seconds": 120, "outro_text": "", "thumbnail_title": False, "framed": True}
         workflow.link_asset(db, p.id, asset.id)
         db.commit()
+        # always a full look: without one, subtitles fall back to the much larger narration style
+        look_ = {kind: captions.look(kind, (look_ or {}).get(kind)) for kind in captions.LOOKS}
         clip = {"id": "clip1", "asset_id": asset.id, "in": start, "out": end, "scene": None, "sound": True,
                 "text": headline, "fit": "crop"}
         timeline.save(db, p, {"clips": [clip], "muted": [], "captions": True, "look": look_, "hook": hook}, 0, user)

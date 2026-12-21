@@ -215,8 +215,9 @@ class ClipPlan(BaseModel):
     end: float = Field(gt=0, description="seconds where it ends; 5 to 90 s after start, usually 20 to 60")
     title: str = Field(max_length=100, description="the clip's title")
     headline: str = Field("", max_length=80, description="optional short line shown at the top of the whole clip")
-    aspect: Literal["9:16", "1:1"] = Field("9:16", description="1:1 for a square clip, the usual choice for entertainment "
-                                           "scenes unless the user asks for a reel; 9:16 for a full vertical reel")
+    aspect: Literal["9:16", "1:1"] = Field("9:16", description="1:1 for a square picture on a black reel screen with the "
+                                           "headline on the black above it (the usual choice unless the user asks for a full "
+                                           "reel); 9:16 for a picture that fills the screen")
 
 
 class MomentPlan(BaseModel):

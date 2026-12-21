@@ -26,7 +26,7 @@ export default function CaptionTemplates() {
         <button className="btn btn-danger" onClick={() => { setSaved(false); setList(list.filter((_, i) => i !== n)); }}>Remove</button>
       </div>)}
       <div className="flex flex-wrap gap-2">
-        <button className="btn" disabled={list.length >= 40} onClick={() => { setSaved(false); setList([...list, {name: 'New', text: '', font: 'sans', size: 68, color: '#FFFFFF', position: 0.12}]); }}>Add a template</button>
+        <button className="btn" disabled={list.length >= 40} onClick={() => { setSaved(false); setList([...list, {name: 'New', text: '', font: 'sans', size: 50, color: '#FFFFFF', position: 0.12}]); }}>Add a template</button>
         <button className="btn btn-primary" disabled={!!action.busy || list.some(t => !t.name.trim() || !t.text.trim())}
           onClick={() => action.run('save', async () => { await api('/clipper/templates', {method: 'PUT', body: {templates: list}}); setSaved(true); })}>{saved ? 'Saved ✓' : 'Save templates'}</button>
       </div>

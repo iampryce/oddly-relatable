@@ -89,6 +89,13 @@ class Looks(StudioTest):
         with self.assertRaisesRegex(StudioError, "without"):
             timeline.subtitles([{"start": 3}], 1)
 
+    def test_subtitle_lines_never_overlap(self):
+        words = [{"word": w, "start": a, "end": b} for w, a, b in
+                 (("it", 1.0, 1.02), ("my", 1.02, 1.4), ("fault", 1.4, 2.0), ("did", 1.9, 2.3))]
+        times = [line.split(",")[1:3] for line in captions.caption_events(words, 0, 3).splitlines()]
+        for (_, end), (start, _) in zip(times, times[1:]):
+            self.assertLessEqual(end, start)
+
     def test_the_styles_reach_the_subtitle_file(self):
         head = captions.header(1080, 1920, {"top": {"font": "serif", "size": 90, "color": "#FF0000", "position": 0.2}})
         label = next(x for x in head.splitlines() if x.startswith("Style: Label"))
@@ -232,12 +239,42 @@ class Studio(StudioTest):
         story = api.get(f"/api/stories/{cid}").json()
         out = self.tmp / "sq.mp4"
         out.write_bytes(api.get(story["render"]["url"]).content)
-        self.assertEqual((story["aspect"], media.probe(out)["width"], media.probe(out)["height"]), ("1:1", 1080, 1080))
+        # the file is reel-sized: a square picture in the middle, black above and below
+        self.assertEqual((story["aspect"], media.probe(out)["width"], media.probe(out)["height"]), ("1:1", 1080, 1920))
+
+        def brightest(y, height):
+            raw = self.tmp / "band.gray"
+            media.ffmpeg("-ss", "1", "-i", str(out), "-frames:v", "1", "-vf", f"crop=1080:{height}:0:{y},format=gray", "-f", "rawvideo", str(raw))
+            return max(raw.read_bytes())
+
+        self.assertLess(brightest(0, 420), 40)          # no caption was chosen, so the top band is plain black
+        self.assertLess(brightest(1500, 420), 40)
+        self.assertGreater(brightest(420, 1080), 150)
         square = api.get(f"/api/stories/{cid}/timeline").json()["clips"][0]["focus"]
         self.assertAlmostEqual(square, clips.focus_for(0.7, 1280, 720, (1080, 1080)), places=2)
         api.patch(f"/api/stories/{cid}/settings", json={"aspect": "9:16"})
         tall = api.get(f"/api/stories/{cid}/timeline").json()["clips"][0]["focus"]
         self.assertAlmostEqual(tall, clips.focus_for(0.7, 1280, 720), places=2)
+
+    def test_the_top_caption_of_a_square_stays_on_the_black_above_the_picture(self):
+        src = make_clip(self.tmp / "b.mp4", 6, "1280x720")
+        long = "When your boss says we need to talk and you already know it is about the thing."
+        for n, look in enumerate(({}, {"top": {"size": 140, "position": 0.85}})):      # no choice can push it onto the picture
+            work = self.tmp / f"c{n}"
+            work.mkdir()
+            out, _ = render.assemble([render.Scene(source=src, start=0, end=5, has_audio=True, fit="crop", text=long)], work,
+                                     fit="crop", original_volume=1.0, looks=look, size=(1080, 1080), canvas=(1080, 1920))
+
+            def rows(at, y, height):
+                raw = work / "r.gray"
+                media.ffmpeg("-ss", str(at), "-i", str(out), "-frames:v", "1", "-vf", f"crop=1080:{height}:0:{y},format=gray",
+                             "-f", "rawvideo", str(raw))
+                return max(raw.read_bytes())
+
+            for at in (0.2, 4.8):                       # there from the first moment to the last
+                self.assertGreater(rows(at, 100, 320), 200)
+            self.assertLess(rows(2, 0, 20), 40)         # and it fits: nothing runs off the top
+            self.assertLess(rows(2, 1500, 420), 40)
 
     def test_more_moments_dismissing_and_claudes_own(self):
         api = self.client()

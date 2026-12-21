@@ -7,8 +7,8 @@ import type {Clip, Doc} from '@/lib/timeline';
 import {Problem} from './ui';
 import TextStyle, {type Look} from './TextStyle';
 
-const DEFAULTS = {top: {font: 'sans', size: 68, color: '#FFFFFF', position: 0.12},
-  subtitles: {font: 'sans', size: 76, color: '#FFFFFF', highlight: '#FFE426', position: 0.66}};
+const DEFAULTS = {top: {font: 'sans', size: 50, color: '#FFFFFF', position: 0.12},
+  subtitles: {font: 'sans', size: 54, color: '#FFFFFF', highlight: '#FFE426', position: 0.66}};
 
 export default function ClipLook({storyId, aspect, doc, clip, change, reshape}: {storyId: string; aspect: string; doc: Doc; clip?: Clip;
   change: (next: Doc) => void; reshape: (aspect: string) => void}) {
@@ -41,7 +41,7 @@ export default function ClipLook({storyId, aspect, doc, clip, change, reshape}: 
           }}><option value="">Choose…</option>{templates.data?.templates.map((t: any) => <option key={t.name} value={t.name}>{t.name}</option>)}</select></label>
           <label><span className="label">Words</span><input className="input" maxLength={80} value={clip.text || ''} onChange={e => patch({text: e.target.value})} /></label>
         </div>
-        <TextStyle value={look('top')} onChange={part => style('top', part)} />
+        <TextStyle fixed={aspect === '1:1'} value={look('top')} onChange={part => style('top', part)} />
       </div>}
 
       <div className="space-y-3 border-t border-line pt-3">
