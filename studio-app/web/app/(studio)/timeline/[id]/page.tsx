@@ -182,8 +182,8 @@ export default function TimelinePage() {
               <label className="col-span-full"><span className="label">Words on screen over this clip</span><input className="input" maxLength={80} value={clip.text || ''} onChange={e => patch({text: e.target.value})} /></label>
               <label className="col-span-full flex min-h-11 items-center gap-3 text-sm"><input type="checkbox" className="size-5 shrink-0" checked={!!clip.sound} onChange={e => patch({sound: e.target.checked})} />Play this clip&apos;s own sound loud (a quoted line)</label>
               <label><span className="label">Framing of this clip</span><select className="input" value={clip.fit || ''} onChange={e => patch({fit: (e.target.value || null) as Clip['fit']})}>
-                <option value="">Same as the video</option><option value="crop">Full screen</option><option value="blur">Blurred background</option></select></label>
-              {(clip.fit || doc.fit) === 'crop' && <label><span className="label">Keep in view: left to right</span><input type="range" className="w-full" min={0} max={1} step={0.05} value={clip.focus ?? 0.5} onChange={e => patch({focus: Number(e.target.value)})} /></label>}
+                <option value="">Same as the video</option><option value="crop">Full screen</option><option value="blur">Blurred background</option><option value="auto">Follow faces, whole picture when there are none</option></select></label>
+              {(clip.fit || doc.fit) !== 'blur' && (clip.fit || doc.fit) && <label><span className="label">Keep in view: left to right</span><input type="range" className="w-full" min={0} max={1} step={0.05} value={clip.focus ?? 0.5} onChange={e => patch({focus: Number(e.target.value)})} /></label>}
             </div>
             <div className="flex flex-wrap gap-2">
               <button className="btn" disabled={index === 0} onClick={() => setClips(move(clips, clip.id, index - 1))}><ChevronLeft size={16} aria-hidden />Earlier</button>
@@ -199,7 +199,7 @@ export default function TimelinePage() {
       </div>
 
       <div className="card mb-4 grid gap-3 sm:grid-cols-3">
-        <label><span className="label">Framing</span><select className="input" value={doc.fit || 'blur'} onChange={e => change({...doc, fit: e.target.value as 'crop' | 'blur'})}>
+        <label><span className="label">Framing</span><select className="input" value={doc.fit || 'blur'} onChange={e => change({...doc, fit: e.target.value as 'crop' | 'blur', clips: doc.clips.map(c => c.fit === 'auto' ? {...c, fit: null} : c)})}>
           <option value="crop">Full screen</option><option value="blur">Blurred background</option></select></label>
         <label><span className="label">Captions</span><select className="input" value={String(doc.captions ?? true)} onChange={e => change({...doc, captions: e.target.value === 'true'})}>
           <option value="true">On</option><option value="false">Off</option></select></label>
