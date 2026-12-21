@@ -17,20 +17,74 @@ LOOKS = {"top": {"font": "sans", "size": 50, "color": "#FFFFFF", "position": 0.1
 HEX = re.compile(r"#[0-9a-fA-F]{6}")
 
 
-def look(kind: str, chosen) -> dict:
-    """A complete, safe look from whatever was chosen."""
-    out, chosen = dict(LOOKS[kind]), chosen if isinstance(chosen, dict) else {}
+ALIGNS = ("left", "center", "right")
+SIZES, POSITIONS = (36, 140), (0.02, 0.85)
+OUTLINES, BAND_GAPS = (0, 12), (0, 300)
+
+
+def overrides(kind: str, chosen) -> dict:
+    """Only the values that were chosen and are safe. What is not here is inherited."""
+    out, chosen = {}, chosen if isinstance(chosen, dict) else {}
     if chosen.get("font") in FONTS:
         out["font"] = chosen["font"]
-    for k in ("color", "highlight"):
-        if k in out and HEX.fullmatch(str(chosen.get(k, ""))):
-            out[k] = chosen[k].upper()
-    for k, low, high in (("size", 36, 140), ("position", 0.02, 0.85)):
+    colours = ("color", "outline_color", "background") + (("highlight",) if kind == "subtitles" else ())
+    for k in colours:
+        if HEX.fullmatch(str(chosen.get(k, ""))):
+            out[k] = str(chosen[k]).upper()
+    if chosen.get("background") == "none":       # says so, against an inherited background
+        out["background"] = "none"
+    for k, (low, high), kind_ in (("size", SIZES, int), ("position", POSITIONS, float), ("outline", OUTLINES, int),
+                                  ("band_gap", BAND_GAPS, int), ("background_opacity", (0.0, 1.0), float)):
         try:
-            out[k] = type(out[k])(min(max(float(chosen[k]), low), high))
-        except (KeyError, TypeError, ValueError):
+            out[k] = kind_(min(max(float(chosen[k]), low), high))
+        except (KeyError, TypeError, ValueError, OverflowError):
             pass
+    if chosen.get("align") in ALIGNS:
+        out["align"] = chosen["align"]
     return out
+
+
+def look(kind: str, chosen) -> dict:
+    """A complete, safe look from whatever was chosen."""
+    return {**LOOKS[kind], **overrides(kind, chosen)}
+
+
+def resolve(kind: str, looks: dict | None, height: int = H, band: int = 0, own: dict | None = None) -> dict:
+    """How one piece of text is drawn. `kind` is "overlay" (a clip's top text), "headline" or "subtitles". The video's
+    own styles go over the built-in ones, and the element's own (`own`) over those. `band` is the black strip above a
+    square picture: top text then sits wholly inside it."""
+    looks = looks or {}
+    base = "subtitles" if kind == "subtitles" else "top"
+    if base == "subtitles":
+        out = {"size": 82, "outline": 7, "from": "bottom", "mv": round(520 * height / H), "highlight": "#FFE426"}
+    else:
+        out = {"size": 68, "outline": 6, "from": "top", "mv": round(420 * height / H)}
+    out.update(font="sans", color="#FFFFFF", outline_color="#101010", shadow=2, align="center", background="none",
+               background_opacity=0.6, margin=70)
+    layers = [overrides(base, looks.get(base))]
+    if kind == "headline":
+        layers.append(overrides("top", looks.get("headline")))
+    layers.append(overrides(base, own))
+    for layer in layers:
+        out.update({k: v for k, v in layer.items() if k != "position"})
+        if "position" in layer:
+            out.update({"from": "top", "mv": round(layer["position"] * height)})
+    if band and base == "top":      # anchored to the picture's top edge and growing upwards, so it never covers it
+        size = next((x["size"] for x in reversed(layers) if "size" in x), 50)
+        out.update({"size": min(size, 72), "from": "bottom", "mv": height - band + out.get("band_gap", 24), "shadow": 0,
+                    "margin": 60})
+    return out
+
+
+def style_row(name: str, s: dict) -> str:
+    align = {"left": 1, "center": 2, "right": 3}[s["align"]] + (6 if s["from"] == "top" else 0)
+    boxed = s["background"] != "none"
+    back = "&H80000000"
+    if boxed:       # ASS: alpha first, 00 is solid
+        back = f"&H{round((1 - s['background_opacity']) * 255):02X}{colour(s['background'])[2:-1]}"
+    return (f"Style: {name},{FONTS[s['font']]},{s['size']},{colour(s['color'])[:-1]},&H00FFFFFF,{colour(s['outline_color'])[:-1]},"
+            f"{back},-1,0,0,0,100,100,0,0,{4 if boxed else 1},{s['outline']},{12 if boxed else s['shadow']},{align},"
+            f"{s['margin']},{s['margin']},{s['mv']},1")
 
 
 def colour(hex_: str) -> str:
@@ -48,24 +102,15 @@ def clean(text: str) -> str:
     return text.replace("\\", "/").replace("{", "(").replace("}", ")").replace("\n", " ")
 
 
-def header(width: int = W, height: int = H, looks: dict | None = None, band: int = 0) -> str:
-    """`band` is the height of the black strip above a square picture: the top caption then sits wholly inside it."""
-    style = "Style: {name},DejaVu Sans,{size},&H00FFFFFF,&H00FFFFFF,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,{outline},2,{align},70,70,{mv},1"
-    styles = [style.format(name="Caption", size=82, outline=7, align=2, mv=round(520 * height / H)),
-              style.format(name="Title", size=78, outline=7, align=8, mv=round(230 * height / H)),
-              style.format(name="Label", size=68, outline=6, align=8, mv=round(420 * height / H)),
-              style.format(name="Outro", size=96, outline=8, align=5, mv=0),
-              style.format(name="Credit", size=28, outline=2, align=1, mv=60)]
-    for n, (name, kind) in enumerate((("Caption", "subtitles"), ("Label", "top"))):
-        if looks and kind in looks:
-            chosen = look(kind, looks[kind])
-            n = 0 if name == "Caption" else 2
-            styles[n] = (f"Style: {name},{FONTS[chosen['font']]},{chosen['size']},{colour(chosen['color'])[:-1]},&H00FFFFFF,&H00101010,"
-                         f"&H80000000,-1,0,0,0,100,100,0,0,1,6,2,8,70,70,{round(chosen['position'] * height)},1")
-    if band:        # anchored to the picture's top edge and growing upwards, so it never covers the picture
-        chosen = look("top", (looks or {}).get("top"))
-        styles[2] = (f"Style: Label,{FONTS[chosen['font']]},{min(chosen['size'], 72)},{colour(chosen['color'])[:-1]},&H00FFFFFF,"
-                     f"&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,6,0,2,60,60,{height - band + 24},1")
+def header(width: int = W, height: int = H, looks: dict | None = None, band: int = 0, extra: list[str] = ()) -> str:
+    """`band` is the height of the black strip above a square picture. `extra` are rows for elements with their own look."""
+    fixed = ("Style: {name},DejaVu Sans,{size},&H00FFFFFF,&H00FFFFFF,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,{outline},2,"
+             "{align},70,70,{mv},1")
+    styles = [style_row("Caption", resolve("subtitles", looks, height, band)),
+              fixed.format(name="Title", size=78, outline=7, align=8, mv=round(230 * height / H)),
+              style_row("Label", resolve("overlay", looks, height, band)),
+              fixed.format(name="Outro", size=96, outline=8, align=5, mv=0),
+              fixed.format(name="Credit", size=28, outline=2, align=1, mv=60), *extra]
     return ("[Script Info]\nScriptType: v4.00+\nWrapStyle: 0\nScaledBorderAndShadow: yes\n"
             f"PlayResX: {width}\nPlayResY: {height}\n\n[V4+ Styles]\n"
             "Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,"
@@ -102,11 +147,14 @@ def edited_words(line: dict, heard: list[dict]) -> list[dict]:
     return out
 
 
-def caption_events(words: list[dict], offset: float, per_line: int, subtitles: dict | None = None) -> str:
-    yellow, white = YELLOW, WHITE
-    if subtitles:
-        chosen = look("subtitles", subtitles)
-        yellow, white = "{\\c" + colour(chosen["highlight"]) + "}", "{\\c" + colour(chosen["color"]) + "}"
+def highlighted(words: list[dict], spoken: int, chosen: dict) -> str:
+    yellow, white = "{\\c" + colour(chosen["highlight"]) + "}", "{\\c" + colour(chosen["color"]) + "}"
+    return " ".join((yellow if k == spoken else white) + clean(g["word"]).upper() for k, g in enumerate(words))
+
+
+def caption_events(words: list[dict], offset: float, per_line: int, chosen: dict | None = None, style: str = "Caption") -> str:
+    """Heard or spoken words, a few at a time, the one being said highlighted. `chosen` is a resolved subtitle look."""
+    chosen = {**resolve("subtitles", None), **(chosen or {})}
     out = []
     groups = lines_of(words, per_line)
     for i, group in enumerate(groups):
@@ -115,6 +163,18 @@ def caption_events(words: list[dict], offset: float, per_line: int, subtitles: d
             # never past the next word or line: two on screen at once push each other out of place
             limit = group[j + 1]["start"] if j + 1 < len(group) else after
             end = limit if j + 1 < len(group) else min(w["end"], after)
-            text = " ".join((yellow if k == j else white) + clean(g["word"]).upper() for k, g in enumerate(group))
-            out.append(event(offset + w["start"], offset + max(end, min(w["start"] + 0.05, limit)), "Caption", text))
+            out.append(event(offset + w["start"], offset + max(end, min(w["start"] + 0.05, limit)), style,
+                             highlighted(group, j, chosen)))
+    return "".join(out)
+
+
+def line_events(line: dict, offset: float, chosen: dict, style: str, until: float) -> str:
+    """One line the owner wrote or timed: exactly these words on screen from its start to its end. `until` is when the
+    next line begins."""
+    words, end, out = line["words"], min(line["end"], until), []
+    for j, w in enumerate(words):
+        start = line["start"] if j == 0 else max(w["start"], line["start"])
+        stop = min(words[j + 1]["start"], end) if j + 1 < len(words) else end
+        if stop - start >= 0.01:
+            out.append(event(offset + start, offset + stop, style, highlighted(words, j, chosen)))
     return "".join(out)

@@ -24,6 +24,10 @@ class Scene:
     sound: bool = False           # this clip's own sound at full level, not the quiet background level
     words: list | None = None     # what is said in it, timed from its start: captions for its own sound
     track: list | None = None     # [[seconds from its start, focus]]: the framing follows from shot to shot
+    text_from: float = 0.0        # when `text` shows, in seconds from the clip's start; None to its end
+    text_to: float | None = None
+    text_style: dict | None = None
+    lines: list | None = None     # the owner's own subtitle lines: {start, end, words, style}, timed from the clip's start
 
     @property
     def seconds(self) -> float:
@@ -105,10 +109,67 @@ class Line:
     words: list
 
 
+def text_track(scenes: list[Scene], *, lines: list[Line] = (), page: tuple[int, int] = (W, H), band: int = 0,
+               total: float, looks: dict | None = None, show_captions: bool = True, caption_words: int = 3,
+               intro_text: str = "", outro_text: str = "", credit_text: str = "", hook: str = "",
+               headline: dict | None = None) -> str:
+    """Every word drawn on the video, as one subtitle file. The final render, the dashboard's preview and the
+    connector's previews all come through here. `total` is the whole video, end card included."""
+    looks, rows = looks or {}, {}
+
+    def styled(kind: str, own: dict | None, standard: str) -> tuple[str, dict]:
+        chosen = captions.resolve(kind, looks, page[1], band, own)
+        plain = captions.resolve("subtitles" if kind == "subtitles" else "overlay", looks, page[1], band)
+        if chosen == plain:
+            return standard, chosen
+        row = captions.style_row("{}", chosen)
+        rows.setdefault(row, f"Own{len(rows) + 1}")
+        return rows[row], chosen
+
+    out = []
+    t = sum(s.seconds for s in scenes)
+    at = 0.0
+    for scene in scenes:
+        if scene.text:
+            start = min(max(scene.text_from, 0.0), scene.seconds)
+            end = scene.seconds if scene.text_to is None else min(scene.text_to, scene.seconds)
+            if end - start >= 0.01:
+                name, _ = styled("overlay", scene.text_style, "Label")
+                out.append(captions.event(at + start, at + end, name, captions.clean(scene.text)))
+        if show_captions and scene.lines is not None:
+            for n, line in enumerate(scene.lines):
+                name, chosen = styled("subtitles", line.get("style"), "Caption")
+                until = scene.lines[n + 1]["start"] if n + 1 < len(scene.lines) else scene.seconds
+                out.append(captions.line_events(line, at, chosen, name, until))
+        elif show_captions and scene.words:
+            name, chosen = styled("subtitles", None, "Caption")
+            out.append(captions.caption_events(scene.words, at, caption_words, chosen, name))
+        at += scene.seconds
+    for line in lines:
+        if show_captions and line.words:
+            name, chosen = styled("subtitles", None, "Caption")
+            out.append(captions.caption_events(line.words, line.at, caption_words, chosen, name))
+    if intro_text:
+        out.append(captions.event(0, min(2.5, t), "Title", captions.clean(intro_text)))
+    if hook:          # the headline: at the top, from the first frame to the last unless the owner timed it
+        headline = headline or {}
+        start = min(max(headline.get("start") or 0.0, 0.0), total)
+        end = total if headline.get("end") is None else min(headline["end"], total)
+        if end - start >= 0.01:
+            name, _ = styled("headline", headline.get("style"), "Label")
+            out.append(captions.event(start, end, name, captions.clean(hook)))
+    if outro_text:
+        out.append(captions.event(t, total, "Outro", captions.clean(outro_text)))
+    if credit_text:
+        out.append(captions.event(0, total, "Credit", captions.clean(credit_text)))
+    extra = [row.replace("{}", name, 1) for row, name in rows.items()]
+    return captions.header(*page, looks=looks, band=band, extra=extra) + "".join(out)
+
+
 def assemble(scenes: list[Scene], work: Path, *, lines: list[Line] = (), fit: str, original_volume: float, music: Path | None = None,
              music_volume: float = 0.18, show_captions: bool = True, caption_words: int = 3, intro_text: str = "",
              outro_text: str = "", credit_text: str = "", size: tuple[int, int] = (W, H), text_size: tuple[int, int] | None = None,
-             looks: dict | None = None, hook: str = "", canvas: tuple[int, int] | None = None, progress=lambda pct, msg: None) -> tuple[Path, float]:
+             looks: dict | None = None, hook: str = "", headline: dict | None = None, canvas: tuple[int, int] | None = None, progress=lambda pct, msg: None) -> tuple[Path, float]:
     parts = []
     for i, scene in enumerate(scenes):
         progress(5 + int(65 * i / len(scenes)), f"Scene {i + 1} of {len(scenes)}")
@@ -130,26 +191,9 @@ def assemble(scenes: list[Scene], work: Path, *, lines: list[Line] = (), fit: st
     # `canvas`: a taller black screen with the picture in its middle. Text is then laid out on the whole screen.
     page = text_size or canvas or size
     band = (page[1] - round(size[1] * page[0] / size[0])) // 2 if canvas else 0
-    text = captions.header(*page, looks=looks, band=band)
-    t = sum(s.seconds for s in scenes)
-    at = 0.0
-    for scene in scenes:
-        if scene.text:
-            text += captions.event(at, at + scene.seconds, "Label", captions.clean(scene.text))
-        if show_captions and scene.words:
-            text += captions.caption_events(scene.words, at, caption_words, looks.get("subtitles"))
-        at += scene.seconds
-    for line in lines:
-        if show_captions and line.words:
-            text += captions.caption_events(line.words, line.at, caption_words)
-    if intro_text:
-        text += captions.event(0, min(2.5, t), "Title", captions.clean(intro_text))
-    if hook:          # persistent headline in the top safe area, for the full video
-        text += captions.event(0, t, "Label", captions.clean(hook))
-    if outro_text:
-        text += captions.event(t, total, "Outro", captions.clean(outro_text))
-    if credit_text:
-        text += captions.event(0, total, "Credit", captions.clean(credit_text))
+    text = text_track(scenes, lines=lines, page=page, band=band, total=total, looks=looks, show_captions=show_captions,
+                      caption_words=caption_words, intro_text=intro_text, outro_text=outro_text, credit_text=credit_text,
+                      hook=hook, headline=headline)
     (work / "text.ass").write_text(text, encoding="utf-8")
 
     progress(75, "Mixing audio and burning captions")

@@ -2,8 +2,8 @@
 
 Claude does the thinking on the owner's own subscription; nothing here calls a language model. Every tool is a small,
 checked operation on the same services the dashboard uses. Long work is queued and returns a job id at once. There are
-no tools for shell commands, file paths, deleting, changing settings or credentials, or confirming a creator's
-permission.
+no tools for shell commands, file paths, deleting files or stories, changing studio settings or credentials, or
+confirming a creator's permission. Text on a video can be removed; every saved version of its timeline is kept.
 
 Run:  python -m oddstudio.mcp_server    (MCP_PUBLIC_URL = the address Claude reaches it at, without /mcp)
 """
@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import functools
 import logging
+import tempfile
 import time
 from collections import deque
+from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
@@ -28,7 +30,7 @@ from sqlalchemy.orm import Session
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from . import clipper, clips, discovery, editor, formats, oauth, playback, options, providers, rights, timeline, voice, workflow, youtube
+from . import captioning, clipper, clips, discovery, editor, formats, oauth, playback, options, providers, rights, timeline, voice, workflow, youtube
 from .agents import analyst, publisher, research, writer
 from .config import get_settings
 from .db import session_scope
@@ -71,6 +73,11 @@ Changing cut points in the editor: get_editor_timeline -> preview_editor_segment
 tell the owner the segment, the old times and the new ones, and wait for a clear yes to those exact numbers ->
 update_editor_segment. Never save a cut the owner has not approved in this conversation. If the save is refused because
 the timeline changed, read it again and ask again. Saving a trim renders, approves and publishes nothing.
+
+Captions (headline, subtitles, each clip's text, styles): get_caption_timeline -> preview_caption with the changes you
+propose (look at the frames; fix anything in would_be_refused_because) -> show the owner and wait for a clear yes ->
+update_caption_timeline, or create_/update_/delete_caption and update_caption_style for one change. Every save needs the
+timeline_version last read. Never render, approve or publish unless the owner asks for exactly that.
 
 Clipping (short videos from a long video the user made or may use): the user uploads it on the story's "Make short
 clips" page. Then get_transcript (read every part) -> make_clips. Choose passages that make sense on their own: they open
@@ -215,7 +222,8 @@ def app():
         transport_security=TransportSecuritySettings(
             enable_dns_rebinding_protection=True,
             allowed_hosts=[host, f"{host}:443", "localhost:*", "127.0.0.1:*"],
-            allowed_origins=[s.mcp_public_url, "https://claude.ai", "https://claude.com", "http://localhost:*"]))
+            allowed_origins=[s.mcp_public_url, "https://claude.ai", "https://claude.com", "https://chatgpt.com",
+                             "https://chat.openai.com", "http://localhost:*"]))
 
 
 class Scene(BaseModel):
@@ -250,6 +258,42 @@ class MomentPlan(BaseModel):
     description: str = Field(max_length=300, description="what happens in it, from the words")
     reason: str = Field(max_length=300, description="why someone would watch it")
     caption: str = Field("", max_length=80, description="a suggested line for the top of the video")
+
+
+class CaptionStyle(BaseModel):
+    """Only the properties given change. null puts one back to what it inherits."""
+    model_config = {"extra": "forbid"}
+    font: Literal["sans", "serif", "mono"] | None = None
+    size: int | None = Field(None, ge=36, le=140, description="square video: top text is drawn at most 72")
+    color: str | None = Field(None, description="#RRGGBB")
+    highlight_color: str | None = Field(None, description="subtitles only: the word being said")
+    outline_color: str | None = None
+    outline_width: int | None = Field(None, ge=0, le=12)
+    background_color: str | None = Field(None, description='#RRGGBB for a box behind the text, or "none"')
+    background_opacity: float | None = Field(None, ge=0, le=1)
+    align: Literal["left", "center", "right"] | None = None
+    position: float | None = Field(None, ge=0.02, le=0.85, description="how far down the canvas the text starts")
+    band_gap: int | None = Field(None, ge=0, le=300, description="square video: pixels between top text and the picture")
+
+
+class CaptionChange(BaseModel):
+    """One change. create: type, text, clip_id (overlay and subtitle), times, style. update: id and what changes.
+    delete: id. style: target and style. settings: subtitles_enabled, words_per_line."""
+    model_config = {"extra": "forbid"}
+    action: Literal["create", "update", "delete", "style", "settings"]
+    type: Literal["headline", "overlay", "subtitle", "intro", "outro"] | None = None
+    id: str | None = Field(None, max_length=120, description="from get_caption_timeline; subtitles:<clip_id> with delete "
+                           "puts that clip back to the words as heard")
+    clip_id: str | None = Field(None, max_length=40)
+    text: str | None = Field(None, max_length=120)
+    start_seconds: float | None = Field(None, ge=0, description="seconds of the finished video")
+    end_seconds: float | None = Field(None, ge=0)
+    to_end: bool | None = Field(None, description="headline: until the last frame; overlay: the whole clip")
+    target: str | None = Field(None, max_length=120, description="style: headline, overlays, subtitles or an element id")
+    style: CaptionStyle | None = None
+    reset_style: bool | None = Field(None, description="drop the element's or default's own style first")
+    subtitles_enabled: bool | None = None
+    words_per_line: int | None = Field(None, ge=1, le=6, description="for subtitles as heard")
 
 
 class ScenePlan(BaseModel):
@@ -790,6 +834,101 @@ def register(server: MCPServer) -> None:
         get_editor_timeline; if anything has changed since, nothing is saved. Every other setting is kept. It renders,
         approves and publishes nothing; an earlier render becomes out of date."""
         return editor.update(db, _story(db, story_id), segment_id, start_seconds, end_seconds, timeline_version, _who())
+
+    # -- captions and text on screen
+
+    def changes_of(items: list[CaptionChange]) -> list[dict]:
+        out = []
+        for c in items:
+            d = c.model_dump(exclude_none=True, exclude={"style"})
+            if c.style is not None:
+                d["style"] = c.style.model_dump(exclude_unset=True)      # a null that was sent clears a property
+            out.append(d)
+        return out
+
+    def one_change(db, story_id: int, version: str, change: CaptionChange) -> dict:
+        return captioning.save(db, _story(db, story_id), changes_of([change]), version, _who())
+
+    def with_frames(db, story_id: int, changes: list[CaptionChange], times: list[float] | None) -> list:
+        report, shots = captioning.preview(db, _story(db, story_id), changes_of(changes), times)
+        out: list = []
+        for n, (t, jpeg) in enumerate(shots):
+            key = f"rf/caption-previews/{story_id}/{n}.jpg"      # overwritten next time: nothing piles up
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "shot.jpg"
+                path.write_bytes(jpeg)
+                storage().put_file(key, path, "image/jpeg")
+            report["frames"][n]["image_url"] = _media_url(key)
+        out.append(report)
+        for t, jpeg in shots:
+            out += [f"at {t:.2f}s", Image(data=jpeg, format="jpeg")]
+        return out
+
+    @tool(READ)
+    def get_caption_timeline(db, story_id: int):
+        """Every piece of text on a story's video: headline, subtitle lines, each clip's text, intro, end card and
+        credit, with ids, times in the finished video, styles, the canvas and safe area, and the timeline_version every
+        save needs. Read it before changing anything."""
+        return captioning.view(db, _story(db, story_id))
+
+    @tool(READ)
+    def get_caption_styles(db, story_id: int | None = None):
+        """The fonts, colours, sizes, positions, alignments and standard styles available for captions."""
+        return captioning.styles(db, _story(db, story_id) if story_id else None)
+
+    @tool(READ, images=True)
+    def preview_caption(db, story_id: int, changes: Annotated[list[CaptionChange], Field(min_length=1, max_length=50)],
+                        times: Annotated[list[float], Field(max_length=6)] | None = None):
+        """Frames of the video as it would look with these proposed changes, drawn by the renderer's own code, plus where
+        each text is painted and what would be refused. Saves nothing."""
+        return with_frames(db, story_id, changes, times)
+
+    @tool(READ, images=True)
+    def preview_caption_timeline(db, story_id: int, times: Annotated[list[float], Field(max_length=6)] | None = None):
+        """Frames at the beginning, middle and end of the video (or at the times given) with all its text as saved, and
+        any wrapping, clipping or collisions found. Saves nothing."""
+        return with_frames(db, story_id, [], times)
+
+    @tool(OVERWRITE)
+    def create_caption(db, story_id: int, timeline_version: str, type: Literal["headline", "overlay", "subtitle", "intro", "outro"],
+                       text: Annotated[str, Field(min_length=1, max_length=120)], clip_id: str | None = None,
+                       start_seconds: float | None = None, end_seconds: float | None = None,
+                       style: CaptionStyle | None = None):
+        """Add a headline, a subtitle line, a clip's text, an intro or an end card. Only after the owner has approved it.
+        A headline with no end_seconds stays until the last frame."""
+        return one_change(db, story_id, timeline_version, CaptionChange(
+            action="create", type=type, text=text, clip_id=clip_id, start_seconds=start_seconds, end_seconds=end_seconds,
+            style=style))
+
+    @tool(OVERWRITE)
+    def update_caption(db, story_id: int, timeline_version: str, caption_id: str, text: str | None = None,
+                       start_seconds: float | None = None, end_seconds: float | None = None, to_end: bool | None = None,
+                       style: CaptionStyle | None = None, reset_style: bool | None = None):
+        """Change one element's words, times or style; everything not given stays. Only after the owner has approved it."""
+        return one_change(db, story_id, timeline_version, CaptionChange(
+            action="update", id=caption_id, text=text, start_seconds=start_seconds, end_seconds=end_seconds, to_end=to_end,
+            style=style, reset_style=reset_style))
+
+    @tool(OVERWRITE)
+    def delete_caption(db, story_id: int, timeline_version: str, caption_id: str):
+        """Remove one element. subtitles:<clip_id> instead drops that clip's subtitle edits and returns to the words as
+        heard. Only after the owner has approved it."""
+        return one_change(db, story_id, timeline_version, CaptionChange(action="delete", id=caption_id))
+
+    @tool(OVERWRITE)
+    def update_caption_style(db, story_id: int, timeline_version: str, target: str, style: CaptionStyle | None = None,
+                             reset_style: bool | None = None):
+        """Change typography and placement. target is headline, overlays or subtitles (the default for that kind, which
+        never changes an element that has its own style) or one element's id. Only after the owner has approved it."""
+        return one_change(db, story_id, timeline_version, CaptionChange(
+            action="style", target=target, style=style, reset_style=reset_style))
+
+    @tool(OVERWRITE)
+    def update_caption_timeline(db, story_id: int, timeline_version: str,
+                                changes: Annotated[list[CaptionChange], Field(min_length=1, max_length=50)]):
+        """Save a batch of approved caption changes: all of them, or none if any is wrong. Returns the new
+        timeline_version and every element. Renders, approves and publishes nothing."""
+        return captioning.save(db, _story(db, story_id), changes_of(changes), timeline_version, _who())
 
     # -- voiceover
 

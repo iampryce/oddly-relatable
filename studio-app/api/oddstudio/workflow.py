@@ -121,7 +121,8 @@ def render_length(db: Session, p: Project, total: float) -> tuple[float, float]:
     """How long the finished video would be (with its end card) and the longest this story may be."""
     from .render import OUTRO
     edit = {**options.get(db, "edit"), **(p.edit or {})}
-    outro = edit.get("outro_text", options.get(db, "brand")["outro_text"])
+    data = timeline.current(db, p)
+    outro = data.get("outro_text", edit.get("outro_text", options.get(db, "brand")["outro_text"]))
     return total + (OUTRO if outro else 0), min(float(edit["max_seconds"]), 180)
 
 

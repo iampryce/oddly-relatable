@@ -35,7 +35,9 @@ get_render_status get_render_result generate_youtube_metadata prepare_youtube_up
 get_youtube_publish_status get_job_status cancel_job get_production_history get_video_frames record_video_observations
 approve_script list_formats update_story search_scene_footage preview_candidates reject_candidate
 get_transcript make_clips find_clip_moments suggest_clip_moments
-get_editor_timeline preview_editor_segment update_editor_segment""".split()
+get_editor_timeline preview_editor_segment update_editor_segment
+get_caption_timeline get_caption_styles create_caption update_caption delete_caption update_caption_style preview_caption
+preview_caption_timeline update_caption_timeline""".split()
 
 
 class McpServer(StudioTest):
@@ -202,7 +204,8 @@ class McpServer(StudioTest):
         for t in tools.values():
             self.assertNotIn("db", t.input_schema.get("properties", {}), t.name)
         for word in ("shell", "exec", "delete", "secret", "setting", "confirm_permission", "approve_render", "upload_file"):
-            self.assertFalse([n for n in tools if word in n], word)
+            # delete_caption takes text off a video (every earlier version is kept); nothing deletes files or stories
+            self.assertFalse([n for n in tools if word in n and n != "delete_caption"], word)
         self.assertTrue(tools["publish_to_youtube"].annotations.destructive_hint)
 
     def test_claude_can_plan_every_format(self):

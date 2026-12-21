@@ -80,7 +80,8 @@ class Looks(StudioTest):
     def test_only_safe_looks_and_subtitles_are_kept(self):
         kept = timeline.looks({"top": {"font": "Comic", "size": 999, "color": "red", "position": -1},
                                "subtitles": {"font": "serif", "highlight": "#00ff00"}, "volume": 9})
-        self.assertEqual(kept["top"], {"font": "sans", "size": 140, "color": "#FFFFFF", "position": 0.02})
+        self.assertEqual(kept["top"], {"size": 140, "position": 0.02})      # only what was chosen, and only if safe
+        self.assertEqual(captions.look("top", kept["top"]), {"font": "sans", "size": 140, "color": "#FFFFFF", "position": 0.02})
         self.assertEqual((kept["subtitles"]["font"], kept["subtitles"]["highlight"], kept["volume"]), ("serif", "#00FF00", 2.0))
         self.assertEqual(timeline.looks("nonsense"), {})
         self.assertEqual(timeline.subtitles(None, 1), None)
@@ -246,8 +247,8 @@ class Studio(StudioTest):
             "captions": True, "look": {**view["look"], "volume": 0.5}, "hook": view["hook"]})
         self.assertEqual(saved.status_code, 200, saved.text)
         said = []
-        real = captions.caption_events
-        with mock.patch.object(captions, "caption_events", side_effect=lambda w, *a: said.extend(w) or real(w, *a)):
+        real = captions.line_events      # an edited line is drawn as written, not regrouped
+        with mock.patch.object(captions, "line_events", side_effect=lambda line, *a: said.extend(line["words"]) or real(line, *a)):
             api.post(f"/api/stories/{cid}/render")
             self.assertEqual([j.status for j in self.run_jobs()], ["done"])
         self.assertEqual([w["word"] for w in said[:3]], ["Edited", "words", "here"])
@@ -365,7 +366,9 @@ class Studio(StudioTest):
             render.assemble([render.Scene(source=src, start=0, end=5, has_audio=True, fit="crop")], work,
                             fit="crop", original_volume=1.0, hook="Women always have the worst timing",
                             size=(1080, 1080), canvas=(1080, 1920))
-        event.assert_any_call(0, 5.0, "Label", "Women always have the worst timing")
+        start, end = next(c.args[:2] for c in event.call_args_list if c.args[2] == "Label")
+        self.assertEqual(start, 0)
+        self.assertGreaterEqual(end, 5.0)       # to the last frame of the file
 
 
 class Finding(StudioTest):

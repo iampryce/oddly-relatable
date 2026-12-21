@@ -11,7 +11,8 @@ import {add, length, MIN, move, positions, remove, split, trim, type Clip, type 
 import {Header, Problem, Progress} from '@/components/ui';
 import ClipLook from '@/components/ClipLook';
 
-const docOf = (view: any): Doc => ({clips: view.clips.map(({start, length: _, ...c}: any) => c), muted: view.muted, fit: view.fit, captions: view.captions, look: view.look, hook: view.hook});
+const docOf = (view: any): Doc => ({clips: view.clips.map(({start, length: _, ...c}: any) => c), muted: view.muted, fit: view.fit, captions: view.captions, look: view.look, hook: view.hook,
+  headline: view.headline, caption_words: view.caption_words, intro_text: view.intro_text, outro_text: view.outro_text});
 
 export default function TimelinePage() {
   const {id} = useParams<{id: string}>();

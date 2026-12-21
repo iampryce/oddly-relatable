@@ -8,7 +8,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from . import assets, captions, clipper, clips, formats, media, moments, net, options, render, timeline, voice, workflow, youtube
+from . import assets, clipper, clips, compose, formats, media, moments, net, options, render, timeline, voice, workflow, youtube
 from .agents import analyst
 from .config import get_settings
 from .errors import StudioError
@@ -124,9 +124,8 @@ def voiceover(ctx: Ctx) -> dict:
 def build_video(ctx: Ctx, p, *, preview: bool) -> dict:
     """Renders the story's timeline: the final video, or a small preview made by the same engine."""
     db = ctx.db
-    edit = {**options.get(db, "edit"), **(p.edit or {})}
-    brand = options.get(db, "brand")
     data = timeline.current(db, p)
+    edit = compose.settings(db, p, data)
     plan = timeline.layout(p, data)
     if not plan["clips"]:
         raise StudioError("put at least one clip on the timeline first")
@@ -148,14 +147,7 @@ def build_video(ctx: Ctx, p, *, preview: bool) -> dict:
         scenes = []
         for c in plan["clips"]:
             asset, path = fetch(c["asset_id"])
-            said = clips.read(asset) if c.get("sound") else None
-            if c.get("sound") and c.get("subs") is not None:       # the owner's own wording and timing
-                said = [w for line in c["subs"] for w in captions.edited_words(line, said or [])]
-            scene = render.Scene(source=path, start=c["in"], end=c["out"], has_audio=asset.has_audio,
-                                 words=clips.between(said, c["in"], c["out"]) if said else None,
-                                 track=[[max(at - c["in"], 0), f] for at, f in c["track"]] if c.get("track") else None,
-                                 focus=c["focus"], transition=c["transition"], fit=c.get("fit"),
-                                 text=c.get("text", ""), sound=c.get("sound", False))
+            scene = compose.scene(c, asset, path, clips.read(asset) if c.get("sound") else None)
             if c.get("sfx_asset_id"):
                 scene.sfx = fetch(c["sfx_asset_id"])[1]
             scenes.append(scene)
@@ -165,26 +157,25 @@ def build_video(ctx: Ctx, p, *, preview: bool) -> dict:
                 clip = voiceover["clips"][x["mark"]]
                 audio = storage().get_to_file(clip["key"], work / f"voice{x['scene']}{Path(clip['key']).suffix}")
                 lines.append(render.Line(audio=audio, at=x["start"], words=clip["words"]))
-        outro = edit.get("outro_text", brand["outro_text"])
+        outro = edit["outro_text"]
         length, limit = workflow.render_length(db, p, plan["total"])
         if length > limit:
             raise StudioError(f"the video would be {length:.0f}s; the limit is {limit:.0f}s. Shorten or remove a clip.")
         music = fetch(edit["music_asset_id"])[1] if edit.get("music_asset_id") else None
         credits = "\n".join(dict.fromkeys(r.attribution for r in records.values() if r.attribution))
-        names = ", ".join(dict.fromkeys(r.creator for r in records.values() if r.attribution and r.creator))
         full = formats.ASPECTS[p.aspect]
         size = (full[0] // 2, full[1] // 2) if preview else full
-        # a square clip is shown on a reel-sized black screen, with its top caption on the black above the picture
         canvas = None
-        if edit.get("framed") and p.aspect == "1:1":
-            full = formats.ASPECTS["9:16"]
-            canvas = (full[0] // 2, full[1] // 2) if preview else full
+        _, page, band = compose.geometry(p, edit)
+        if band:
+            full = page
+            canvas = (page[0] // 2, page[1] // 2) if preview else page
         video, seconds = render.assemble(
             scenes, work, lines=lines, fit=data.get("fit") or edit["fit"], original_volume=edit["original_audio_volume"], music=music,
-            music_volume=edit["music_volume"], show_captions=edit["captions"] if data.get("captions") is None else data["captions"], caption_words=edit["caption_words"],
-            intro_text=edit.get("intro_text", brand["intro_text"]), outro_text=outro,
-            credit_text=f"Credit: {names}"[:90] if names and brand["show_credits"] else "", size=size, text_size=full, canvas=canvas,
-            looks=data.get("look"), hook=data.get("hook", ""), progress=lambda pct, m: ctx.say(m, pct))
+            music_volume=edit["music_volume"], show_captions=edit["captions"], caption_words=edit["caption_words"],
+            intro_text=edit["intro_text"], outro_text=outro,
+            credit_text=compose.credit(records, edit["show_credits"]), size=size, text_size=full, canvas=canvas,
+            looks=data.get("look"), hook=data.get("hook", ""), headline=data.get("headline"), progress=lambda pct, m: ctx.say(m, pct))
         base = f"rf/{'previews' if preview else 'renders'}/{p.id}-{ctx.job.id}-{ctx.job.attempts}"
         storage().put_file(base + ".mp4", video, "video/mp4")
         if not preview:
