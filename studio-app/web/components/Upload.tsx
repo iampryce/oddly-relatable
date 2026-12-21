@@ -5,9 +5,11 @@ import {useAction} from '@/lib/hooks';
 import {Problem} from './ui';
 
 /** Import a file together with the reason it may be used. */
-export default function Upload({candidate, projectId, prepare, noCommentary, onDone}: {candidate?: any; projectId?: number;
-  prepare?: () => Promise<number>; noCommentary?: boolean; onDone: () => void}) {
-  const [open, setOpen] = useState(false);
+export default function Upload({candidate, projectId, prepare, noCommentary, video, onDone}: {candidate?: any; projectId?: number;
+  prepare?: () => Promise<number>; noCommentary?: boolean; video?: boolean; onDone: () => void}) {
+  // `video`: the page is about adding one video, so the file chooser is on show from the start and takes only videos.
+  const [open, setOpen] = useState(!!video);
+  const [over, setOver] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [f, setF] = useState({title: candidate?.title || '', kind: 'footage', basis: candidate ? 'permission' : 'own', creator: candidate?.creator || '',
     source_url: candidate?.source_url || '', license_name: '', license_url: '', evidence: ''});
@@ -15,12 +17,24 @@ export default function Upload({candidate, projectId, prepare, noCommentary, onD
   const action = useAction(onDone);
   const set = (k: string) => (e: any) => setF({...f, [k]: e.target.value});
   const field = (k: keyof typeof f, label: string) => <label className="block"><span className="label">{label}</span><input className="input" value={f[k]} onChange={set(k)} /></label>;
+  const pick = (x: File | null | undefined) => {
+    if (!x || (video && !x.type.startsWith('video/'))) return;
+    setFile(x);
+    setF(now => ({...now, title: now.title || x.name}));
+  };
+  const missing = [!file && 'choose a file', !confirm && 'tick the box above'].filter(Boolean).join(' and ');
   if (!open) return <button className="btn" onClick={() => setOpen(true)}>Import a file</button>;
   return (
     <div className="space-y-3 rounded-xl border border-line p-3 text-left">
-      <input type="file" accept="video/*,audio/*,image/png,image/jpeg,image/webp" onChange={e => { const x = e.target.files?.[0] || null; setFile(x); if (x && !f.title) setF({...f, title: x.name}); }} />
+      <label className={`flex cursor-pointer flex-col items-center gap-2 rounded-xl border-2 border-dashed p-6 text-center focus-within:ring-2 ${over ? 'border-current bg-white/5' : 'border-line'}`}
+        onDragOver={e => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
+        onDrop={e => { e.preventDefault(); setOver(false); pick(e.dataTransfer.files[0]); }}>
+        <input type="file" className="sr-only" accept={video ? 'video/*' : 'video/*,audio/*,image/png,image/jpeg,image/webp'} onChange={e => pick(e.target.files?.[0])} />
+        <span className="btn btn-primary">{file ? 'Choose a different file' : video ? 'Choose a video from your computer' : 'Choose a file from your computer'}</span>
+        <span className="text-sm">{file ? `${file.name} (${(file.size / 1048576).toFixed(file.size < 10485760 ? 1 : 0)} MB)` : 'or drag it here'}</span>
+      </label>
       {field('title', 'Title')}
-      {!candidate && <label className="block"><span className="label">Type</span><select className="input" value={f.kind} onChange={set('kind')}><option value="footage">Picture or video</option><option value="music">Music</option><option value="sfx">Sound effect</option></select></label>}
+      {!candidate && !video && <label className="block"><span className="label">Type</span><select className="input" value={f.kind} onChange={set('kind')}><option value="footage">Picture or video</option><option value="music">Music</option><option value="sfx">Sound effect</option></select></label>}
       <label className="block"><span className="label">Why you may use it</span><select className="input" value={f.basis} onChange={set('basis')}>
         <option value="own">I made it</option><option value="permission">The creator gave written permission</option><option value="licensed">It has an open licence</option>{!candidate && !noCommentary && <option value="commentary">Short excerpts for my commentary</option>}</select></label>
       {f.basis === 'commentary' && <p className="text-sm text-bad">This is not a licence. YouTube may claim or block the video. Each excerpt is kept to 8 seconds and your narration must cover much of it. Name the film in the title.</p>}
@@ -29,14 +43,18 @@ export default function Upload({candidate, projectId, prepare, noCommentary, onD
       {f.basis === 'permission' && <label className="block"><span className="label">Who agreed, how and when</span><textarea className="input" rows={3} value={f.evidence} onChange={set('evidence')} /></label>}
       <label className="flex gap-2 text-xs"><input type="checkbox" checked={confirm} onChange={e => setConfirm(e.target.checked)} />{f.basis === 'commentary' ? 'I may make a copy of this film, and I accept that the video may be claimed or blocked.' : 'I have the right to use this file in an edited, published video.'}</label>
       <Problem error={action.error} />
+      {missing && <p className="text-xs">To import, {missing}.</p>}
       <div className="flex gap-2">
         <button className="btn btn-primary" disabled={!file || !confirm || !!action.busy} onClick={() => action.run('up', async () => {
           const into = prepare ? await prepare() : projectId;
           const q = new URLSearchParams({...f, confirm: 'true', ...(into ? {project_id: String(into)} : {}), ...(candidate ? {candidate_id: String(candidate.id)} : {})});
           await api(`/media/upload?${q}`, {method: 'PUT', raw: file!});
-          setOpen(false);
+          setOpen(!!video);
+          setFile(null);
+          setConfirm(false);
+          setF(now => ({...now, title: candidate?.title || ''}));
         })}>{action.busy ? 'Uploading…' : 'Import'}</button>
-        <button className="btn" onClick={() => setOpen(false)}>Cancel</button>
+        {!video && <button className="btn" onClick={() => setOpen(false)}>Cancel</button>}
       </div>
     </div>
   );

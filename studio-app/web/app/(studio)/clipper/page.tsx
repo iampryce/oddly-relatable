@@ -79,7 +79,7 @@ export default function Clipper() {
         <section className="card mb-5">
           <h2 className="h2 mb-1">Add a video</h2>
           <p className="sub mb-3">Upload a file you made or may use (up to 500 MB), or paste the address of a video page.</p>
-          <div className="mb-3"><Upload prepare={() => place('')} onDone={uploaded} noCommentary /></div>
+          <div className="mb-3"><Upload prepare={() => place('')} onDone={uploaded} noCommentary video /></div>
           <form className="flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); action.run('url', async () => {
             const c = await api('/clipper/url', {body: {url: address}});
             setAddress(''); setFound({results: [{...c, status: 'saved'}], errors: {}, not_set_up: []}); setTab('find'); }); }}>
