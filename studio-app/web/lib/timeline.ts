@@ -2,7 +2,7 @@
 // window, never the file. The server checks every saved timeline again (api/oddstudio/timeline.py).
 
 export type Clip = {id: string; asset_id: number; in: number; out: number; scene: number | null; focus?: number;
-  transition?: 'cut' | 'fade'; sfx_asset_id?: number | null; fit?: Fit | null;
+  transition?: 'cut' | 'fade'; sfx_asset_id?: number | null; fit?: Fit | 'auto' | null;
   text?: string; sound?: boolean; track?: number[][];
   // The owner's own subtitle lines, timed in seconds of the file; null or absent: the words as heard.
   subs?: {start: number; end: number; text: string}[] | null};

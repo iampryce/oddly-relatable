@@ -636,11 +636,11 @@ def save(db: Session, p: Project, changes: list[dict], expected: str, user: str)
 
 # ---- previews ------------------------------------------------------------------------------------------------------
 
-def focus_at(c: dict, at: float) -> float:
-    """Where the framing is, `at` seconds into a clip."""
+def focus_at(c: dict, at: float, fit: str) -> float:
+    """Where the framing is, `at` seconds into a clip. -1, the whole picture, only happens with automatic framing."""
     value = c.get("focus", 0.5)
     for when, f in c.get("track") or []:
-        if at >= max(when - c["in"], 0):
+        if at >= max(when - c["in"], 0) and (f >= 0 or fit == "auto"):
             value = f
     return value
 
@@ -660,8 +660,8 @@ def picture_at(story: Story, t: float, work: Path, files: dict) -> Path:
         files[asset.id] = local if local and local.is_file() else \
             storage().get_to_file(asset.storage_key, work / f"asset{asset.id}{Path(asset.storage_key).suffix}")
     into = t - c["start"]
-    focus = focus_at(c, into)
     fit = c.get("fit") or story.data.get("fit") or story.edit["fit"]
+    focus = focus_at(c, into, fit)
     graph = render.video_filter("blur" if focus < 0 else fit, max(focus, 0.0), FRAME, False, story.picture)
     seek = ["-ss", f"{c['in'] + into:.3f}"] if asset.duration else []
     media.ffmpeg(*seek, *media.SAFE, "-i", str(files[asset.id]), "-filter_complex", graph.removesuffix("[v]") + pad + "[v]",

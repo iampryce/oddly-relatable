@@ -364,7 +364,17 @@ def set_edit(db: Session, p: Project, values: dict) -> dict:
             raise StudioError("that file is not in the music library")
     p.edit = {**(p.edit or {}), **values}
     db.commit()
+    if values.get("fit"):
+        release_automatic(db, p)
     return p.edit
+
+
+def release_automatic(db: Session, p: Project) -> None:
+    """A framing chosen for the whole video also applies to the clips that were framed automatically."""
+    data = timeline.current(db, p)
+    if any(c.get("fit") == "auto" for c in data["clips"]):
+        clips = [{**c, "fit": None} if c.get("fit") == "auto" else c for c in data["clips"]]
+        timeline.save(db, p, {**data, "clips": clips}, timeline.revision(db, p), "framing")
 
 
 def voiceover_cost(db: Session, p: Project) -> dict:

@@ -60,9 +60,10 @@ class Framing(StudioTest):
         samples[2] = (1.0, [])      # one missed face changes nothing
         out = clips.framing(samples, [], 0, 10, 1920, 1080)
         self.assertEqual([(t, f < 0) for t, f in out["track"]], [(0, False), (4.0, True), (7.0, False)])
+        self.assertEqual(out["fit"], "auto")
         self.assertEqual(timeline.followed(out["track"], out["focus"]), out["track"])
         src = make_clip(self.tmp / "c.mp4", 10, "1280x720")
-        render.render_scene(render.Scene(source=src, start=0, end=10, has_audio=True, fit="crop", track=out["track"],
+        render.render_scene(render.Scene(source=src, start=0, end=10, has_audio=True, fit="auto", track=out["track"],
                                          focus=out["focus"]), self.tmp / "o.mp4", "crop", 1.0, (270, 480))
         self.assertAlmostEqual(media.probe(self.tmp / "o.mp4")["duration"], 10, delta=0.2)
 

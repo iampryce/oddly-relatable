@@ -191,7 +191,7 @@ def framing(samples: list[tuple[float, list]], cuts: list[float], start: float, 
             source_width: int, source_height: int, out: tuple[int, int] = (OUT_W, OUT_H)) -> dict:
     """How to fit a wide picture into a tall or square one: follow the biggest face shot by shot, and show the whole picture for
     shots without a face (titles, slides) or when the people in it are too far apart to fit. In the track, -1 means the
-    whole picture."""
+    whole picture, and only a clip framed "auto" shows it: "crop" stays cropped from start to end."""
     window = out[0] / (source_width * max(out[0] / source_width, out[1] / source_height))     # share of the width kept
     with_faces = [f for _, f in samples if f]
     if window >= 0.95:
@@ -219,7 +219,8 @@ def framing(samples: list[tuple[float, list]], cuts: list[float], start: float, 
     followed = next((f for _, f in track if f >= 0), None)
     if followed is None:
         return {"fit": "blur", "focus": 0.5}
-    return {"fit": "crop", "focus": followed, **({"track": track} if len(track) > 1 else {})}
+    mixed = any(f < 0 for _, f in track)
+    return {"fit": "auto" if mixed else "crop", "focus": followed, **({"track": track} if len(track) > 1 else {})}
 
 
 def look(video: Path, start: float, end: float, work: Path) -> tuple[list, list[float]]:
@@ -290,6 +291,7 @@ def make(db: Session, origin: Project, asset_id: int, wanted: list[dict], user: 
 def frame(db: Session, p: Project, user: str, say, *, then_render: bool = True) -> dict:
     """Find the faces and set the framing; then queue the ordinary render, unless it is for the owner to edit first."""
     data = timeline.current(db, p)
+    before = {c["id"]: (c.get("fit"), c.get("focus")) for c in data["clips"]}
     found = {}
     for n, c in enumerate(data["clips"]):
         asset = db.get(Asset, c["asset_id"])
@@ -302,7 +304,10 @@ def frame(db: Session, p: Project, user: str, say, *, then_render: bool = True) 
                                                     asset.height or OUT_H, formats.ASPECTS[p.aspect])
     db.expire_all()      # finding faces takes a while: keep whatever was edited in the meantime
     data = timeline.current(db, p)
-    timeline.save(db, p, {**data, "clips": [{**c, **found.get((c["id"], c["in"], c["out"]), {})} for c in data["clips"]]},
+    chosen = data.get("fit") or (p.edit or {}).get("fit")      # a framing the owner chose is never replaced
+    clips = [c if chosen or (c.get("fit"), c.get("focus")) != before.get(c["id"])
+             else {**c, **found.get((c["id"], c["in"], c["out"]), {})} for c in data["clips"]]
+    timeline.save(db, p, {**data, "clips": clips},
                   timeline.revision(db, p), user)
     say("Framed", 90)
     return {"render_job_id": workflow.request_render(db, p).id} if then_render else {}

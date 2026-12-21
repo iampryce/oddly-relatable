@@ -4,7 +4,7 @@ A clip is a window (`in` to `out`, seconds) into a stored file; the file itself 
 another. A narration line starts with the first clip of its scene (or when the line before it ends) and never changes a
 clip's length: a line that does not fit is reported, and the final render is refused.
 
-    {"clips": [{id, asset_id, in, out, scene, focus, fit, transition, sfx_asset_id}], "muted": [scene, ...],
+    {"clips": [{id, asset_id, in, out, scene, focus, fit, track, transition, sfx_asset_id}], "muted": [scene, ...],
      "fit": "crop" | "blur" | None, "captions": bool | None, "script_version": n}
 
 `fit` is how a picture fills the frame: "crop" is full screen, "blur" the whole picture over a blurred copy of itself. A
@@ -30,6 +30,7 @@ FPS = 30
 MIN_CLIP = 0.2
 MAX_STILL = 60.0        # a picture has no length of its own
 FITS = ("crop", "blur")
+CLIP_FITS = (*FITS, "auto")     # one clip can also be left to follow faces
 EXCERPT_MAX = 8.0       # seconds of someone's film in one piece
 NARRATED = 0.4          # and this share of such a video, at least, is the owner's commentary
 
@@ -85,7 +86,7 @@ def check(db: Session, p: Project, data: dict) -> dict:
         seen.add(cid)
         clips.append({"id": cid, "asset_id": asset.id, "in": start, "out": end, "scene": scene, "focus": focus,
                       "transition": "fade" if c.get("transition") == "fade" else "cut",
-                      "sfx_asset_id": c.get("sfx_asset_id") or None, "fit": c.get("fit") if c.get("fit") in FITS else None,
+                      "sfx_asset_id": c.get("sfx_asset_id") or None, "fit": c.get("fit") if c.get("fit") in CLIP_FITS else None,
                       "text": str(c.get("text") or "").strip()[:80], "sound": bool(c.get("sound"))})
         if track := followed(c.get("track"), focus):
             clips[-1]["track"] = track

@@ -52,16 +52,16 @@ def filled(width: int, height: int, focus: float, track: list | None) -> str:
 def video_filter(fit: str, focus: float, seconds: float, fade: bool, size: tuple[int, int] = (W, H),
                  track: list | None = None) -> str:
     width, height = size
-    if fit != "crop":
+    crop = []
+    for at, f in track or []:      # where the track wants the whole picture, a crop holds still
+        crop.append([at, f if f >= 0 else (crop[-1][1] if crop else focus)])
+    if fit not in ("crop", "auto"):
         chain = whole(width, height)
-    elif not track or all(f >= 0 for _, f in track):
-        chain = "[0:v]" + filled(width, height, focus, track)
-    else:       # the crop, with the whole picture laid over it for the shots that need it
+    elif fit == "crop" or all(f >= 0 for _, f in track or []):
+        chain = "[0:v]" + filled(width, height, focus, crop)
+    else:       # automatic: the crop, with the whole picture laid over it for the shots that need it
         ends = [at for at, _ in track[1:]] + [seconds + 1]
         when = "+".join(f"between(t,{at:.3f},{end - 0.001:.3f})" for (at, f), end in zip(track, ends) if f < 0)
-        crop = []
-        for at, f in track:      # the crop holds still where it is not seen
-            crop.append([at, f if f >= 0 else (crop[-1][1] if crop else focus)])
         chain = (f"[0:v]split[one][two];[one]{filled(width, height, focus, crop)}[cropped];"
                  f"{whole(width, height, '[two]', '2')}[all];[cropped][all]overlay=enable='{when}'")
     # tpad holds the frame for a picture, which has only one
