@@ -45,7 +45,7 @@ export default function Clips() {
 
       <section className="card mb-4">
         <h2 className="h2 mb-1">1. Your long video</h2>
-        <p className="sub mb-3">A podcast, stream or interview, up to 500 MB. Choose “I made it”, or record the creator&apos;s written permission. The studio does not download videos from YouTube or other platforms.</p>
+        <p className="sub mb-3">A podcast, stream or interview, up to 1 GB. Choose “I made it”, or record the creator&apos;s written permission. The studio does not download videos from YouTube or other platforms.</p>
         <Upload projectId={Number(id)} onDone={() => { setList([]); setVideo(null); reload(); }} />
       </section>
 

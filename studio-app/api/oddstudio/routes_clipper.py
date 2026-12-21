@@ -122,6 +122,18 @@ def video(pid: int, db: Session = Depends(get_db)):
             "templates": options.get(db, "clip_captions")["templates"]}
 
 
+@router.delete("/videos/{pid}")
+def delete_video(pid: int, db: Session = Depends(get_db)):
+    clipper.delete_video(db, workflow.project(db, pid))
+    return {}
+
+
+@router.delete("/clips/{pid}")
+def delete_clip(pid: int, db: Session = Depends(get_db)):
+    clipper.delete_clip(db, workflow.project(db, pid))
+    return {}
+
+
 class MoreMoments(BaseModel):
     shortest: float | None = None
     longest: float | None = None

@@ -40,9 +40,9 @@ http://{$PUBLIC_HOST} {
 		path /api/media/upload
 	}
 	handle @media_upload {
-		# MAX_UPLOAD_MB (500 by default) plus headroom
+		# MAX_UPLOAD_MB (1024 by default) plus headroom
 		request_body {
-			max_size 550MB
+			max_size 1100MB
 		}
 		reverse_proxy api:8000
 	}

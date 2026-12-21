@@ -5,7 +5,7 @@ ordinary video project with a one-clip timeline.
 
 ## Using it
 
-1. **Add a video.** Upload a file (up to `MAX_UPLOAD_MB`, 500 by default), paste an address, or use **Find videos**.
+1. **Add a video.** Upload a file (up to `MAX_UPLOAD_MB`, 1024 by default; no licence step, its record says `unrecorded`), paste an address, or use **Find videos**.
 2. Wait for the analysis (transcript, loud moments, scene changes). You can leave the page.
 3. On the video's page: preview a suggestion, adjust its times, choose a caption template, **Make square clip**: a square picture in the middle of a black 1080×1920 screen, with the top caption on the black
    above it for the whole clip. Choose "Full reel" under "Shape of new clips" for a picture that fills the screen.
@@ -53,3 +53,8 @@ footage candidate with no project.
 - A retry keeps the transcript parts already done.
 - Fonts are the three in the server image (DejaVu Sans, Serif, Mono).
 - Framing moves left to right only: a wide picture cropped to 9:16 has nothing to move up or down.
+
+## Deleting
+
+**Delete** on a video removes it, the clips made from it and their files from the server. **Delete clip** removes one clip.
+A published clip is kept, and so is the video file it uses. Nothing can be deleted while it is still being worked on.

@@ -78,7 +78,7 @@ export default function Clipper() {
       {tab === 'library' && <>
         <section className="card mb-5">
           <h2 className="h2 mb-1">Add a video</h2>
-          <p className="sub mb-3">Upload a file you made or may use (up to 500 MB), or paste the address of a video page.</p>
+          <p className="sub mb-3">Upload a video (up to 1 GB), or paste the address of a video page.</p>
           <div className="mb-3"><Upload prepare={() => place('')} onDone={uploaded} noCommentary video /></div>
           <form className="flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); action.run('url', async () => {
             const c = await api('/clipper/url', {body: {url: address}});
@@ -97,7 +97,11 @@ export default function Clipper() {
           {v.progress !== null && <div className="mt-2"><Progress value={v.progress} /></div>}
           {v.error && <p className="mt-1 text-sm text-bad">{v.error}</p>}
           {!!v.clips.length && <ul className="mt-2 text-sm">{v.clips.slice(0, 4).map((c: any) => <li key={c.story_id}><Link className="link" href={`/timeline/${c.story_id}`}>{c.title}</Link></li>)}</ul>}
-          <Link className="btn btn-primary mt-3" href={`/clipper/${v.story_id}`}>Open</Link>
+          <div className="mt-3 flex gap-2">
+            <Link className="btn btn-primary" href={`/clipper/${v.story_id}`}>Open</Link>
+            <button className="btn btn-danger" disabled={!!action.busy} onClick={() => confirm(`Delete “${v.title}” and its ${v.clips.length} clip${v.clips.length === 1 ? '' : 's'} for good? The files are removed from the server, so download anything you want to keep first. Published clips are kept.`)
+              && action.run(`del${v.story_id}`, () => api(`/clipper/videos/${v.story_id}`, {method: 'DELETE'}))}>Delete</button>
+          </div>
         </li>)}</ul>
         {!!data?.saved.length && <>
           <h2 className="h2 mb-2 mt-8">Saved videos</h2>

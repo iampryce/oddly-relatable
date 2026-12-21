@@ -16,8 +16,9 @@ from .models import (Asset, Candidate, Event, Job, Project, ProjectAsset, Public
 from .queue import enqueue
 
 # "commentary" is not a licence: the owner uses short excerpts of someone's film under their own narration, at their own
-# risk. timeline.layout holds such a video to that.
-USABLE = {"licensed", "permission", "own", "commentary"}
+# risk. timeline.layout holds such a video to that. "unrecorded" is not one either: the owner added a video to the clipper
+# without saying why it may be used, and the record says just that.
+USABLE = {"licensed", "permission", "own", "commentary", "unrecorded"}
 
 
 def log(db: Session, project_id: int | None, message: str) -> None:
