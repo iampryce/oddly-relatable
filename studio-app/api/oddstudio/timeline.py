@@ -91,6 +91,11 @@ def check(db: Session, p: Project, data: dict) -> dict:
             clips[-1]["track"] = track
         if (subs := subtitles(c.get("subs"), n)) is not None:
             clips[-1]["subs"] = subs
+        for key in ("text_start", "text_end"):     # when the clip's text shows, in seconds of the file
+            if (value := seconds(c.get(key))) is not None:
+                clips[-1][key] = value
+        if own := text_look.overrides("top", c.get("text_style")):
+            clips[-1]["text_style"] = own
     muted = sorted({m for m in data.get("muted", []) if isinstance(m, int) and 0 <= m < scenes})
     captions = data.get("captions")
     out = {"clips": clips, "muted": muted, "script_version": p.script_version,
@@ -100,6 +105,35 @@ def check(db: Session, p: Project, data: dict) -> dict:
         out["look"] = look_
     if hook := str(data.get("hook") or "").strip()[:80]:
         out["hook"] = hook
+    if head := headline(data.get("headline")):
+        out["headline"] = head
+    words = data.get("caption_words")
+    if isinstance(words, int) and not isinstance(words, bool) and 1 <= words <= 6:
+        out["caption_words"] = words
+    for key in ("intro_text", "outro_text"):     # None: the video's own setting; "": none
+        if isinstance(data.get(key), str):
+            out[key] = data[key].strip()[:80]
+    return out
+
+
+def seconds(value) -> float | None:
+    """A time that may be left unsaid."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+        return None
+    return round(float(value), 3)
+
+
+def headline(chosen) -> dict:
+    """When the headline shows (seconds of the video; no end means the last frame) and its own look."""
+    if not isinstance(chosen, dict):
+        return {}
+    out = {}
+    if start := seconds(chosen.get("start")):
+        out["start"] = start
+    if (end := seconds(chosen.get("end"))) is not None:
+        out["end"] = end
+    if own := text_look.overrides("top", chosen.get("style")):
+        out["style"] = own
     return out
 
 
@@ -109,10 +143,17 @@ def subtitles(lines, clip: int) -> list | None:
     if lines is None:
         return None
     try:
-        if len(lines) > 200:
+        if len(lines) > 600:
             raise StudioError(f"clip {clip} has too many subtitle lines")
-        out = [{"start": round(float(x["start"]), 3), "end": round(float(x["end"]), 3), "text": " ".join(str(x["text"]).split())[:120]}
-               for x in lines]
+        out = []
+        for x in lines:
+            line = {"start": round(float(x["start"]), 3), "end": round(float(x["end"]), 3),
+                    "text": " ".join(str(x["text"]).split())[:120]}
+            if x.get("id"):
+                line["id"] = str(x["id"])[:20]
+            if own := text_look.overrides("subtitles", x.get("style")):
+                line["style"] = own
+            out.append(line)
     except (KeyError, TypeError, ValueError):
         raise StudioError(f"clip {clip} has a subtitle without a start, end or text")
     if any(x["start"] < 0 or x["end"] - x["start"] < 0.1 for x in out):
@@ -124,7 +165,9 @@ def looks(chosen) -> dict:
     """The video's own text styles and volume; only what was chosen is kept."""
     if not isinstance(chosen, dict):
         return {}
-    out = {k: text_look.look(k, chosen[k]) for k in text_look.LOOKS if isinstance(chosen.get(k), dict)}
+    out = {k: text_look.overrides(k, chosen[k]) for k in text_look.LOOKS if isinstance(chosen.get(k), dict)}
+    if own := text_look.overrides("top", chosen.get("headline")):      # over the top style, so only what differs
+        out["headline"] = own
     try:
         volume = round(min(max(float(chosen["volume"]), 0.0), 2.0), 2)
         if volume != 1.0:
@@ -157,10 +200,10 @@ def save(db: Session, p: Project, data: dict, base: int, user: str) -> None:
     """`base` is the revision the edit started from: an older one is refused rather than silently overwriting."""
     if base != revision(db, p):
         raise StudioError(STALE)
-    _write(db, p, check(db, p, data), base, user)
+    write(db, p, check(db, p, data), base, user)
 
 
-def _write(db: Session, p: Project, data: dict, base: int, user: str) -> None:
+def write(db: Session, p: Project, data: dict, base: int, user: str) -> None:
     """Store it only if nobody has saved since `base`. The test and the change are one statement, so two processes (the
     dashboard and the connector) cannot both win."""
     values = {"revision": base + 1, "data": data, "updated_by": user, "updated_at": now()}
@@ -219,7 +262,7 @@ def trim(db: Session, p: Project, segment_id: str, start: float, end: float, exp
     changed = {**data, "clips": [{**c, "in": start, "out": end} if c["id"] == segment_id else c for c in data["clips"]]}
     checked = check(db, p, changed)
     # an unsaved timeline is stored as the editor would store it; a saved one keeps every other value untouched
-    _write(db, p, changed if base else checked, base, user)
+    write(db, p, changed if base else checked, base, user)
     return True
 
 

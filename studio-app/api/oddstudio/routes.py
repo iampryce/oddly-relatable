@@ -329,6 +329,7 @@ def timeline_json(db: Session, p: Project) -> dict:
             "fit": data.get("fit") or (p.edit or {}).get("fit") or options.get(db, "edit")["fit"],
             "captions": data["captions"] if data.get("captions") is not None else (p.edit or {}).get("captions", options.get(db, "edit")["captions"]),
             "needs_voice": timeline.needs_voice(p, data), "look": data.get("look", {}), "hook": data.get("hook", ""),
+            **{k: data.get(k) for k in ("headline", "caption_words", "intro_text", "outro_text")},
             "script_changed": bool(saved) and data.get("script_version") != p.script_version,
             "title": p.title, "aspect": p.aspect, "script_version": p.script_version, "script_approved": p.script_approved,
             "has_script": bool(p.script.get("scenes")),
@@ -356,6 +357,10 @@ class TimelineSave(BaseModel):
     captions: bool | None = None
     look: dict | None = None
     hook: str = ""
+    headline: dict | None = None
+    caption_words: int | None = None
+    intro_text: str | None = None
+    outro_text: str | None = None
 
 
 @router.get("/stories/{pid}/footage/{asset_id}/stream")

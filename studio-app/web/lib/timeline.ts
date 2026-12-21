@@ -10,7 +10,10 @@ export type Clip = {id: string; asset_id: number; in: number; out: number; scene
 export type Fit = 'crop' | 'blur';
 type Style = {font?: string; size?: number; color?: string; highlight?: string; position?: number};
 export type Doc = {clips: Clip[]; muted: number[]; fit?: Fit | null; captions?: boolean | null;
-  look?: {top?: Style; subtitles?: Style; volume?: number}; hook?: string};
+  look?: {top?: Style; subtitles?: Style; headline?: Style; volume?: number}; hook?: string;
+  // Set by the connector's caption tools; the editor sends them back untouched.
+  headline?: {start?: number; end?: number; style?: Style} | null; caption_words?: number | null; intro_text?: string | null;
+  outro_text?: string | null};
 
 export const MIN = 0.2;
 export const STILL = 60;          // a picture has no length of its own

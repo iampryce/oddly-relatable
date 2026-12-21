@@ -144,6 +144,8 @@ Script approval can be given in chat ("I approve that script"); Claude records y
 | `get_transcript`, `make_clips` | Read a long video's speech and cut clips from it |
 | `find_clip_moments`, `suggest_clip_moments` | The Movie Clipper's suggestions, and Claude's own ([CLIPPER.md](CLIPPER.md)) |
 | `get_editor_timeline`, `preview_editor_segment`, `update_editor_segment` | Read the video editor's timeline, watch a segment, and move its start and end after you approve the times ([below](#changing-cut-points-by-conversation)) |
+| `get_caption_timeline`, `get_caption_styles`, `preview_caption`, `preview_caption_timeline` | Read every piece of text on a video and preview changes ([below](#captions-by-conversation)) |
+| `create_caption`, `update_caption`, `delete_caption`, `update_caption_style`, `update_caption_timeline` | Save approved caption changes |
 | `get_job_status`, `cancel_job`, `get_production_history` | Jobs and history |
 
 Every call is logged (dashboard: Overview and Integrations). Limit: 120 calls a minute.
@@ -166,6 +168,52 @@ in the story's revisions. Limits: inside the source file, at least 0.2 s, and no
 
 Your approval is asked for by the tool's instructions and the client's own confirmation prompt; the server cannot
 check what was said in the chat.
+
+## Captions by conversation
+
+Everything written on a video can be read and changed from the connector. It is the same timeline the dashboard edits,
+and previews are drawn by the renderer's own code.
+
+| Element | Id | Can change |
+|---|---|---|
+| Headline | `headline` | words, style, start, end (default: the last frame) |
+| A clip's text | `overlay:<clip>` | words, style, times within the clip |
+| Subtitle line | `subtitle:<clip>:<line>` | words, times, style; add and delete |
+| Narration captions | `narration:<scene>` | read only (they follow the script and voiceover) |
+| Intro, end card | `intro`, `outro` | words, on or off |
+| Credit | `credit` | read only (licence attribution) |
+
+| Tool | Arguments (all take `story_id`; saving tools also `timeline_version`) |
+|---|---|
+| `get_caption_timeline` | |
+| `get_caption_styles` | `story_id` optional |
+| `preview_caption` | `changes[]`, `times[]?` |
+| `preview_caption_timeline` | `times[]?` |
+| `create_caption` | `type`, `text`, `clip_id?`, `start_seconds?`, `end_seconds?`, `style?` |
+| `update_caption` | `caption_id`, `text?`, `start_seconds?`, `end_seconds?`, `to_end?`, `style?`, `reset_style?` |
+| `delete_caption` | `caption_id` (`subtitles:<clip>`: back to the words as heard) |
+| `update_caption_style` | `target` (`headline`, `overlays`, `subtitles` or an id), `style?`, `reset_style?` |
+| `update_caption_timeline` | `changes[]` (all or none) |
+
+A change is `{action: create|update|delete|style|settings, …}` with the arguments above; `settings` takes
+`subtitles_enabled` and `words_per_line`. A style is any of `font`, `size`, `color`, `highlight_color`, `outline_color`,
+`outline_width`, `background_color`, `background_opacity`, `align`, `position`, `band_gap`; only what is given changes,
+and `null` returns a property to what it inherits. All times are seconds of the finished video.
+
+Examples (the changes passed to `preview_caption`, then `update_caption_timeline`):
+
+```json
+[{"action": "create", "type": "headline", "text": "Worst timing ever"}]
+[{"action": "update", "id": "headline", "style": {"align": "left", "band_gap": 60, "color": "#FFE426"}}]
+[{"action": "update", "id": "subtitle:clip1:s12500", "text": "Not what I expected", "end_seconds": 6.2}]
+[{"action": "create", "type": "overlay", "clip_id": "clip1", "text": "Wait for it", "start_seconds": 0, "end_seconds": 2}]
+[{"action": "style", "target": "subtitles", "style": {"size": 60, "highlight_color": "#00FF00"}},
+ {"action": "settings", "words_per_line": 2}]
+```
+
+In a square video the headline and clip text always sit in the black band above the picture (`band_gap` and `align`
+move them); a change that would run off the canvas is refused and nothing in its batch is saved. Saving renders,
+approves and publishes nothing. ChatGPT connects with the same address and sign-in as Claude.
 
 ## Sign-in and security
 
