@@ -1,4 +1,5 @@
 'use client';
+import StoryBranding from '@/components/StoryBranding';
 import Link from 'next/link';
 import {useParams, useRouter} from 'next/navigation';
 import {useEffect, useState} from 'react';
@@ -150,6 +151,7 @@ export default function Story() {
         <p><span className="font-semibold">Next: </span>{nextStep(s)}</p>
       </div>
       <Settings s={s} reload={reload} />
+      <StoryBranding s={s} reload={reload} />
       {!!s.jobs.length && <div className="card mb-6"><Jobs jobs={s.jobs.slice(0, 3)} retry={jid => action.run('retry', () => api(`/jobs/${jid}/retry`, {method: 'POST'}))} /></div>}
 
       {original ? <>

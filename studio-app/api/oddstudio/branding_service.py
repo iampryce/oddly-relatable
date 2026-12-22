@@ -135,7 +135,7 @@ def story_view(db: Session, p: Project) -> dict:
                     "exists": master is not None, "archived": bool(master and master.archived),
                     "newer": bool(master and master.version != b.get("kit_version")),
                     "latest_version": master.version if master else None},
-            "overrides": b.get("overrides") or {}, "effective": effective, "resolved": branding.for_shape(effective, p.aspect),
+            "overrides": b.get("overrides") or {}, "snapshot": b["snapshot"], "effective": effective, "resolved": branding.for_shape(effective, p.aspect),
             "stamp": branding.stamp(p), "suggested_kit_id": None}
 
 

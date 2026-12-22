@@ -18,10 +18,14 @@ export default function Home() {
   const [channel, setChannel] = useState('');
   const [seconds, setSeconds] = useState(45);
   const [aspect, setAspect] = useState('9:16');
+  const kits = useData<any>('/branding/kits');
+  const [kit, setKit] = useState<string | null>(null);      // null: not chosen yet, so the channel's default is offered
+  const offered = channel && kits.data?.defaults?.[channel] ? String(kits.data.defaults[channel]) : '';
+  const chosenKit = kit ?? offered;
   const format = options.data?.formats.find((f: any) => f.key === kind);
   const router = useRouter();
   const action = useAction();
-  const start = () => action.run('new', async () => router.push(`/stories/${(await api('/stories', {body: {prompt, title, content_format: kind, channel, target_seconds: seconds, aspect}})).id}`));
+  const start = () => action.run('new', async () => router.push(`/stories/${(await api('/stories', {body: {prompt, title, content_format: kind, channel, target_seconds: seconds, aspect, branding_kit_id: chosenKit ? Number(chosenKit) : null}})).id}`));
   return (
     <div className="mx-auto max-w-3xl pt-6 md:pt-14">
       <Problem error={error || action.error} />
@@ -44,6 +48,8 @@ export default function Home() {
         <label><span className="label">Channel</span><input className="input" list="channels" maxLength={80} value={channel} onChange={e => setChannel(e.target.value)} placeholder="Where it goes" /></label>
         <datalist id="channels">{options.data?.channels.map((c: string) => <option key={c} value={c} />)}</datalist>
         <label><span className="label">Length</span><select className="input" value={seconds} onChange={e => setSeconds(Number(e.target.value))}>{[15, 30, 45, 60, 90, 120].map(n => <option key={n} value={n}>{n} seconds</option>)}</select></label>
+        {!!kits.data?.kits.length && <label><span className="label">Branding kit{!kit && offered ? ' (channel default)' : ''}</span><select className="input" value={chosenKit} onChange={e => setKit(e.target.value)}>
+          <option value="">No kit</option>{kits.data.kits.map((k: any) => <option key={k.id} value={k.id}>{k.name}</option>)}</select></label>}
         <label><span className="label">Shape</span><select className="input" value={aspect} onChange={e => setAspect(e.target.value)}><option value="9:16">Vertical (9:16)</option><option value="16:9">Wide (16:9)</option><option value="1:1">Square (1:1)</option></select></label>
       </div>
       <p className="mt-4 text-center text-sm text-muted">Have a film, sitcom, podcast or interview? <Link className="link tap" href="/clipper">Cut it into short clips</Link></p>
