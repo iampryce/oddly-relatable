@@ -154,7 +154,7 @@ export default function TimelinePage() {
         <div className="card">
           {!clip && <p className="sub">The timeline is empty. Add a clip below.</p>}
           {clip && asset && (asset.duration
-            ? <video ref={video} key={asset.url} src={asset.url} preload="auto" playsInline controls className="max-h-96 w-full rounded-lg bg-black"
+            ? <video ref={video} key={asset.url} src={asset.url} preload="metadata" playsInline controls className="max-h-96 w-full rounded-lg bg-black"
                 onLoadedMetadata={e => { e.currentTarget.currentTime = clip.in; }}
                 onTimeUpdate={e => { const v = e.currentTarget; setNow(v.currentTime); if (!v.paused && v.currentTime >= clip.out) v.pause(); }} />
             // eslint-disable-next-line @next/next/no-img-element
@@ -256,7 +256,7 @@ export default function TimelinePage() {
       <div className="card">
         <p className="h2 mb-3">Voice, preview and render</p>
         <div className="mb-3 flex flex-wrap gap-2">
-          {view.has_narration && !view.script_approved && <button className="btn" disabled={!!action.busy} onClick={() => run('approve', '/script/approve', {version: view.script_version})}>Approve script</button>}
+          {clips.length > 0 && !view.script_approved && <button className="btn" disabled={!!action.busy} onClick={() => run('approve', '/script/approve', {version: view.script_version})}>Approve script</button>}
           {view.needs_voice && <button className="btn" disabled={!view.script_approved || view.voice_current || !!working || !!action.busy} onClick={() => run('voice', '/voiceover')}>{view.voice_current ? 'Voiceover ready' : 'Generate voiceover'}</button>}
           <button className="btn" disabled={!clips.length || !!working || !!action.busy} onClick={() => run('preview', '/timeline/preview')}>Preview full video</button>
           <button className="btn btn-primary" disabled={(view.has_script && !view.script_approved) || (view.needs_voice && !view.voice_current) || !!view.problems.length || !!working || !!action.busy} onClick={() => run('render', '/render')}>Render final video</button>
