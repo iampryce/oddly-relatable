@@ -8,7 +8,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from . import assets, clipper, clips, compose, formats, media, moments, net, options, render, timeline, voice, workflow, youtube
+from . import assets, branding, clipper, clips, compose, formats, media, moments, net, options, render, timeline, voice, workflow, youtube
 from .agents import analyst
 from .config import get_settings
 from .errors import StudioError
@@ -172,12 +172,18 @@ def build_video(ctx: Ctx, p, *, preview: bool) -> dict:
         if band:
             full = page
             canvas = (page[0] // 2, page[1] // 2) if preview else page
+        brand = branding.freeze(p)
+        if brand:       # what the owner set on this video itself (its own intro or outro text) beats the kit's
+            own = {k for k in ("intro", "outro") if f"{k}_text" in data or f"{k}_text" in (p.edit or {})}
+            brand = brand.inheriting(*own) if own else brand
+        files = brand.fetch(work) if brand else {}
         video, seconds = render.assemble(
             scenes, work, lines=lines, fit=data.get("fit") or edit["fit"], original_volume=edit["original_audio_volume"], music=music,
             music_volume=edit["music_volume"], show_captions=edit["captions"], caption_words=edit["caption_words"],
             intro_text=edit["intro_text"], outro_text=outro,
             credit_text=compose.credit(records, edit["show_credits"]), size=size, text_size=full, canvas=canvas,
-            looks=data.get("look"), hook=data.get("hook", ""), headline=data.get("headline"), progress=lambda pct, m: ctx.say(m, pct))
+            looks=brand.looks(data.get("look")) if brand else data.get("look"), hook=data.get("hook", ""), headline=data.get("headline"),
+            progress=lambda pct, m: ctx.say(m, pct), brand=brand, brand_files=files)
         base = f"rf/{'previews' if preview else 'renders'}/{p.id}-{ctx.job.id}-{ctx.job.attempts}"
         storage().put_file(base + ".mp4", video, "video/mp4")
         if not preview:
@@ -208,9 +214,9 @@ def render_video(ctx: Ctx) -> dict:
         raise StudioError("approve the script before rendering")
     if timeline.needs_voice(p, timeline.current(db, p)) and (p.voiceover or {}).get("script_version") != p.script_version:
         raise StudioError("generate the voiceover for the current script first")
-    version, revision = p.script_version, timeline.revision(db, p)
+    version, revision, look = p.script_version, timeline.revision(db, p), branding.stamp(p)
     made = build_video(ctx, p, preview=False)
-    r = Render(project_id=p.id, script_version=version, timeline_revision=revision, video_key=made["key"] + ".mp4",
+    r = Render(project_id=p.id, script_version=version, timeline_revision=revision, branding=look, video_key=made["key"] + ".mp4",
                thumbnail_key=made["key"] + ".jpg", duration=made["seconds"], credits=made["credits"],
                share_alike=made["share_alike"])
     db.add(r)

@@ -112,7 +112,7 @@ class Line:
 def text_track(scenes: list[Scene], *, lines: list[Line] = (), page: tuple[int, int] = (W, H), band: int = 0,
                total: float, looks: dict | None = None, show_captions: bool = True, caption_words: int = 3,
                intro_text: str = "", outro_text: str = "", credit_text: str = "", hook: str = "",
-               headline: dict | None = None) -> str:
+               headline: dict | None = None, brand=None) -> str:
     """Every word drawn on the video, as one subtitle file. The final render, the dashboard's preview and the
     connector's previews all come through here. `total` is the whole video, end card included."""
     looks, rows = looks or {}, {}
@@ -149,6 +149,14 @@ def text_track(scenes: list[Scene], *, lines: list[Line] = (), page: tuple[int, 
         if show_captions and line.words:
             name, chosen = styled("subtitles", None, "Caption")
             out.append(captions.caption_events(line.words, line.at, caption_words, chosen, name))
+    brand_rows = []
+    if brand:       # the kit's intro, outro text and call to action, each placed by its own x and y
+        brand_rows, brand_events = brand.ass(page, t, total, outro_text)
+        out.append(brand_events)
+        if brand.intro_drawn():
+            intro_text = ""
+        if brand.outro_mode() != "inherit":
+            outro_text = ""
     if intro_text:
         out.append(captions.event(0, min(2.5, t), "Title", captions.clean(intro_text)))
     if hook:          # the headline: at the top, from the first frame to the last unless the owner timed it
@@ -163,23 +171,25 @@ def text_track(scenes: list[Scene], *, lines: list[Line] = (), page: tuple[int, 
     if credit_text:
         out.append(captions.event(0, total, "Credit", captions.clean(credit_text)))
     extra = [row.replace("{}", name, 1) for row, name in rows.items()]
-    return captions.header(*page, looks=looks, band=band, extra=extra) + "".join(out)
+    return captions.header(*page, looks=looks, band=band, extra=[*extra, *dict.fromkeys(brand_rows)]) + "".join(out)
 
 
 def assemble(scenes: list[Scene], work: Path, *, lines: list[Line] = (), fit: str, original_volume: float, music: Path | None = None,
              music_volume: float = 0.18, show_captions: bool = True, caption_words: int = 3, intro_text: str = "",
              outro_text: str = "", credit_text: str = "", size: tuple[int, int] = (W, H), text_size: tuple[int, int] | None = None,
-             looks: dict | None = None, hook: str = "", headline: dict | None = None, canvas: tuple[int, int] | None = None, progress=lambda pct, msg: None) -> tuple[Path, float]:
+             looks: dict | None = None, hook: str = "", headline: dict | None = None, canvas: tuple[int, int] | None = None, progress=lambda pct, msg: None,
+             brand=None, brand_files: dict | None = None) -> tuple[Path, float]:
     parts = []
     for i, scene in enumerate(scenes):
         progress(5 + int(65 * i / len(scenes)), f"Scene {i + 1} of {len(scenes)}")
         dst = work / f"scene{i:02d}.mp4"
         render_scene(scene, dst, scene.fit or fit, 1.0 if scene.sound else original_volume, size)
         parts.append(dst)
-    if outro_text:
+    card = brand.end(outro_text) if brand else ({"seconds": OUTRO, "color": "#0D1117"} if outro_text else None)
+    if card:
         dst = work / "outro.mp4"
-        media.ffmpeg("-f", "lavfi", "-i", f"color=c=0x0d1117:s={size[0]}x{size[1]}:r={FPS}:d={OUTRO}", "-f", "lavfi", "-i",
-                     "anullsrc=r=48000:cl=stereo", "-t", str(OUTRO), "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
+        media.ffmpeg("-f", "lavfi", "-i", f"color=c=0x{card['color'][1:]}:s={size[0]}x{size[1]}:r={FPS}:d={card['seconds']}", "-f", "lavfi", "-i",
+                     "anullsrc=r=48000:cl=stereo", "-t", str(card["seconds"]), "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
                      "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000", "-b:a", "192k", str(dst))
         parts.append(dst)
     (work / "list.txt").write_text("".join(f"file '{p.name}'\n" for p in parts))
@@ -193,7 +203,7 @@ def assemble(scenes: list[Scene], work: Path, *, lines: list[Line] = (), fit: st
     band = (page[1] - round(size[1] * page[0] / size[0])) // 2 if canvas else 0
     text = text_track(scenes, lines=lines, page=page, band=band, total=total, looks=looks, show_captions=show_captions,
                       caption_words=caption_words, intro_text=intro_text, outro_text=outro_text, credit_text=credit_text,
-                      hook=hook, headline=headline)
+                      hook=hook, headline=headline, brand=brand)
     text, emoji_on = emoji.layer(text, work)       # libass cannot draw colour emoji: they are laid over the video instead
     (work / "text.ass").write_text(text, encoding="utf-8")
 
@@ -218,6 +228,8 @@ def assemble(scenes: list[Scene], work: Path, *, lines: list[Line] = (), fit: st
     volume = looks.get("volume", 1.0)
     if volume != 1.0:       # after the loudness levelling, which would otherwise undo it
         audio = audio.removesuffix("[a]") + f",volume={volume:.2f},alimiter=limit=0.95[a]"
+    if brand:       # the watermark and the end card's logo go on with the emoji, the same way
+        emoji_on = [*emoji_on, *brand.overlays(brand_files or {}, work, canvas or size, sum(s.seconds for s in scenes), total, bool(card))]
     pictures, over = emoji.overlay_graph(emoji_on, args.count("-i"), "t", "v")
     media.ffmpeg(*args, *pictures, "-filter_complex", f"[0:v]{f'pad={canvas[0]}:{canvas[1]}:0:{(canvas[1] - size[1]) // 2}:black,' if canvas else ''}ass=text.ass[t];{over};{audio}", "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}",
                  "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "192k",

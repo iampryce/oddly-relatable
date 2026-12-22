@@ -11,7 +11,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import ConfigDict, BaseModel, Field
 from sqlalchemy.orm import Session
 
-from . import assets, clipper, clips, discovery, editor, formats, moments, net, options, playback, providers, rights, secrets_store, timeline, usage, voice, workflow, youtube
+from . import assets, branding_service, clipper, clips, discovery, editor, formats, moments, net, options, playback, providers, rights, secrets_store, timeline, usage, voice, workflow, youtube
 from .agents import publisher, research, writer
 from .auth import current_user
 from .config import get_settings
@@ -119,15 +119,19 @@ class NewStory(BaseModel):
     channel: str = ""
     target_seconds: int | None = None
     aspect: str = "9:16"
+    branding_kit_id: int | None = None      # None: no kit. The page suggests the channel's own kit; it is never applied unasked
 
 
 @router.post("/stories")
-def new_story(body: NewStory, db: Session = Depends(get_db)):
+def new_story(body: NewStory, db: Session = Depends(get_db), user: str = Depends(current_user)):
     if not (body.title.strip() or body.prompt.strip()):
         raise StudioError("describe the story first")
-    return project_json(db, workflow.create_project(
+    p = workflow.create_project(
         db, body.title, body.prompt, content_format=body.content_format, channel=body.channel,
-        target_seconds=body.target_seconds, aspect=body.aspect))
+        target_seconds=body.target_seconds, aspect=body.aspect)
+    if body.branding_kit_id is not None:
+        branding_service.apply(db, p, body.branding_kit_id, user)
+    return project_json(db, p)
 
 
 class StorySettings(BaseModel):
@@ -156,7 +160,7 @@ def story(pid: int, db: Session = Depends(get_db)):
         c = vo["clips"].get(mark) if mark else None
         clips.append({"scene": i + 1, "url": url(c["key"]), "seconds": c["seconds"], "text": c["text"]} if c else None)
     render = workflow.latest_render(db, p)
-    return {**project_json(db, p), "script": p.script, "edit": p.edit,
+    return {**project_json(db, p), "script": p.script, "edit": p.edit, "branding": branding_service.story_view(db, p),
             "has_narration": any(s.get("narration") for s in p.script.get("scenes", [])),
             "research": [row(x, "id", "queries", "providers", "errors", "added", "initiated_by", "created_at")
                          for x in db.query(ResearchSession).filter_by(project_id=pid).order_by(ResearchSession.id.desc()).limit(10)],

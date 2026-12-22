@@ -34,7 +34,7 @@ def overrides(kind: str, chosen) -> dict:
     if chosen.get("background") == "none":       # says so, against an inherited background
         out["background"] = "none"
     for k, (low, high), kind_ in (("size", SIZES, int), ("position", POSITIONS, float), ("outline", OUTLINES, int),
-                                  ("band_gap", BAND_GAPS, int), ("background_opacity", (0.0, 1.0), float)):
+                                  ("band_gap", BAND_GAPS, int), ("background_opacity", (0.0, 1.0), float), ("margin", (0, 400), int)):
         try:
             out[k] = kind_(min(max(float(chosen[k]), low), high))
         except (KeyError, TypeError, ValueError, OverflowError):
