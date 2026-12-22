@@ -256,7 +256,7 @@ export default function TimelinePage() {
       <div className="card">
         <p className="h2 mb-3">Voice, preview and render</p>
         <div className="mb-3 flex flex-wrap gap-2">
-          {clips.length > 0 && !view.script_approved && <button className="btn" disabled={!!action.busy} onClick={() => run('approve', '/script/approve', {version: view.script_version})}>Approve script</button>}
+          {view.has_script && clips.length > 0 && !view.script_approved && <button className="btn" disabled={!!action.busy} onClick={() => run('approve', '/script/approve', {version: view.script_version})}>Approve script</button>}
           {view.needs_voice && <button className="btn" disabled={!view.script_approved || view.voice_current || !!working || !!action.busy} onClick={() => run('voice', '/voiceover')}>{view.voice_current ? 'Voiceover ready' : 'Generate voiceover'}</button>}
           <button className="btn" disabled={!clips.length || !!working || !!action.busy} onClick={() => run('preview', '/timeline/preview')}>Preview full video</button>
           <button className="btn btn-primary" disabled={(view.has_script && !view.script_approved) || (view.needs_voice && !view.voice_current) || !!view.problems.length || !!working || !!action.busy} onClick={() => run('render', '/render')}>Render final video</button>
