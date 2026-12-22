@@ -157,6 +157,7 @@ def story(pid: int, db: Session = Depends(get_db)):
         clips.append({"scene": i + 1, "url": url(c["key"]), "seconds": c["seconds"], "text": c["text"]} if c else None)
     render = workflow.latest_render(db, p)
     return {**project_json(db, p), "script": p.script, "edit": p.edit,
+            "has_narration": any(s.get("narration") for s in p.script.get("scenes", [])),
             "research": [row(x, "id", "queries", "providers", "errors", "added", "initiated_by", "created_at")
                          for x in db.query(ResearchSession).filter_by(project_id=pid).order_by(ResearchSession.id.desc()).limit(10)],
             "voiceover": {"current": bool(vo) and vo.get("script_version") == p.script_version, "provider": vo.get("provider", ""),

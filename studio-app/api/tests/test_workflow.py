@@ -95,6 +95,26 @@ class Workflow(StudioTest):
             self.assertEqual(up.call_count, 1)
         self.assertEqual(self.db.query(Publication).one().video_id, "vid123")
 
+    def test_narration_free_script_can_be_approved_and_rendered_with_original_audio(self):
+        api = self.client()
+        pid = api.post("/api/stories", json={"title": "Narration-free workflow"}).json()["id"]
+        clip = make_clip(self.tmp / "silent.mp4", 3)
+        asset = self.upload(api, clip, project_id=pid).json()
+        api.put(f"/api/stories/{pid}/script", json={"title": "No voiceover", "scenes": [
+            {"asset_id": asset["id"], "start": 0, "end": 3, "narration": ""}
+        ]})
+        version = api.get(f"/api/stories/{pid}").json()["script_version"]
+        approved = api.post(f"/api/stories/{pid}/script/approve", json={"version": version})
+        self.assertEqual(approved.status_code, 200, approved.text)
+        self.assertEqual(api.post(f"/api/stories/{pid}/voiceover").status_code, 409)
+        queued = api.post(f"/api/stories/{pid}/render")
+        self.assertEqual(queued.status_code, 200, queued.text)
+        jobs = self.run_jobs()
+        self.assertEqual([j.status for j in jobs], ["done"], [j.error for j in jobs])
+        project = self.db.get(Project, pid)
+        self.assertFalse((project.voiceover or {}).get("script_version") == version)
+        self.assertEqual(project.status, "awaiting_final_approval")
+
     def test_a_voiceover_that_fails_midway_keeps_what_was_already_made(self):
         api = self.client()
         pid = api.post("/api/stories", json={"title": "t"}).json()["id"]
