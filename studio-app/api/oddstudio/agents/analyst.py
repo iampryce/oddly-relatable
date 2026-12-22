@@ -28,7 +28,8 @@ def analyze(db: Session, asset: Asset, say=lambda m: None) -> dict:
         src = storage().get_to_file(asset.storage_key, Path(tmp) / "source")
         out = {**(asset.analysis or {}), **quality(asset.width, asset.height), "cuts": media.cuts(src)}
         say("Transcribing speech (on this server)")
-        out["transcript"] = media.transcribe(src) if asset.has_audio else {"available": True, "segments": []}
+        out["transcript"] = (media.transcribe_long(src, asset.duration, lambda t: say(f"Heard {int(t // 60)} of {int((asset.duration or 0) // 60)} minutes"))
+                             if asset.has_audio else {"available": True, "segments": []})
     edges = [0.0] + out["cuts"] + [asset.duration or 0]
     out["scenes"] = [{"start": round(a, 2), "end": round(b, 2)} for a, b in zip(edges, edges[1:]) if b - a >= 0.5][:60]
     asset.analysis = out

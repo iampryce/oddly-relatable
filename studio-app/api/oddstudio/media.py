@@ -107,3 +107,30 @@ def transcribe(path: Path, words: bool = False, progress=None) -> dict:
         error = e
     logging.getLogger("oddstudio").warning("transcription failed: %s: %s", type(error).__name__, error)
     return {"available": False, "segments": [], "error": f"{type(error).__name__}: {error}"[:300]}
+
+
+PART_SECONDS, PART_SPILL = 600, 5       # a long film is heard 10 minutes at a time, so memory stays flat whatever its length
+
+
+def transcribe_long(path: Path, duration: float | None, progress=None) -> dict:
+    """transcribe(), but a long film is cut into parts first: loading a two-hour film's sound into the model at once took
+    more than the worker's 4 GB and the system stopped it. Each part hears a few seconds past its end so no word is cut in half."""
+    if not duration or duration <= PART_SECONDS + PART_SPILL * 2:
+        return transcribe(path, progress=progress)
+    import tempfile
+    parts = -(-int(duration - PART_SPILL) // PART_SECONDS)
+    segments: list[dict] = []
+    language = ""
+    with tempfile.TemporaryDirectory() as tmp:
+        sound = Path(tmp) / "part.wav"
+        for n in range(parts):
+            at = n * PART_SECONDS
+            ffmpeg("-ss", str(at), "-t", str(PART_SECONDS + PART_SPILL), *SAFE, "-i", str(path), "-vn", "-ac", "1", "-ar", "16000", str(sound))
+            out = transcribe(sound, progress=(lambda t, at=at: progress(at + t)) if progress else None)
+            if not out.get("available"):
+                return out
+            language = language or out.get("language", "")
+            last = n == parts - 1
+            segments += [{**s, "start": round(s["start"] + at, 2), "end": round(s["end"] + at, 2)}
+                         for s in out["segments"] if last or s["start"] < PART_SECONDS]
+    return {"available": True, "language": language, "segments": segments}
