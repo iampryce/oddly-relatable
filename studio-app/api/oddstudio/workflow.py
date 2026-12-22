@@ -281,7 +281,9 @@ def latest_render(db: Session, p: Project) -> Render | None:
 
 def is_current(db: Session, p: Project, r: Render) -> bool:
     """A video is out of date as soon as the script or the timeline it was made from has changed."""
-    return r.script_version == p.script_version and r.timeline_revision == timeline.revision(db, p)
+    from . import branding
+    return (r.script_version == p.script_version and r.timeline_revision == timeline.revision(db, p)
+            and (r.branding or "") == branding.stamp(p))
 
 
 def approve_render(db: Session, p: Project, user: str, render_id: int) -> Render:

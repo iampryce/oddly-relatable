@@ -38,6 +38,8 @@ class Project(Base):
     target_seconds: Mapped[int | None] = mapped_column(Integer)
     aspect: Mapped[str] = mapped_column(String(8), default="9:16", server_default="9:16")
     status: Mapped[str] = mapped_column(String(32), default="created")   # workflow.refresh_status derives it
+    # the story's branding: {kit_id, kit_name, kit_version, snapshot, overrides}; empty means no kit (see branding.py)
+    branding: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
     error: Mapped[str] = mapped_column(Text, default="")
     research: Mapped[dict] = mapped_column(JSON, default=dict)     # queries used, provider notes
     # Editing: {"scenes": [{asset_id, start, end, narration, fit, focus, transition, sfx_asset_id}], options...}
@@ -135,6 +137,7 @@ class Render(Base):
     duration: Mapped[float] = mapped_column(Float)
     credits: Mapped[str] = mapped_column(Text, default="")
     timeline_revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")    # 0: straight from the script
+    branding: Mapped[str] = mapped_column(String(64), default="", server_default="")        # which branding it was made with
     share_alike: Mapped[bool] = mapped_column(Boolean, default=False)
     approved: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = _created()
@@ -188,6 +191,26 @@ class ClipTranscript(Base):
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class BrandingKit(Base):
+    """A reusable look: logo, colours, text styles, watermark, intro/outro, per video shape (see branding.py)."""
+    __tablename__ = "branding_kits"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(80))
+    description: Mapped[str] = mapped_column(String(400), default="")
+    config: Mapped[dict] = mapped_column(JSON, default=dict)
+    version: Mapped[int] = mapped_column(Integer, default=1)       # grows with every saved change
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)       # deleted while stories still use it
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class ChannelKit(Base):
+    """The kit suggested for new stories of a channel."""
+    __tablename__ = "channel_kits"
+    channel: Mapped[str] = mapped_column(String(80), primary_key=True)
+    kit_id: Mapped[int] = mapped_column(ForeignKey("branding_kits.id", ondelete="CASCADE"))
 
 
 class Publication(Base):
