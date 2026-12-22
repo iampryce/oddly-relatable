@@ -1,6 +1,8 @@
 """The dashboard's routes. Rules live in workflow.py; these only read, validate and call it."""
 from __future__ import annotations
 
+import mimetypes
+import re
 import tempfile
 import time
 import uuid
@@ -595,12 +597,9 @@ def list_assets(db: Session = Depends(get_db)):
     return [asset_json(db, a) for a in db.query(Asset).order_by(Asset.id.desc())]
 
 
-@router.put("/media/upload")
-async def upload(request: Request, title: str, basis: str, kind: str = "footage", creator: str = "", source_url: str = "",
-                 license_name: str = "", license_url: str = "", evidence: str = "", project_id: int | None = None,
-                 candidate_id: int | None = None, confirm: bool = False, db: Session = Depends(get_db),
-                 user: str = Depends(current_user)):
-    """Import a file. The file is the request body. A video may be added without a reason (`unrecorded`)."""
+def _terms(db: Session, *, title: str, basis: str, kind: str, creator: str, source_url: str, license_name: str, license_url: str,
+           evidence: str, project_id: int | None, candidate_id: int | None, confirm: bool) -> dict:
+    """The rules for importing a file, checked before any of it is sent. Returns what the rights record is made from."""
     if kind not in ("footage", "music", "sfx"):
         raise StudioError("kind must be footage, music or sfx")
     if basis == "unrecorded":
@@ -629,6 +628,35 @@ async def upload(request: Request, title: str, basis: str, kind: str = "footage"
         source_url, creator = source_url or candidate.source_url, creator or candidate.creator
     if project_id:
         workflow.project(db, project_id)
+    return dict(kind=kind, title=title, basis=basis, creator=creator, source_url=source_url, license_name=license_name,
+                license_url=license_url, evidence=evidence, assessment=assessment, candidate=candidate, project_id=project_id)
+
+
+async def _import(db: Session, t: dict, path: Path, user: str, staged: str | None = None) -> dict:
+    candidate = t["candidate"]
+    record = workflow.make_rights(status=t["basis"], confirmed_by=user, provider=candidate.provider if candidate else "manual",
+                                  source_url=t["source_url"], creator=t["creator"], title=t["title"], license_name=t["license_name"],
+                                  license_url=t["license_url"], evidence=t["evidence"], assessment=t["assessment"])
+    asset = await run_in_threadpool(assets.store, db, path, kind=t["kind"], title=t["title"], record=record, staged=staged,
+                                    metadata={"imported": True, "upload_id": uuid.uuid4().hex,
+                                              "description": candidate.description if candidate else ""})
+    if candidate:
+        candidate.status, candidate.project_id = "approved", t["project_id"]
+    if t["project_id"]:
+        workflow.link_asset(db, t["project_id"], asset.id)
+        workflow.refresh_status(db, workflow.project(db, t["project_id"]))
+    db.commit()
+    return asset_json(db, asset)
+
+
+@router.put("/media/upload")
+async def upload(request: Request, title: str, basis: str, kind: str = "footage", creator: str = "", source_url: str = "",
+                 license_name: str = "", license_url: str = "", evidence: str = "", project_id: int | None = None,
+                 candidate_id: int | None = None, confirm: bool = False, db: Session = Depends(get_db),
+                 user: str = Depends(current_user)):
+    """Import a file. The file is the request body. A video may be added without a reason (`unrecorded`)."""
+    t = _terms(db, title=title, basis=basis, kind=kind, creator=creator, source_url=source_url, license_name=license_name,
+               license_url=license_url, evidence=evidence, project_id=project_id, candidate_id=candidate_id, confirm=confirm)
     limit = get_settings().max_upload_bytes
     with tempfile.TemporaryDirectory() as tmp:
         path, size = Path(tmp) / "upload", 0
@@ -640,18 +668,124 @@ async def upload(request: Request, title: str, basis: str, kind: str = "footage"
                 f.write(chunk)
         if not size:
             raise StudioError("the upload was empty")
-        record = workflow.make_rights(status=basis, confirmed_by=user, provider=candidate.provider if candidate else "manual",
-                                      source_url=source_url, creator=creator, title=title, license_name=license_name,
-                                      license_url=license_url, evidence=evidence, assessment=assessment)
-        asset = await run_in_threadpool(assets.store, db, path, kind=kind, title=title, record=record, metadata={"imported": True, "upload_id": uuid.uuid4().hex,
-                                       "description": candidate.description if candidate else ""})
-    if candidate:
-        candidate.status, candidate.project_id = "approved", project_id
-    if project_id:
-        workflow.link_asset(db, project_id, asset.id)
-        workflow.refresh_status(db, workflow.project(db, project_id))
-    db.commit()
-    return asset_json(db, asset)
+        return await _import(db, t, path, user)
+
+
+# ---- uploads straight from the browser to the bucket (S3 storage only) -----------------------------------------------
+
+PART_SIZE = 16 << 20        # S3 wants at least 5 MiB a part (except the last) and at most 10,000 parts
+STAGING = re.compile(r"^rf/incoming/[0-9a-f]{32}$")
+
+
+class Terms(BaseModel):
+    """What the ordinary upload sends in its address, plus the file's own name and size."""
+    filename: str = Field("", max_length=300)
+    size: int = Field(0, ge=0)
+    content_type: str = Field("", max_length=100)
+    title: str = Field(max_length=500)
+    basis: str
+    kind: str = "footage"
+    creator: str = ""
+    source_url: str = ""
+    license_name: str = ""
+    license_url: str = ""
+    evidence: str = ""
+    project_id: int | None = None
+    candidate_id: int | None = None
+    confirm: bool = False
+
+    def checked(self, db: Session) -> dict:
+        return _terms(db, title=self.title, basis=self.basis, kind=self.kind, creator=self.creator, source_url=self.source_url,
+                      license_name=self.license_name, license_url=self.license_url, evidence=self.evidence,
+                      project_id=self.project_id, candidate_id=self.candidate_id, confirm=self.confirm)
+
+
+class Part(BaseModel):
+    number: int = Field(ge=1, le=10000)
+    etag: str = Field(min_length=1, max_length=200)
+
+
+class Finish(Terms):
+    key: str
+    upload_id: str = Field(max_length=2000)
+    parts: list[Part] = Field(min_length=1, max_length=10000)
+
+
+class Abort(BaseModel):
+    key: str
+    upload_id: str = Field(max_length=2000)
+
+
+def _bucket():
+    """The S3 storage, or None when files are kept on this server (the browser then uses the ordinary upload)."""
+    st = storage()
+    return st if st.kind == "s3" else None
+
+
+def _staging(key: str) -> str:
+    if not STAGING.match(key):
+        raise StudioError("that is not an upload of this studio")
+    return key
+
+
+@router.post("/media/upload/start")
+def upload_start(body: Terms, db: Session = Depends(get_db), user: str = Depends(current_user)):
+    """Begin an upload that goes from the browser to the bucket in parts. `direct: false`: send the file to the studio instead."""
+    st = _bucket()
+    if st is None:
+        return {"direct": False}
+    body.checked(db)
+    limit = get_settings().max_upload_bytes
+    if not body.size:
+        raise StudioError("the file is empty")
+    if body.size > limit:
+        raise StudioError(f"the file is larger than {limit >> 20} MB")
+    part = max(PART_SIZE, -(-body.size // 10000))
+    key = f"rf/incoming/{uuid.uuid4().hex}"
+    upload_id = st.start_multipart(key, body.content_type or mimetypes.guess_type(body.filename)[0] or "")
+    return {"direct": True, "key": key, "upload_id": upload_id, "part_size": part,
+            "parts": [{"number": n, "url": st.part_url(key, upload_id, n, 6 * 3600)} for n in range(1, -(-body.size // part) + 1)]}
+
+
+@router.post("/media/upload/finish")
+async def upload_finish(body: Finish, db: Session = Depends(get_db), user: str = Depends(current_user)):
+    """The parts are in the bucket: put them together, check the file, and make it an asset."""
+    st, key = _bucket(), _staging(body.key)
+    if st is None:
+        raise StudioError("files are not kept in a bucket")
+    limit = get_settings().max_upload_bytes
+    joined = False
+    try:
+        t = body.checked(db)
+        try:
+            await run_in_threadpool(st.finish_multipart, key, body.upload_id, [(x.number, x.etag) for x in body.parts])
+        except Exception:
+            raise StudioError("the upload did not arrive in full: send the file again")
+        joined = True
+        if await run_in_threadpool(st.size, key) > limit:
+            raise StudioError(f"the file is larger than {limit >> 20} MB")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = await run_in_threadpool(st.get_to_file, key, Path(tmp) / "upload")
+            return await _import(db, t, path, user, staged=key)
+    except BaseException:
+        try:     # nothing is kept of a file that was refused: the parts that were sent, or the whole once put together
+            await run_in_threadpool(st.delete if joined else st.abort_multipart, *((key,) if joined else (key, body.upload_id)))
+        except Exception:      # already gone
+            pass
+        raise
+
+
+@router.post("/media/upload/abort")
+def upload_abort(body: Abort, user: str = Depends(current_user)):
+    st = _bucket()
+    if st is not None:
+        try:
+            st.abort_multipart(_staging(body.key), body.upload_id)
+        except StudioError:
+            raise
+        except Exception:      # already finished or gone
+            pass
+    return {}
 
 
 @router.post("/assets/{aid}/analyze")

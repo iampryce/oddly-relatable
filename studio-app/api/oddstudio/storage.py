@@ -10,8 +10,10 @@ from __future__ import annotations
 import hashlib
 import hmac
 import mimetypes
+import os
 import shutil
 import time
+import uuid
 from pathlib import Path
 
 from .config import get_settings
@@ -104,8 +106,82 @@ class S3Storage:
         if self.local.local_path(key).exists():
             return self.local.get_to_file(key, dst)
         dst.parent.mkdir(parents=True, exist_ok=True)
+        if self._from_cache(key, dst):
+            return dst
         self.client.download_file(self.bucket, self._k(key), str(dst))
         return dst
+
+    # -- films kept on the worker's disk
+    CACHE_FROM = 32 << 20       # smaller files are quicker to fetch than to look after
+    CACHE_SAFE = 1800           # seconds a file counts as in use after it was last asked for: never trimmed before that
+
+    def _from_cache(self, key: str, dst: Path) -> bool:
+        """Make `dst` the cached copy of a stored film (a link to it), fetching it once. False: not cached, fetch it normally."""
+        limit = get_settings().source_cache_bytes
+        if limit <= 0 or not key.startswith("rf/media/"):
+            return False
+        head = self.client.head_object(Bucket=self.bucket, Key=self._k(key))
+        size = head["ContentLength"]
+        if size < self.CACHE_FROM:
+            return False
+        folder = self.local.root.parent / "cache"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / (hashlib.sha256(f"{key}|{head.get('ETag', '')}".encode()).hexdigest()[:32] + Path(key).suffix)
+        if not (path.exists() and path.stat().st_size == size):
+            part = folder / f"{path.name}.{uuid.uuid4().hex[:8]}.part"
+            try:
+                self.client.download_file(self.bucket, self._k(key), str(part))
+                part.replace(path)
+            finally:
+                part.unlink(missing_ok=True)
+        os.utime(path)
+        self.trim_cache(folder, limit, keep=path)
+        if dst.is_symlink() or dst.exists():
+            dst.unlink()
+        dst.symlink_to(path)
+        return True
+
+    @classmethod
+    def trim_cache(cls, folder: Path, limit: int, keep: Path | None = None) -> None:
+        """Oldest first until the cache fits. A file asked for in the last half hour stays, whatever the limit says."""
+        now, files = time.time(), []
+        for f in folder.iterdir():
+            if f.name.endswith(".part"):
+                if now - f.stat().st_mtime > 6 * 3600:      # an interrupted fetch
+                    f.unlink(missing_ok=True)
+                continue
+            files.append((f.stat().st_mtime, f.stat().st_size, f))
+        total = sum(size for _, size, _ in files)
+        for mtime, size, f in sorted(files):
+            if total <= limit:
+                break
+            if f != keep and now - mtime > cls.CACHE_SAFE:
+                f.unlink(missing_ok=True)
+                total -= size
+
+    # -- uploads that go from the browser straight to the bucket, in parts
+    def start_multipart(self, key: str, content_type: str) -> str:
+        return self.client.create_multipart_upload(Bucket=self.bucket, Key=self._k(key), ContentType=content_type or "application/octet-stream",
+                                                   ServerSideEncryption="AES256")["UploadId"]
+
+    def part_url(self, key: str, upload_id: str, number: int, seconds: int) -> str:
+        return self.client.generate_presigned_url("upload_part", Params={"Bucket": self.bucket, "Key": self._k(key), "UploadId": upload_id,
+                                                                         "PartNumber": number}, ExpiresIn=seconds)
+
+    def finish_multipart(self, key: str, upload_id: str, parts: list[tuple[int, str]]) -> None:
+        self.client.complete_multipart_upload(Bucket=self.bucket, Key=self._k(key), UploadId=upload_id, MultipartUpload={
+            "Parts": [{"PartNumber": n, "ETag": etag} for n, etag in sorted(parts)]})
+
+    def abort_multipart(self, key: str, upload_id: str) -> None:
+        self.client.abort_multipart_upload(Bucket=self.bucket, Key=self._k(key), UploadId=upload_id)
+
+    def size(self, key: str) -> int:
+        return self.client.head_object(Bucket=self.bucket, Key=self._k(key))["ContentLength"]
+
+    def adopt(self, src: str, dst: str) -> None:
+        """Move an object to its final name inside the bucket: a copy made by S3 itself, then the first name goes."""
+        self.client.copy({"Bucket": self.bucket, "Key": self._k(src)}, self.bucket, self._k(dst), ExtraArgs={"ServerSideEncryption": "AES256"})
+        self.client.delete_object(Bucket=self.bucket, Key=self._k(src))
 
     def local_path(self, key: str) -> Path | None:
         p = self.local.local_path(key)

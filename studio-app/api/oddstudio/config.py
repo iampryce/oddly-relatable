@@ -38,6 +38,9 @@ class Settings:
     s3_bucket: str = field(default_factory=lambda: _env("S3_BUCKET"))
     s3_region: str = field(default_factory=lambda: _env("AWS_REGION", _env("AWS_DEFAULT_REGION")))
     s3_prefix: str = field(default_factory=lambda: _env("S3_PREFIX", "oddly-relatable/"))
+    # S3 only: how much of the films the worker has fetched stays on its disk, so a render or analysis does not download the
+    # same film again. 0 turns it off.
+    source_cache_bytes: int = field(default_factory=lambda: int(_env("SOURCE_CACHE_MB", "6144")) * 1024 * 1024)
     presign_seconds: int = field(default_factory=lambda: int(_env("PRESIGN_SECONDS", "3600")))
     ffmpeg: str = field(default_factory=lambda: _env("FFMPEG", "ffmpeg"))
     ffprobe: str = field(default_factory=lambda: _env("FFPROBE", "ffprobe"))

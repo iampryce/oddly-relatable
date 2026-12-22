@@ -106,3 +106,44 @@ added are dropped, with anything written in them.
   - A future migration that removes or renames something must say so in its docstring. Rolling back past it then needs the pre-deploy backup, which `deploy.sh` always takes.
 - **Old releases:** keep the last 3 release folders and images. `docker image prune` only removes untagged images.
 
+
+## S3 storage and direct uploads
+
+With `STORAGE_BACKEND=s3` new files are kept in a bucket and played from it through short-lived links; files already on the
+server's disk keep working. Uploads then go **from the browser straight to the bucket**, in 16 MB parts, four at a time:
+the studio only hands out the links, then joins the parts, checks the file, makes the thumbnail and moves it to its final
+name inside the bucket (a copy made by S3 itself: the film is not uploaded twice). The worker keeps the films it has fetched
+on its disk (`SOURCE_CACHE_MB`, default 6144; `0` turns it off), so a render or an analysis does not download the same film
+again. If the browser cannot reach the bucket, the dashboard sends the file through the studio instead.
+
+**Setting it up**
+
+1. Create the bucket in **the same AWS region as the server** (fetches by the worker are then quick and free). Keep "Block all
+   public access" on: nothing is public, every link is signed. Set the region in the studio (`AWS_REGION`, or in Settings ->
+   Storage) to the bucket's: a link signed for another region is redirected by S3 and the browser refuses to follow it.
+2. Give the studio a key (or the server a role) that may only do this to that bucket:
+
+   ```json
+   {"Version": "2012-10-17", "Statement": [
+     {"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"],
+      "Resource": "arn:aws:s3:::BUCKET/oddly-relatable/*"},
+     {"Effect": "Allow", "Action": ["s3:ListBucket", "s3:ListBucketMultipartUploads"], "Resource": "arn:aws:s3:::BUCKET"}]}
+   ```
+3. Let the dashboard's address send files to the bucket (bucket -> Permissions -> CORS). `ETag` must be exposed: the browser
+   reads it from every part to prove it arrived.
+
+   ```json
+   [{"AllowedOrigins": ["https://YOUR-DASHBOARD-ADDRESS"], "AllowedMethods": ["PUT", "GET", "HEAD"],
+     "AllowedHeaders": ["*"], "ExposeHeaders": ["ETag"], "MaxAgeSeconds": 3000}]
+   ```
+4. Add a lifecycle rule (bucket -> Management): *abort incomplete multipart uploads after 1 day*. A browser that is closed
+   mid-upload leaves its parts behind, and S3 charges for them until they are aborted. (The studio aborts what it can; this
+   catches the rest.) Optionally expire objects under `oddly-relatable/rf/incoming/` after 1 day.
+5. Enter the bucket, region and key in Settings -> Storage and press the connection test, or set `STORAGE_BACKEND`, `S3_BUCKET`,
+   `S3_PREFIX`, `AWS_REGION` (and `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) in the server's `.env`. New uploads use the
+   bucket straight away; nothing existing is moved.
+
+**Limits.** The dashboard's content-security policy allows connections to `https://*.amazonaws.com` only; another S3-compatible
+service needs its address added to `connect-src` in `web/next.config.mjs`. Files larger than `MAX_UPLOAD_MB` (1024) are refused
+before anything is sent. The finished upload is fetched once by the studio to be checked (a few seconds for a film, inside the
+region); that is the "storing and checking" step the progress bar shows after the last byte.

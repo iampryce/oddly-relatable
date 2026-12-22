@@ -17,7 +17,9 @@ STILL_SECONDS = 15
 FORMATS = ("mov,mp4", "matroska", "webm", "ogg", "avi", "mp3", "wav", "flac", "aac")
 
 
-def store(db: Session, path: Path, *, kind: str, title: str, record: RightsRecord, metadata: dict) -> Asset:
+def store(db: Session, path: Path, *, kind: str, title: str, record: RightsRecord, metadata: dict, staged: str | None = None) -> Asset:
+    """`staged`: the file is already in the bucket under this key (it came straight from the browser), so it is moved to its
+    final name there instead of being uploaded again. Whatever happens, that first name is gone afterwards."""
     info = media.probe(path)
     if kind == "footage" and any(f in info["format"] for f in STILLS):      # a picture becomes a still clip
         with tempfile.TemporaryDirectory() as tmp:
@@ -25,7 +27,10 @@ def store(db: Session, path: Path, *, kind: str, title: str, record: RightsRecor
             media.ffmpeg("-loop", "1", "-framerate", "30", *media.SAFE, "-i", str(path), "-t", str(STILL_SECONDS), "-vf",
                          "scale=trunc(min(iw\\,1920)/2)*2:-2,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast",
                          "-crf", "18", str(clip))
-            return store(db, clip, kind=kind, title=title, record=record, metadata={**metadata, "still": True})
+            made = store(db, clip, kind=kind, title=title, record=record, metadata={**metadata, "still": True})
+            if staged:
+                storage().delete(staged)
+            return made
     if not any(f in info["format"] for f in FORMATS):
         raise StudioError(f"unsupported file type ({info['format'] or 'unknown'})")
     if kind == "footage" and not (info["has_video"] and info["duration"]):
@@ -35,6 +40,8 @@ def store(db: Session, path: Path, *, kind: str, title: str, record: RightsRecor
     digest = sha256_file(path)
     existing = db.query(Asset).filter_by(sha256=digest, kind=kind).first()
     if existing:                  # the same file again: keep one copy, add the newer rights decision
+        if staged:
+            storage().delete(staged)
         record.asset_id = existing.id
         db.add(record)
         db.commit()
@@ -45,7 +52,10 @@ def store(db: Session, path: Path, *, kind: str, title: str, record: RightsRecor
     asset = Asset(kind=kind, title=title[:500], storage_key=f"rf/media/{token}.{ext}", sha256=digest,
                   size_bytes=path.stat().st_size, duration=info["duration"], width=info["width"], height=info["height"],
                   has_audio=info["has_audio"], source_metadata=metadata, analysis={})
-    storage().put_file(asset.storage_key, path)
+    if staged:
+        storage().adopt(staged, asset.storage_key)
+    else:
+        storage().put_file(asset.storage_key, path)
     if kind == "footage":
         with tempfile.TemporaryDirectory() as tmp:
             thumb = media.frame(path, info["duration"] * 0.3, Path(tmp) / "t.jpg", 480)

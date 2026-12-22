@@ -1,6 +1,6 @@
 'use client';
 import {useEffect, useRef, useState} from 'react';
-import {upload} from '@/lib/api';
+import {DirectUnavailable, upload, uploadDirect} from '@/lib/api';
 import {sending} from '@/lib/format';
 import {useAction} from '@/lib/hooks';
 import {Problem, Progress} from './ui';
@@ -68,8 +68,18 @@ export default function Upload({candidate, projectId, prepare, noCommentary, vid
           began.current = Date.now();
           setSent(null);
           setStoring(false);
+          const progress = (n: number, total: number) => setSent({sent: n, total, at: Date.now() - began.current});
+          const terms = {title: f.title, kind: f.kind, basis: f.basis, creator: f.creator, source_url: f.source_url, license_name: f.license_name,
+            license_url: f.license_url, evidence: f.evidence, confirm, project_id: into || null, candidate_id: candidate?.id ?? null};
           try {
-            await upload(`/media/upload?${q}`, file!, (n, total) => setSent({sent: n, total, at: Date.now() - began.current}), () => setStoring(true));
+            // straight to the bucket when files are kept in one; otherwise (or when the browser cannot reach it) through the studio
+            let sentDirect = false;
+            try { sentDirect = (await uploadDirect(file!, terms, progress, () => setStoring(true))) !== null; } catch (e) {
+              if (!(e instanceof DirectUnavailable)) throw e;
+              setSent(null);
+              began.current = Date.now();
+            }
+            if (!sentDirect) await upload(`/media/upload?${q}`, file!, progress, () => setStoring(true));
           } finally {
             setSent(null);
             setStoring(false);
