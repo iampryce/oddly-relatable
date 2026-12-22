@@ -125,3 +125,42 @@ def download(url: str, dst: Path, max_bytes: int, progress=lambda done, total: N
     finally:
         if own:
             http.close()
+
+
+def public_picture(url: str, max_bytes: int = 5 << 20) -> bytes:
+    """A picture from any public https address the owner or Claude names (a logo to put in a branding kit). Addresses that point
+    inside the server's own network (loopback, private, link-local, metadata) are refused, on every redirect too, and the size is capped."""
+    import ipaddress
+    import socket
+
+    def check(u: str) -> None:
+        p = urlsplit(u)
+        if p.scheme != "https" or not p.hostname or p.port not in (None, 443) or p.username:
+            raise StudioError("use a plain https address of a picture")
+        try:
+            found = {ipaddress.ip_address(a[4][0]) for a in socket.getaddrinfo(p.hostname, 443, proto=socket.IPPROTO_TCP)}
+        except OSError:
+            raise StudioError("that address could not be found")
+        if not found or any(not ip.is_global for ip in found):
+            raise StudioError("that address is not a public website")
+    http = client(timeout=20)
+    try:
+        for _ in range(4):
+            check(url)
+            with http.stream("GET", url, follow_redirects=False) as r:
+                if r.status_code in (301, 302, 303, 307, 308):
+                    url = urljoin(url, r.headers.get("location", ""))
+                    continue
+                if r.status_code >= 400 or not r.headers.get("content-type", "").startswith("image/"):
+                    raise StudioError(f"that address did not give a picture (HTTP {r.status_code})")
+                data = bytearray()
+                for chunk in r.iter_bytes(1 << 16):
+                    data += chunk
+                    if len(data) > max_bytes:
+                        raise StudioError("the picture is larger than 5 MB")
+                return bytes(data)
+        raise StudioError("too many redirects")
+    except httpx.HTTPError as e:
+        raise StudioError(f"the picture did not load ({type(e).__name__})")
+    finally:
+        http.close()

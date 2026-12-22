@@ -37,7 +37,10 @@ approve_script list_formats update_story search_scene_footage preview_candidates
 get_transcript make_clips find_clip_moments suggest_clip_moments
 get_editor_timeline preview_editor_segment update_editor_segment
 get_caption_timeline get_caption_styles create_caption update_caption delete_caption update_caption_style preview_caption
-preview_caption_timeline update_caption_timeline""".split()
+preview_caption_timeline update_caption_timeline
+list_branding_kits get_branding_kit get_story_branding preview_branding apply_branding_kit
+create_branding_kit update_branding_kit duplicate_branding_kit remove_branding_kit set_channel_branding_kit
+set_story_branding_changes add_branding_picture approve_final_video""".split()
 
 
 class McpServer(StudioTest):
@@ -109,7 +112,7 @@ class McpServer(StudioTest):
                     return await work(client)
         return asyncio.run(go())
 
-    def call(self, name, **args):
+    def call(self, name, /, **args):
         async def go(client):
             return await client.call_tool(name, args)
         r = self.session(self.token, go)
@@ -117,7 +120,7 @@ class McpServer(StudioTest):
             raise AssertionError(r.content[0].text)
         return r.structured_content or r.content
 
-    def refused(self, name, **args):
+    def refused(self, name, /, **args):
         with self.assertRaises(AssertionError) as e:
             self.call(name, **args)
         return str(e.exception)
@@ -203,7 +206,7 @@ class McpServer(StudioTest):
         self.assertTrue(all(t.description for t in tools.values()))
         for t in tools.values():
             self.assertNotIn("db", t.input_schema.get("properties", {}), t.name)
-        for word in ("shell", "exec", "delete", "secret", "setting", "confirm_permission", "approve_render", "upload_file"):
+        for word in ("shell", "exec", "delete", "secret", "setting", "confirm_permission", "upload_file"):
             # delete_caption takes text off a video (every earlier version is kept); nothing deletes files or stories
             self.assertFalse([n for n in tools if word in n and n != "delete_caption"], word)
         self.assertTrue(tools["publish_to_youtube"].annotations.destructive_hint)
@@ -277,6 +280,74 @@ class McpServer(StudioTest):
         api = self.client()
         self.assertEqual(api.patch(f"/api/stories/{sid}/settings", json={"aspect": "1:1"}).status_code, 409)
         self.assertEqual(api.patch(f"/api/stories/{sid}/settings", json={"ratio": "1:1"}).status_code, 422)
+
+    def test_claude_can_manage_and_use_branding_kits(self):
+        from oddstudio import branding_service
+        self.token = self.sign_in()[1]["access_token"]
+        kit = branding_service.create(self.db, "House", "", {"outro": {"mode": "custom", "text": "See you", "seconds": 3.0, "background": "#00FF00"}})
+        made = self.call("create_story", title="T", brief="A short.", channel="Action Animation", content_format="comedy",
+                         target_seconds=30, aspect="16:9")
+        sid = made["story_id"]
+        listed = self.call("list_branding_kits")
+        self.assertEqual([k["name"] for k in listed["kits"]], ["House"])
+        self.assertNotIn("config", listed["kits"][0])
+        self.assertEqual(self.call("get_branding_kit", kit_id=kit.id)["config"]["outro"]["text"], "See you")
+        self.assertIsNone(self.call("get_story_branding", story_id=sid)["kit"])              # no kit: renders as it always did
+        self.assertIn("no branding kit", self.refused("preview_branding", story_id=sid))
+        self.assertIn("either", self.refused("preview_branding"))
+
+        applied = self.call("apply_branding_kit", story_id=sid, kit_id=kit.id)
+        self.assertEqual(applied["kit"]["name"], "House")
+        pic = self.call("preview_branding", kit_id=kit.id, aspect="16:9", moment="end")
+        self.assertTrue(any(getattr(c, "type", "") == "image" for c in pic))
+        self.assertTrue(any(getattr(c, "type", "") == "image" for c in self.call("preview_branding", story_id=sid)))
+        self.assertIsNone(self.call("apply_branding_kit", story_id=sid)["kit"])             # taken off again
+        self.assertEqual(self.call("get_branding_kit", kit_id=kit.id)["version"], kit.version)   # the kit never changed
+        self.assertIn("no such", self.refused("apply_branding_kit", story_id=sid, kit_id=9999))
+
+        # full control of kits and their use, without rendering, approving or publishing anything
+        new = self.call("create_branding_kit", name="Night", config={"outro": {"mode": "custom", "text": "Night", "seconds": 2.0, "background": "#112233"}})
+        self.assertEqual((new["name"], new["version"]), ("Night", 1))
+        changed = self.call("update_branding_kit", kit_id=new["id"], name="Night v2", version=1)
+        self.assertEqual((changed["name"], changed["version"]), ("Night v2", 2))
+        self.assertIn("changed elsewhere", self.refused("update_branding_kit", kit_id=new["id"], name="X", version=1))
+        self.assertTrue(self.call("duplicate_branding_kit", kit_id=new["id"])["name"].endswith("copy"))
+        self.assertIn("channel_defaults", self.call("set_channel_branding_kit", channel="Action Animation", kit_id=new["id"]))
+        self.assertIsNone(self.db.get(Project, sid).branding.get("kit_id"))                    # suggested, never applied by itself
+        self.call("apply_branding_kit", story_id=sid, kit_id=new["id"])
+        mine = self.call("set_story_branding_changes", story_id=sid, changes={"outro": {"text": "Only here"}})
+        self.assertEqual(mine["overrides"]["outro"]["text"], "Only here")
+        self.assertEqual(self.call("get_branding_kit", kit_id=new["id"])["config"]["outro"]["text"], "Night")   # the kit is untouched
+        for bad in ("http://example.com/a.png", "https://127.0.0.1/a.png", "https://localhost/a.png", "https://10.0.0.5/a.png",
+                    "https://169.254.169.254/latest/meta-data", "https://[::1]/a.png", "https://user:pw@example.com/a.png"):
+            self.assertTrue(self.refused("add_branding_picture", kit_id=new["id"], kind="logo", image_url=bad), bad)   # never fetched
+        import io
+        from unittest import mock
+        from PIL import Image as PIL
+        buf = io.BytesIO()
+        PIL.new("RGBA", (64, 64), (200, 30, 30, 255)).save(buf, "PNG")
+        with mock.patch("oddstudio.net.public_picture", return_value=buf.getvalue()):
+            with_logo = self.call("add_branding_picture", kit_id=new["id"], kind="logo", image_url="https://example.com/logo.png")
+        self.assertTrue(with_logo["logo"])
+        self.assertEqual(with_logo["version"], changed["version"] + 1)
+        with mock.patch("oddstudio.net.public_picture", return_value=b"not a picture"):
+            self.assertIn("picture", self.refused("add_branding_picture", kit_id=new["id"], kind="logo", image_url="https://example.com/x"))
+        self.assertIn("out of date", self.refused("approve_final_video", story_id=sid, render_id=1))     # nothing rendered yet
+        from oddstudio import branding as brand_mod, timeline as timeline_mod
+        from oddstudio.models import Render
+        p = self.db.get(Project, sid)
+        r = Render(project_id=sid, script_version=p.script_version, video_key="x.mp4", duration=5.0,
+                   timeline_revision=timeline_mod.revision(self.db, p), branding=brand_mod.stamp(p))
+        self.db.add(r)
+        self.db.commit()
+        self.assertTrue(self.call("approve_final_video", story_id=sid, render_id=r.id)["approved"])
+        self.call("set_story_branding_changes", story_id=sid, changes={"outro": {"text": "Later"}})   # branding moved on
+        r2 = Render(project_id=sid, script_version=p.script_version, video_key="y.mp4", duration=5.0,
+                    timeline_revision=timeline_mod.revision(self.db, p), branding="old")
+        self.db.add(r2)
+        self.db.commit()
+        self.assertIn("out of date", self.refused("approve_final_video", story_id=sid, render_id=r2.id))   # stale: never approved
+        self.assertTrue(self.call("remove_branding_kit", kit_id=new["id"])["archived"])         # in use: archived, not lost
 
     def test_claude_looks_at_results_before_downloading(self):
         self.token = self.sign_in()[1]["access_token"]

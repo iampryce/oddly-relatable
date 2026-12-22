@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from . import captioning, clipper, clips, discovery, editor, formats, oauth, playback, options, providers, rights, timeline, voice, workflow, youtube
+from . import branding, branding_service, captioning, clipper, clips, discovery, editor, formats, oauth, playback, options, providers, rights, timeline, voice, workflow, youtube
 from .agents import analyst, publisher, research, writer
 from .config import get_settings
 from .db import session_scope
@@ -1012,6 +1012,14 @@ def register(server: MCPServer) -> None:
         """Render the final MP4 in the project's aspect ratio. Returns a job_id at once; check get_render_status."""
         return job_view(workflow.request_render(db, _story(db, story_id)))
 
+    @tool(WRITE)
+    def approve_final_video(db, story_id: int, render_id: int):
+        """Approve the finished video of a story, so it can be published. Only the story's newest render, and only while it still
+        matches the current script, timeline and branding (otherwise render again first). Look at it with get_render_result
+        first. The approval is recorded in the story's history under this connection's name. It publishes nothing."""
+        r = workflow.approve_render(db, _story(db, story_id), _who(), render_id)
+        return {"story_id": story_id, "render_id": r.id, "approved": r.approved}
+
     @tool(READ)
     def get_render_status(db, job_id: int):
         """Progress of a render."""
@@ -1091,6 +1099,99 @@ def register(server: MCPServer) -> None:
         return {"story_id": story_id, "publications": [
             {"publication_id": x.id, "status": x.status, "privacy": x.privacy, "publish_at": x.publish_at,
              "url": f"https://youtu.be/{x.video_id}" if x.video_id else "", "error": x.error} for x in rows]}
+
+    # -- branding kits (the owner creates and edits kits in the dashboard; these tools read them and put one on a story)
+
+    @tool(READ)
+    def list_branding_kits(db, include_archived: bool = False):
+        """The branding kits (logo, colours, fonts, captions, intro and end card, per video shape), the kit suggested for each
+        channel, and how many stories use each. Kits are made and edited in the dashboard under Branding kits."""
+        return {"kits": [{k: v for k, v in x.items() if k != "config"} for x in branding_service.listing(db, include_archived)],
+                "channel_defaults": branding_service.defaults(db)}
+
+    @tool(READ)
+    def get_branding_kit(db, kit_id: int):
+        """One kit in full: identity, video typography, video elements and the settings for 9:16, 16:9 and 1:1."""
+        return branding_service.view(branding_service.kit(db, kit_id), db)
+
+    @tool(READ)
+    def get_story_branding(db, story_id: int):
+        """The branding of a story: which kit it uses (and whether that kit has changed since), the story's own changes, and
+        what will be drawn for the story's video shape. A story without a kit renders as it always did."""
+        return branding_service.story_view(db, _story(db, story_id))
+
+    @tool(READ, images=True)
+    def preview_branding(db, kit_id: int | None = None, story_id: int | None = None,
+                         aspect: Literal["9:16", "16:9", "1:1"] | None = None,
+                         moment: Literal["video", "intro", "end"] = "video"):
+        """A picture of the branding, drawn by the same engine as the rendered video on a stand-in picture. Give kit_id to see a
+        kit, or story_id to see what that story will get (its kit plus its own changes). Look at it before telling the owner
+        it is right. It renders nothing."""
+        if (kit_id is None) == (story_id is None):
+            raise StudioError("give either kit_id or story_id")
+        if story_id is not None:
+            p = _story(db, story_id)
+            if not (p.branding or {}).get("snapshot"):
+                raise StudioError("this story has no branding kit yet")
+            config, shape = branding.raw(p), aspect or p.aspect
+        else:
+            config, shape = branding_service.kit(db, kit_id).config, aspect or "9:16"
+        return [f"Branding preview, {shape}, {moment}. A stand-in picture is used, not the story's footage.",
+                Image(data=branding_service.preview(config, shape, moment), format="png")]
+
+    @tool(WRITE)
+    def apply_branding_kit(db, story_id: int, kit_id: int | None = None):
+        """Give a story a branding kit (a fresh copy of it; the kit itself is never changed and the story's earlier changes to
+        it are cleared). Leave kit_id empty to take the kit off. Any earlier render becomes out of date: it renders nothing
+        and approves nothing."""
+        return branding_service.apply(db, _story(db, story_id), kit_id, _who())
+
+    @tool(WRITE)
+    def create_branding_kit(db, name: Annotated[str, Field(min_length=1, max_length=80)], description: str = "",
+                            config: dict[str, Any] | None = None):
+        """Make a new branding kit. Read get_branding_kit on an existing kit (or the defaults in list_branding_kits) for the shape
+        of config: identity, typography, elements and per-shape settings for 9:16, 16:9 and 1:1. Anything left out gets the
+        studio's default; a setting the studio does not know is refused with the reason. Add logo and watermark pictures with
+        add_branding_picture."""
+        return branding_service.view(branding_service.create(db, name, description, config or {}), db)
+
+    @tool(WRITE)
+    def update_branding_kit(db, kit_id: int, name: str | None = None, description: str | None = None,
+                            config: dict[str, Any] | None = None, version: int | None = None):
+        """Change a kit. config replaces the whole config, so start from get_branding_kit. Pass the version you read so a change
+        made elsewhere is not overwritten. Stories already using the kit keep their own copy until the kit is applied again."""
+        return branding_service.view(branding_service.update(db, branding_service.kit(db, kit_id), name, description, config, version), db)
+
+    @tool(ONLINE)
+    def add_branding_picture(db, kit_id: int, kind: Literal["logo", "watermark"], image_url: str):
+        """Put a logo or watermark picture in a kit, from a public https address (PNG, JPEG or WebP, up to 5 MB). Addresses inside
+        the studio's own network are refused. Look at the result with preview_branding."""
+        k = branding_service.kit(db, kit_id)
+        stored = branding.store_image(net.public_picture(image_url))
+        config = {**k.config, "identity": {**(k.config.get("identity") or {}), "logo" if kind == "logo" else "watermark_image": stored}}
+        return branding_service.view(branding_service.update(db, k, None, None, config, k.version), db)
+
+    @tool(WRITE)
+    def duplicate_branding_kit(db, kit_id: int):
+        """A copy of a kit, with its pictures, to change without touching the original."""
+        return branding_service.view(branding_service.duplicate(db, branding_service.kit(db, kit_id)), db)
+
+    @tool(OVERWRITE)
+    def remove_branding_kit(db, kit_id: int):
+        """Remove a kit. If stories use it, it is archived instead, and they keep their branding."""
+        return branding_service.delete(db, branding_service.kit(db, kit_id))
+
+    @tool(WRITE)
+    def set_channel_branding_kit(db, channel: str, kit_id: int | None = None):
+        """The kit suggested for new stories of a channel (empty kit_id removes it). It is only suggested: it is never applied
+        to a story by itself."""
+        return {"channel_defaults": branding_service.set_default(db, channel, kit_id)}
+
+    @tool(WRITE)
+    def set_story_branding_changes(db, story_id: int, changes: dict[str, Any]):
+        """Settings for this story only, on top of its kit (same shape as a kit's config, only the parts that differ). An empty
+        object clears them. The kit is never changed."""
+        return branding_service.set_overrides(db, _story(db, story_id), changes, _who())
 
     # -- jobs and history
 

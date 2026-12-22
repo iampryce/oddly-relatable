@@ -93,3 +93,19 @@ Migration `0043`: tables `branding_kits`, `channel_kits`; columns `story_project
 * The intro is an overlay on the first seconds, not a separate card before the video.
 * Kit text sizes and heights are clamped to what the renderer supports (size 36 to 140 for headline, subtitles and clip text).
 * Applying a kit does not edit timelines, scripts, subtitles or audio.
+
+## Through the Claude connector
+
+The connector has tools for everything the dashboard does with kits:
+
+| Tool | What it does |
+|---|---|
+| `list_branding_kits`, `get_branding_kit`, `get_story_branding` | Read kits, channel suggestions and a story's branding |
+| `preview_branding` | A picture drawn by the real video engine (a kit, or a story's kit plus its own changes) |
+| `create_branding_kit`, `update_branding_kit`, `duplicate_branding_kit`, `remove_branding_kit` | Make and change kits. An edit made on an older version is refused; a kit used by stories is archived, not deleted |
+| `add_branding_picture` | Logo or watermark from a public https address (PNG/JPEG/WebP, up to 5 MB). Loopback, private, link-local and metadata addresses are refused, on redirects too |
+| `set_channel_branding_kit` | The kit suggested for new stories of a channel (never applied by itself) |
+| `apply_branding_kit`, `set_story_branding_changes` | Put a kit on a story (a fresh copy), or change it for that story only |
+| `approve_final_video` | Approves the story's newest render, only while it still matches the script, timeline and branding. Recorded in the story's history |
+
+Publishing still needs `publish_to_youtube` with its own confirmation.
