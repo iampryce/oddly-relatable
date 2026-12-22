@@ -241,7 +241,7 @@ def storage_config() -> dict:
         with new_session() as db:
             row = db.get(Setting, "storage")
             saved = dict(row.value) if row else {}
-        cfg.update({k: v for k, v in saved.items() if v})
+        cfg.update({k: v for k, v in saved.items() if v or isinstance(v, bool)})
     except Exception:  # database not ready: environment only
         pass
     if cfg["prefix"] and not cfg["prefix"].endswith("/"):

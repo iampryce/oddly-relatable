@@ -150,6 +150,14 @@ again. If the browser cannot reach the bucket, the dashboard sends the file thro
    in the bucket has been checked by size. It can be stopped and run again, and a failed file is never deleted. Run it when no
    render is running. Files are served from the disk while a copy still exists there, so nothing breaks while it runs.
 
+### Settings -> Storage (no server file editing)
+
+Instead of steps 5 and 6, open **Settings -> Storage** in the dashboard. Paste the endpoint (the address from the provider's panel; if it
+ends with the bucket name, the bucket is picked out of it), the bucket, and the access key and secret key. The keys are saved encrypted
+and never shown again. **Test connection** runs the same checks as `storage_check` with the keys you typed. **Use this bucket for new
+files** only unlocks after a passing test, and only changes where *new* files go: nothing is moved or deleted (step 7 does that).
+Going back to the server's disk is one click. No restart is needed.
+
 ### S3-compatible services other than AWS (Contabo and similar)
 
 Set `S3_ENDPOINT_URL` to the service's address (Contabo: `https://eu2.contabostorage.com`, `https://usc1.contabostorage.com` or

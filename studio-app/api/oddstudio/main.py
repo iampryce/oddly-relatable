@@ -11,7 +11,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
-from . import routes, routes_branding, routes_clipper, routes_speech
+from . import routes, routes_branding, routes_clipper, routes_speech, routes_storage
 from .auth import COOKIE, check_rate, current_user, make_token, record_failure, verify_password
 from .config import get_settings
 from .errors import StudioError
@@ -92,3 +92,4 @@ app.include_router(routes.router, prefix="/api", dependencies=[Depends(current_u
 app.include_router(routes_clipper.router, prefix="/api", dependencies=[Depends(current_user)])
 app.include_router(routes_speech.router, prefix="/api", dependencies=[Depends(current_user)])
 app.include_router(routes_branding.router, prefix="/api", dependencies=[Depends(current_user)])
+app.include_router(routes_storage.router, prefix="/api", dependencies=[Depends(current_user)])
