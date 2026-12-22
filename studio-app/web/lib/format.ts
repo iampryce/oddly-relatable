@@ -82,3 +82,13 @@ export function when(iso?: string | null): string {
   const d = new Date(/[zZ]|[+-]\d\d:\d\d$/.test(iso) ? iso : `${iso}Z`);
   return d.toLocaleString(undefined, {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'});
 }
+
+/** How an upload is going, in plain words: "412 of 1,024 MB (40%) · 9 MB/s · about 1 min left". */
+export function sending(sent: number, total: number, ms: number): {percent: number; text: string} {
+  const mb = (n: number) => (n / 1048576).toLocaleString('en', {maximumFractionDigits: n < 10485760 ? 1 : 0});
+  const percent = total > 0 ? Math.min(100, Math.floor((sent / total) * 100)) : 0;
+  const rate = ms > 1500 && sent > 0 ? sent / (ms / 1000) : 0;       // bytes a second, once there is enough to go on
+  const left = rate ? Math.ceil((total - sent) / rate) : 0;
+  const wait = !rate || sent >= total ? '' : left < 60 ? ` · ${left < 10 ? 'a few seconds' : `about ${left} s`} left` : ` · about ${Math.ceil(left / 60)} min left`;
+  return {percent, text: `${mb(sent)} of ${mb(total)} MB (${percent}%)${rate ? ` · ${mb(rate)} MB/s` : ''}${wait}`};
+}

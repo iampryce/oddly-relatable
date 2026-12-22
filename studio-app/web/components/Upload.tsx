@@ -1,8 +1,9 @@
 'use client';
-import {useState} from 'react';
-import {api} from '@/lib/api';
+import {useEffect, useRef, useState} from 'react';
+import {upload} from '@/lib/api';
+import {sending} from '@/lib/format';
 import {useAction} from '@/lib/hooks';
-import {Problem} from './ui';
+import {Problem, Progress} from './ui';
 
 /** Import a file together with the reason it may be used. */
 export default function Upload({candidate, projectId, prepare, noCommentary, video, onDone}: {candidate?: any; projectId?: number;
@@ -14,7 +15,18 @@ export default function Upload({candidate, projectId, prepare, noCommentary, vid
   const [f, setF] = useState({title: candidate?.title || '', kind: 'footage', basis: candidate ? 'permission' : video ? 'unrecorded' : 'own', creator: candidate?.creator || '',
     source_url: candidate?.source_url || '', license_name: '', license_url: '', evidence: ''});
   const [confirm, setConfirm] = useState(false);
+  // how much of the file has gone, and whether the server has it all and is now storing it
+  const [sent, setSent] = useState<{sent: number; total: number; at: number} | null>(null);
+  const [storing, setStoring] = useState(false);
+  const began = useRef(0);
   const action = useAction(onDone);
+  const uploading = action.busy === 'up';
+  useEffect(() => {      // leaving now would throw the upload away
+    if (!uploading) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [uploading]);
   const set = (k: string) => (e: any) => setF({...f, [k]: e.target.value});
   const field = (k: keyof typeof f, label: string) => <label className="block"><span className="label">{label}</span><input className="input" value={f[k]} onChange={set(k)} /></label>;
   const pick = (x: File | null | undefined) => {
@@ -43,17 +55,30 @@ export default function Upload({candidate, projectId, prepare, noCommentary, vid
       {f.basis === 'permission' && <label className="block"><span className="label">Who agreed, how and when</span><textarea className="input" rows={3} value={f.evidence} onChange={set('evidence')} /></label>}
       {!video && <label className="flex gap-2 text-xs"><input type="checkbox" checked={confirm} onChange={e => setConfirm(e.target.checked)} />{f.basis === 'commentary' ? 'I may make a copy of this film, and I accept that the video may be claimed or blocked.' : 'I have the right to use this file in an edited, published video.'}</label>}
       <Problem error={action.error} />
+      {uploading && file && <div className="space-y-1" role="status" aria-live="polite">
+        <Progress value={storing ? 100 : sending(sent?.sent ?? 0, sent?.total ?? file.size, 0).percent} />
+        <p className="text-sm">{storing ? 'Uploaded. The studio is storing and checking the file: this can take a minute for a long video. Keep this page open.'
+          : sent ? `Uploading ${sending(sent.sent, sent.total, sent.at).text}. Keep this page open.` : 'Starting the upload…'}</p>
+      </div>}
       {missing && <p className="text-xs">To import, {missing}.</p>}
       <div className="flex gap-2">
         <button className="btn btn-primary" disabled={!file || (!video && !confirm) || !!action.busy} onClick={() => action.run('up', async () => {
           const into = prepare ? await prepare() : projectId;
           const q = new URLSearchParams({...f, confirm: String(confirm), ...(into ? {project_id: String(into)} : {}), ...(candidate ? {candidate_id: String(candidate.id)} : {})});
-          await api(`/media/upload?${q}`, {method: 'PUT', raw: file!});
+          began.current = Date.now();
+          setSent(null);
+          setStoring(false);
+          try {
+            await upload(`/media/upload?${q}`, file!, (n, total) => setSent({sent: n, total, at: Date.now() - began.current}), () => setStoring(true));
+          } finally {
+            setSent(null);
+            setStoring(false);
+          }
           setOpen(!!video);
           setFile(null);
           setConfirm(false);
           setF(now => ({...now, title: candidate?.title || ''}));
-        })}>{action.busy ? 'Uploading…' : 'Import'}</button>
+        })}>{uploading ? (storing ? 'Storing…' : sent ? `Uploading ${sending(sent.sent, sent.total, 0).percent}%` : 'Uploading…') : 'Import'}</button>
         {!video && <button className="btn" onClick={() => setOpen(false)}>Cancel</button>}
       </div>
     </div>
