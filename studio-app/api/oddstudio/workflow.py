@@ -404,6 +404,8 @@ def request_render(db: Session, p: Project):
     if p.script.get("scenes") and (not p.script_approved or (timeline.needs_voice(p, timeline.current(db, p)) and not voiced)):
         raise StudioError("approve the script and generate its voiceover first")
     problems = timeline.layout(p, timeline.current(db, p))["problems"]      # a video of picked moments needs no script
+    if (p.edit or {}).get("captions") is not False:
+        problems += timeline.subtitle_problems(timeline.current(db, p))
     if problems:
         raise StudioError(" ".join(problems))
     job = enqueue(db, "render", project_id=p.id)

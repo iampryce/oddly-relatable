@@ -44,6 +44,14 @@ class Settings:
     piper_bin: str = field(default_factory=lambda: _env("PIPER_BIN", "piper"))
     piper_voices_dir: str = field(default_factory=lambda: _env("PIPER_VOICES_DIR"))
     whisper_cache: str = field(default_factory=lambda: _env("WHISPER_CACHE"))
+    # speech engine for clip subtitles (see docs/SPEECH.md): the provider, its model, and where it runs
+    speech_provider: str = field(default_factory=lambda: _env("SPEECH_PROVIDER", "faster-whisper"))
+    speech_model: str = field(default_factory=lambda: _env("SPEECH_MODEL", "base"))
+    speech_device: str = field(default_factory=lambda: _env("SPEECH_DEVICE", "cpu"))          # cpu | cuda
+    speech_compute: str = field(default_factory=lambda: _env("SPEECH_COMPUTE_TYPE", ""))      # "" = int8 on cpu, float16 on cuda
+    speech_vad: bool = field(default_factory=lambda: _env("SPEECH_VAD", "true").lower() != "false")
+    speech_timeout: int = field(default_factory=lambda: int(_env("SPEECH_TIMEOUT_SECONDS", "1800")))
+    speech_retries: int = field(default_factory=lambda: int(_env("SPEECH_RETRIES", "2")))
     max_upload_bytes: int = field(default_factory=lambda: int(_env("MAX_UPLOAD_MB", "1024")) * 1024 * 1024)
     public_url: str = field(default_factory=lambda: _env("PUBLIC_URL"))
     mcp_public_url: str = field(default_factory=lambda: _env("MCP_PUBLIC_URL", "http://localhost:8001").rstrip("/"))

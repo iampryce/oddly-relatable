@@ -65,8 +65,9 @@ cannot see or hear the video.
 | Jobs | `moments` (analysis), `transcribe`, `frame` (no render after a review), the usual `render` |
 | Stored data | media storage: `rf/speech/`, `rf/clipper/<asset>/` (signals, suggestions) |
 | Caption templates | settings section `clip_captions` |
+| Checked subtitles for one clip (hear its own sound, review, approve) | `speech/`, `routes_speech.py`: see [SPEECH.md](SPEECH.md) |
 
-No database migration. A video in the library is a project marked `research.clipper`; a saved search result is a
+One table (`clip_transcripts`, migration 0042) holds the checked subtitles. A video in the library is a project marked `research.clipper`; a saved search result is a
 footage candidate with no project.
 
 ## Limits to know
