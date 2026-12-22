@@ -5,6 +5,7 @@ import {useAction, useData} from '@/lib/hooks';
 import {when} from '@/lib/format';
 import {Badge, Header, Problem} from '@/components/ui';
 import Brand from '@/components/Brand';
+import StorageSettings from '@/components/StorageSettings';
 
 const KEYS = [['elevenlabs_api_key', 'ElevenLabs', 'Premium voices. Paid.'],
   ['pexels_api_key', 'Pexels', 'Stock footage. Pexels has paused new keys.'], ['pixabay_api_key', 'Pixabay', 'Stock footage. Free key.'],
@@ -55,6 +56,7 @@ export default function Settings() {
         <button className="btn btn-primary" disabled={!Object.values(keys).some(Boolean)} onClick={() => action.run('k', async () => { await api('/secrets', {method: 'PUT', body: Object.fromEntries(Object.entries(keys).filter(([, v]) => v))}); setKeys({}); })}>Save keys</button>
         <p className="text-xs text-muted">A saved key shows it is present, not that it works. Wikimedia Commons and Internet Archive need none.</p>
       </div>
+      <StorageSettings />
       <div className="grid gap-4 md:grid-cols-2">
         <Section name="brand" values={o.brand} onSaved={reload} fields={[['name', 'Brand name'], ['tone', 'Narration voice'], ['intro_text', 'Default intro title'], ['outro_text', 'Outro text'], ['show_credits', 'Show credit on the video']]} />
         <Section name="spending" values={o.spending} onSaved={reload} fields={[['monthly_limit_usd', 'Monthly limit for paid services (USD)']]} />
