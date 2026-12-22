@@ -14,7 +14,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from . import captions, clips, compose, media, render, timeline, workflow
+from . import captions, clips, compose, emoji, media, render, timeline, workflow
 from .agents import writer
 from .errors import StudioError
 from .models import Project
@@ -515,6 +515,7 @@ def measure(page: tuple[int, int], row: str, text: str, work: Path) -> tuple[int
     white[3] = white[4] = white[5] = "&H00FFFFFF&"
     white[6] = "&H00FFFFFF"
     doc = captions.header(*page, extra=[",".join(white).replace("{}", "Probe", 1)]) + captions.event(0, 10, "Probe", captions.clean(text))
+    doc = emoji.prepare(doc, "ink")        # an emoji takes room in the line, so it counts in the box
     (work / "probe.ass").write_text(doc, encoding="utf-8")
     log = media.ffmpeg("-f", "lavfi", "-i", f"color=c=black:s={page[0]}x{page[1]}:d=0.04:r=25", "-vf", "ass=probe.ass,bbox",
                        "-frames:v", "1", "-f", "null", "-", cwd=work).stderr
@@ -687,13 +688,15 @@ def frames(story: Story, times: list[float]) -> list[tuple[float, bytes]]:
     out, files = [], {}
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        (work / "text.ass").write_text(track(story), encoding="utf-8")
+        text, emoji_on = emoji.layer(track(story), work)
+        (work / "text.ass").write_text(text, encoding="utf-8")
         for t in times:
             picture_at(story, t, work, files)
             height = round(story.page[1] * PREVIEW_WIDTH / story.page[0] / 2) * 2
-            media.ffmpeg("-loop", "1", "-i", "base.png", "-vf",
-                         f"setpts=PTS+{t:.3f}/TB,ass=text.ass,scale={PREVIEW_WIDTH}:{height}", "-frames:v", "1", "-q:v", "3",
-                         "shot.jpg", cwd=work)
+            pictures, over = emoji.overlay_graph(emoji_on, 1, "t", "u", offset=t)
+            media.ffmpeg("-loop", "1", "-i", "base.png", *pictures, "-filter_complex",
+                         f"[0:v]setpts=PTS+{t:.3f}/TB,ass=text.ass[t];{over};[u]scale={PREVIEW_WIDTH}:{height}[o]", "-map", "[o]",
+                         "-frames:v", "1", "-q:v", "3", "shot.jpg", cwd=work)
             out.append((t, (work / "shot.jpg").read_bytes()))
     return out
 

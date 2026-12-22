@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import captions, media
+from . import captions, emoji, media
 
 W, H, FPS = 1080, 1920, 30
 OUTRO = 2.0
@@ -194,6 +194,7 @@ def assemble(scenes: list[Scene], work: Path, *, lines: list[Line] = (), fit: st
     text = text_track(scenes, lines=lines, page=page, band=band, total=total, looks=looks, show_captions=show_captions,
                       caption_words=caption_words, intro_text=intro_text, outro_text=outro_text, credit_text=credit_text,
                       hook=hook, headline=headline)
+    text, emoji_on = emoji.layer(text, work)       # libass cannot draw colour emoji: they are laid over the video instead
     (work / "text.ass").write_text(text, encoding="utf-8")
 
     progress(75, "Mixing audio and burning captions")
@@ -217,7 +218,8 @@ def assemble(scenes: list[Scene], work: Path, *, lines: list[Line] = (), fit: st
     volume = looks.get("volume", 1.0)
     if volume != 1.0:       # after the loudness levelling, which would otherwise undo it
         audio = audio.removesuffix("[a]") + f",volume={volume:.2f},alimiter=limit=0.95[a]"
-    media.ffmpeg(*args, "-filter_complex", f"[0:v]{f'pad={canvas[0]}:{canvas[1]}:0:{(canvas[1] - size[1]) // 2}:black,' if canvas else ''}ass=text.ass[v];{audio}", "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}",
+    pictures, over = emoji.overlay_graph(emoji_on, args.count("-i"), "t", "v")
+    media.ffmpeg(*args, *pictures, "-filter_complex", f"[0:v]{f'pad={canvas[0]}:{canvas[1]}:0:{(canvas[1] - size[1]) // 2}:black,' if canvas else ''}ass=text.ass[t];{over};{audio}", "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}",
                  "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "192k",
                  "-movflags", "+faststart", "final.mp4", cwd=work)
     return work / "final.mp4", total
@@ -226,6 +228,9 @@ def assemble(scenes: list[Scene], work: Path, *, lines: list[Line] = (), fit: st
 def thumbnail(video: Path, at: float, title: str, work: Path, size: tuple[int, int] = (W, H)) -> Path:
     media.frame(video, at, work / "frame.jpg", size[0])
     text = captions.header(*size) + captions.event(0, 10, "Title", captions.clean(title).upper())
+    text, emoji_on = emoji.layer(text, work)
     (work / "thumb.ass").write_text(text, encoding="utf-8")
-    media.ffmpeg("-i", "frame.jpg", "-vf", "ass=thumb.ass", "-frames:v", "1", "-q:v", "3", "thumb.jpg", cwd=work)
+    pictures, over = emoji.overlay_graph(emoji_on, 1, "t", "v")
+    media.ffmpeg("-i", "frame.jpg", *pictures, "-filter_complex", f"[0:v]ass=thumb.ass[t];{over}", "-map", "[v]", "-frames:v", "1",
+                 "-q:v", "3", "thumb.jpg", cwd=work)
     return work / "thumb.jpg"
