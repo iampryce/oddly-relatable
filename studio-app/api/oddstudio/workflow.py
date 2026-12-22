@@ -48,7 +48,8 @@ def refresh_status(db: Session, p: Project) -> str:
         status = "awaiting_visuals"
     elif p.script.get("scenes"):
         voiced = (p.voiceover or {}).get("script_version") == p.script_version
-        status = "awaiting_script_approval" if not p.script_approved else "rendering" if voiced else "voiceover_generation"
+        needs_voice = timeline.needs_voice(p, timeline.current(db, p))
+        status = "awaiting_script_approval" if not p.script_approved else "rendering" if not needs_voice or voiced else "voiceover_generation"
     elif db.query(ProjectAsset).filter_by(project_id=p.id).count():
         status = "script_generation"
     else:
@@ -266,8 +267,6 @@ def approve_script(db: Session, p: Project, user: str, version: int) -> None:
         raise StudioError("the script changed; review the latest version")
     if any(not s.get("asset_id") for s in p.script["scenes"]):
         raise StudioError("add a picture or video to every scene first, so you approve what will be rendered")
-    if not any(s["narration"] for s in p.script["scenes"]):
-        raise StudioError("the script has no narration yet")
     p.script_approved = True
     for r in db.query(ScriptRevision).filter_by(project_id=p.id, version=version):
         r.approved_by = user
