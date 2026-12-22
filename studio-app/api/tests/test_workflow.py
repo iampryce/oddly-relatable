@@ -112,7 +112,7 @@ class Workflow(StudioTest):
         jobs = self.run_jobs()
         self.assertEqual([j.status for j in jobs], ["done"], [j.error for j in jobs])
         project = self.db.get(Project, pid)
-        self.assertFalse(project.voiceover.get("script_version") == version)
+        self.assertFalse((project.voiceover or {}).get("script_version") == version)
         self.assertEqual(project.status, "awaiting_final_approval")
 
     def test_a_voiceover_that_fails_midway_keeps_what_was_already_made(self):
