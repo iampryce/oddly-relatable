@@ -2,7 +2,7 @@
 #   docker build -f studio-app/api/Dockerfile -t oddstudio-api .
 FROM python:3.13-slim-trixie
 
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core ca-certificates curl \
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fonts-noto-color-emoji ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --uid 10001 studio
 WORKDIR /app/studio-app/api

@@ -1,10 +1,11 @@
 """The connector's caption tools: the same timeline the dashboard edits, drawn by the renderer's own code."""
 import json
 import subprocess
+import unittest
 
 import httpx
 
-from oddstudio import captioning, clips, workflow
+from oddstudio import captioning, clips, emoji, timeline, workflow
 from oddstudio.models import Asset, Job, Publication, Render, Timeline
 from oddstudio.storage import storage
 
@@ -226,6 +227,23 @@ class Captions(McpServer):
                                   "-lavfi", "psnr", "-f", "null", "-"], capture_output=True, text=True, check=True).stderr
             score = log.rsplit("average:", 1)[1].split()[0]
             self.assertGreater(float("100" if score == "inf" else score), 30, f"preview differs from the video at {at}")
+
+    @unittest.skipUnless(emoji.font_path(), "the emoji font is not installed")
+    def test_an_emoji_in_the_headline_is_in_the_preview_and_in_the_video(self):
+        self.save({"action": "create", "type": "headline", "text": "Balls of steel \U0001F480"})
+        story = workflow.project(self.db, self.pid)
+        o = emoji.layer(captioning.track(captioning.Story(self.db, story, timeline.current(self.db, story))), self.tmp)[1][0]
+        box = (o.x // 2, o.y // 2, o.width // 2, o.height // 2)         # previews and the test frames are half size
+        _, shots = captioning.preview(self.db, story, [], [0])
+        (self.tmp / "p.jpg").write_bytes(shots[0][1])
+        self.assertTrue(self.bright(self.tmp / "p.jpg", f"{box[2]}:{box[3]}:{box[0]}:{box[1]}"), "no emoji in the preview")
+        self.db.refresh(story)
+        workflow.request_render(self.db, story)
+        self.run_jobs()
+        final = storage().local_path(self.db.query(Render).one().video_key)
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", "1", "-i", str(final), "-frames:v", "1",
+                        "-vf", "scale=540:960", str(self.tmp / "f.jpg")], check=True)
+        self.assertTrue(self.bright(self.tmp / "f.jpg", f"{box[2]}:{box[3]}:{box[0]}:{box[1]}"), "no emoji in the video")
 
     def test_only_a_signed_in_connector_can_reach_them(self):
         with httpx.Client(base_url=self.base) as http:

@@ -28,8 +28,8 @@ jobs:
           cache-dependency-path: studio-app/api/requirements.txt
       - name: Install ffmpeg
         run: |
-          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core \
-            || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core; }
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fonts-noto-color-emoji \
+            || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fonts-noto-color-emoji; }
       - run: pip install -r requirements.txt
       - name: API, connector and production-path tests
         run: python -m unittest discover -s tests -t .
