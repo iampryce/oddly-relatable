@@ -6,6 +6,8 @@ const API_URL = process.env.API_URL || 'http://127.0.0.1:8000';
 const SOURCES = ['https://upload.wikimedia.org', 'https://thumb.wikimedia.org', 'https://archive.org', 'https://*.archive.org', 'https://images.pexels.com',
   'https://videos.pexels.com', 'https://cdn.pixabay.com', 'https://cdn.coverr.co', 'https://storage.coverr.co', 'https://i.ytimg.com', 'https://*.dmcdn.net'].join(' ');
 // Web video is previewed in the source's own player.
+// S3-compatible storage other than AWS (Contabo); presigned files are shown from, and uploaded to, its address.
+const STORAGE = 'https://*.amazonaws.com https://*.contabostorage.com';
 const PLAYERS = 'https://www.youtube-nocookie.com https://archive.org';
 
 /** @type {import('next').NextConfig} */
@@ -22,8 +24,8 @@ export default {
     // React's development build needs eval() (callstack reconstruction); without it the dev overlay shows "1 Issue". Production never uses eval.
     const dev = process.env.NODE_ENV !== 'production';
     const csp = ["default-src 'self'", `script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval'" : ''}`, "style-src 'self' 'unsafe-inline'",
-      `img-src 'self' data: blob: https://*.amazonaws.com ${SOURCES}`, `media-src 'self' blob: https://*.amazonaws.com ${SOURCES}`,
-      "connect-src 'self'", `frame-src ${PLAYERS}`, "frame-ancestors 'none'", "base-uri 'self'", "form-action 'self'", "object-src 'none'"].join('; ');
+      `img-src 'self' data: blob: ${STORAGE} ${SOURCES}`, `media-src 'self' blob: ${STORAGE} ${SOURCES}`,
+      `connect-src 'self' ${STORAGE}`, `frame-src ${PLAYERS}`, "frame-ancestors 'none'", "base-uri 'self'", "form-action 'self'", "object-src 'none'"].join('; ');
     return [{source: '/:path*', headers: [
       {key: 'Content-Security-Policy', value: csp},
       {key: 'X-Frame-Options', value: 'DENY'},

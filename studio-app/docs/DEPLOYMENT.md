@@ -106,3 +106,63 @@ added are dropped, with anything written in them.
   - A future migration that removes or renames something must say so in its docstring. Rolling back past it then needs the pre-deploy backup, which `deploy.sh` always takes.
 - **Old releases:** keep the last 3 release folders and images. `docker image prune` only removes untagged images.
 
+
+## S3 storage and direct uploads
+
+With `STORAGE_BACKEND=s3` new files are kept in a bucket and played from it through short-lived links; files already on the
+server's disk keep working. Uploads then go **from the browser straight to the bucket**, in 16 MB parts, four at a time:
+the studio only hands out the links, then joins the parts, checks the file, makes the thumbnail and moves it to its final
+name inside the bucket (a copy made by S3 itself: the film is not uploaded twice). The worker keeps the films it has fetched
+on its disk (`SOURCE_CACHE_MB`, default 6144; `0` turns it off), so a render or an analysis does not download the same film
+again. If the browser cannot reach the bucket, the dashboard sends the file through the studio instead.
+
+**Setting it up**
+
+1. Create the bucket in **the same AWS region as the server** (fetches by the worker are then quick and free). Keep "Block all
+   public access" on: nothing is public, every link is signed. Set the region in the studio (`AWS_REGION`, or in Settings ->
+   Storage) to the bucket's: a link signed for another region is redirected by S3 and the browser refuses to follow it.
+2. Give the studio a key (or the server a role) that may only do this to that bucket:
+
+   ```json
+   {"Version": "2012-10-17", "Statement": [
+     {"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"],
+      "Resource": "arn:aws:s3:::BUCKET/oddly-relatable/*"},
+     {"Effect": "Allow", "Action": ["s3:ListBucket", "s3:ListBucketMultipartUploads"], "Resource": "arn:aws:s3:::BUCKET"}]}
+   ```
+3. Let the dashboard's address send files to the bucket (bucket -> Permissions -> CORS). `ETag` must be exposed: the browser
+   reads it from every part to prove it arrived.
+
+   ```json
+   [{"AllowedOrigins": ["https://YOUR-DASHBOARD-ADDRESS"], "AllowedMethods": ["PUT", "GET", "HEAD"],
+     "AllowedHeaders": ["*"], "ExposeHeaders": ["ETag"], "MaxAgeSeconds": 3000}]
+   ```
+4. Add a lifecycle rule (bucket -> Management): *abort incomplete multipart uploads after 1 day*. A browser that is closed
+   mid-upload leaves its parts behind, and S3 charges for them until they are aborted. (The studio aborts what it can; this
+   catches the rest.) Optionally expire objects under `oddly-relatable/rf/incoming/` after 1 day.
+5. Set `STORAGE_BACKEND=s3`, `S3_BUCKET`, `S3_PREFIX` and `AWS_REGION` in the server's `.env` (and `AWS_ACCESS_KEY_ID`,
+   `AWS_SECRET_ACCESS_KEY`, which the studio reads from the environment, or from the encrypted secrets saved with
+   `PUT /api/secrets`). Restart the `api` and `worker` containers. New uploads use the bucket straight away; nothing existing is
+   moved until you run step 7 below.
+6. Check it: `docker compose exec api python -m oddstudio.storage_check` writes, reads back and deletes one small object, starts
+   and aborts one multipart upload, and reads the CORS rule, and says which of those the service supports.
+7. Move the existing files (optional, owner's decision): `docker compose exec api python -m oddstudio.storage_migrate` lists what
+   it would do. Add `--apply` to copy; add `--delete-local` as well to remove each file from the server's disk after its copy
+   in the bucket has been checked by size. It can be stopped and run again, and a failed file is never deleted. Run it when no
+   render is running. Files are served from the disk while a copy still exists there, so nothing breaks while it runs.
+
+### S3-compatible services other than AWS (Contabo and similar)
+
+Set `S3_ENDPOINT_URL` to the service's address (Contabo: `https://eu2.contabostorage.com`, `https://usc1.contabostorage.com` or
+`https://sin1.contabostorage.com`, as shown in its panel). Path-style addresses (the bucket in the path) are used by default; set
+`S3_PATH_STYLE=false` for a service that wants the bucket in the host name. With an endpoint set the studio also leaves out the
+AWS-only server-side-encryption header and the newer checksum headers many other services refuse. `AWS_REGION` may be left
+empty or set to what the service shows. The key pair is the service's own access key and secret.
+
+Not every service supports everything direct uploads need. Run `storage_check`: if the CORS step fails, set the CORS rule in the
+service's panel (allow origin = your dashboard address, methods `PUT, GET, HEAD`, expose header `ETag`), or accept that uploads go
+through the studio's ordinary route (slower, but they work). The content-security policy already allows `*.contabostorage.com`;
+another service's address must be added to `STORAGE` in `web/next.config.mjs` and the web image rebuilt.
+
+**Limits.** The dashboard's content-security policy allows `https://*.amazonaws.com` and `https://*.contabostorage.com`. Files larger than `MAX_UPLOAD_MB` (1024) are refused
+before anything is sent. The finished upload is fetched once by the studio to be checked (a few seconds for a film, inside the
+region); that is the "storing and checking" step the progress bar shows after the last byte.
