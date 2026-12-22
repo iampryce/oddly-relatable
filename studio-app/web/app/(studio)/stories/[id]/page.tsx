@@ -209,14 +209,16 @@ export default function Story() {
 
       </>}
 
-      <Step n={at.voice} title="Voice" current={current} done={s.voiceover.current}>
+      <Step n={at.voice} title={s.has_narration ? "Voiceover" : "Original audio"} current={current} done={!s.has_narration || s.voiceover.current}>
         <div className="card space-y-3">
-          <div className="flex flex-wrap gap-2">
-            <button className="btn" disabled={!s.script_approved || !!action.busy} onClick={() => post('voice', '/voiceover')}>{s.voiceover.current ? 'Regenerate changed lines' : 'Generate voiceover'}</button>
-            <Link className="btn" href="/voiceovers">Change voice</Link>
-          </div>
-          {!s.voiceover.current && !!s.voiceover.clips.length && <p className="text-sm text-accent">The script changed since this audio was made.</p>}
-          {s.voiceover.clips.filter(Boolean).map((c: any) => <div key={c.scene} className="flex flex-wrap items-center gap-3 text-sm"><audio src={c.url} controls preload="none" className="h-8" /><span className="text-muted">{c.text}</span></div>)}
+          {!s.has_narration ? <p className="text-sm text-muted">No narration is required for this video. The original clip audio will be retained.</p> : <>
+            <div className="flex flex-wrap gap-2">
+              <button className="btn" disabled={!s.script_approved || !!action.busy} onClick={() => post('voice', '/voiceover')}>{s.voiceover.current ? 'Regenerate changed lines' : 'Generate voiceover'}</button>
+              <Link className="btn" href="/voiceovers">Change voice</Link>
+            </div>
+            {!s.voiceover.current && !!s.voiceover.clips.length && <p className="text-sm text-accent">The script changed since this audio was made.</p>}
+            {s.voiceover.clips.filter(Boolean).map((c: any) => <div key={c.scene} className="flex flex-wrap items-center gap-3 text-sm"><audio src={c.url} controls preload="none" className="h-8" /><span className="text-muted">{c.text}</span></div>)}
+          </>}
         </div>
       </Step>
 
@@ -226,7 +228,7 @@ export default function Story() {
           <div className="space-y-3">
             {!!footage.length && <Link className="btn btn-primary" href={`/timeline/${id}`}>Open the video editor</Link>}
             {!!s.timeline_revision && <p className="text-sm text-muted">Rendering uses your saved timeline.</p>}
-            <button className="btn" disabled={(scenes.length ? !s.voiceover.current || !s.script_approved : !footage.length) || !!action.busy} onClick={() => post('render', '/render')}>{render ? 'Render again' : 'Render video'}</button>
+            <button className="btn" disabled={(scenes.length ? !s.script_approved || (s.has_narration && !s.voiceover.current) : !footage.length) || !!action.busy} onClick={() => post('render', '/render')}>{render ? 'Render again' : 'Render video'}</button>
             {render && !render.current && <p className="text-sm text-accent">This video is from an older script or timeline.</p>}
             {render?.credits && <p className="max-w-md whitespace-pre-line text-xs text-muted">{render.credits}</p>}
             {render?.current && !render.approved && <button className="btn btn-primary block" onClick={() => post('ok', '/render/approve', {render_id: render.id})}>Approve this video</button>}
