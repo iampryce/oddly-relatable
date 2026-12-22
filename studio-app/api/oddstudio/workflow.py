@@ -391,6 +391,8 @@ def voiceover_cost(db: Session, p: Project) -> dict:
 def request_voiceover(db: Session, p: Project):
     if not p.script_approved:
         raise StudioError("approve the script first")
+    if not timeline.needs_voice(p, timeline.current(db, p)):
+        raise StudioError("this video has no narration to voice: its original audio is used")
     job = enqueue(db, "voiceover", project_id=p.id)
     refresh_status(db, p)
     db.commit()
