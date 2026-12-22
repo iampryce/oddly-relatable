@@ -15,6 +15,7 @@ from .errors import StudioError
 from .models import Asset, Candidate, Job, Publication, Render, now
 from .providers import ALL, Hit
 from .queue import claim
+from .speech import service as speech_service
 from .storage import storage
 
 log = logging.getLogger("oddstudio.jobs")
@@ -129,8 +130,9 @@ def build_video(ctx: Ctx, p, *, preview: bool) -> dict:
     plan = timeline.layout(p, data)
     if not plan["clips"]:
         raise StudioError("put at least one clip on the timeline first")
-    if not preview and plan["problems"]:
-        raise StudioError(" ".join(plan["problems"]))
+    problems = plan["problems"] + (timeline.subtitle_problems(data) if edit["captions"] else [])
+    if not preview and problems:
+        raise StudioError(" ".join(problems))
     spoken = [x for x in plan["lines"] if not x["muted"] and x["start"] is not None]
     voiceover = p.voiceover or {}
     with tempfile.TemporaryDirectory() as tmp:
@@ -265,6 +267,10 @@ def transcribe_speech(ctx: Ctx) -> dict:
     return {"asset_id": asset.id, "words": clips.transcribe(ctx.db, asset, ctx.say)}
 
 
+def speech(ctx: Ctx) -> dict:
+    return speech_service.run(ctx.db, ctx.job, ctx.say)
+
+
 def find_moments(ctx: Ctx) -> dict:
     asset = clips.source(ctx.db, ctx.job.payload["asset_id"])
     return {"asset_id": asset.id, "suggestions": clipper.analyse(ctx.db, asset, ctx.say)}
@@ -275,7 +281,7 @@ def frame(ctx: Ctx) -> dict:
                        then_render=ctx.job.payload.get("render", True))
 
 
-HANDLERS = {"moments": find_moments, "transcribe": transcribe_speech, "frame": frame, "film": film, "shots": shots, "acquire": acquire, "analyze": analyze, "voiceover": voiceover, "render": render_video, "preview": preview_video, "publish": publish}
+HANDLERS = {"moments": find_moments, "transcribe": transcribe_speech, "speech": speech, "frame": frame, "film": film, "shots": shots, "acquire": acquire, "analyze": analyze, "voiceover": voiceover, "render": render_video, "preview": preview_video, "publish": publish}
 
 
 def run_job(db: Session, job_id: int) -> Job | None:

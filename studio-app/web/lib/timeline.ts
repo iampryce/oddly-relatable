@@ -5,7 +5,9 @@ export type Clip = {id: string; asset_id: number; in: number; out: number; scene
   transition?: 'cut' | 'fade'; sfx_asset_id?: number | null; fit?: Fit | 'auto' | null;
   text?: string; sound?: boolean; track?: number[][];
   // The owner's own subtitle lines, timed in seconds of the file; null or absent: the words as heard.
-  subs?: {start: number; end: number; text: string}[] | null};
+  subs?: {start: number; end: number; text: string; words?: {word: string; start: number; end: number}[]}[] | null;
+  // Where the speech review stands for this clip; set by the server, sent back untouched.
+  subtitles?: {state: 'off' | 'pending' | 'review' | 'approved'; transcript_id?: number; window?: number[]}};
 // crop: full screen. blur: the whole picture over a blurred copy of itself.
 export type Fit = 'crop' | 'blur';
 type Style = {font?: string; size?: number; color?: string; highlight?: string; position?: number};

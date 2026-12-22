@@ -92,6 +92,8 @@ def check(db: Session, p: Project, data: dict) -> dict:
             clips[-1]["track"] = track
         if (subs := subtitles(c.get("subs"), n)) is not None:
             clips[-1]["subs"] = subs
+        if state := subtitle_state(c.get("subtitles")):
+            clips[-1]["subtitles"] = state
         for key in ("text_start", "text_end"):     # when the clip's text shows, in seconds of the file
             if (value := seconds(c.get(key))) is not None:
                 clips[-1][key] = value
@@ -152,6 +154,9 @@ def subtitles(lines, clip: int) -> list | None:
                     "text": " ".join(str(x["text"]).split())[:120]}
             if x.get("id"):
                 line["id"] = str(x["id"])[:20]
+            if (heard := timed_words(x.get("words"))) is not None:        # the owner-approved timing of each word
+                line["words"] = heard
+                line["text"] = " ".join(w["word"] for w in heard)[:120]
             if own := text_look.overrides("subtitles", x.get("style")):
                 line["style"] = own
             out.append(line)
@@ -160,6 +165,60 @@ def subtitles(lines, clip: int) -> list | None:
     if any(x["start"] < 0 or x["end"] - x["start"] < 0.1 for x in out):
         raise StudioError(f"clip {clip} has a subtitle that ends before it starts")
     return sorted((x for x in out if x["text"]), key=lambda x: x["start"])
+
+
+SUBTITLE_STATES = ("off", "pending", "review", "approved")
+
+
+def timed_words(words) -> list | None:
+    """Words with a time each, in seconds of the file; None when the line has no timing of its own. Never invents times:
+    a list with any untimed word is dropped, and the line falls back to its text."""
+    if not isinstance(words, list) or not words or len(words) > 60:
+        return None
+    out = []
+    for w in words:
+        try:
+            start, end, text = float(w["start"]), float(w["end"]), " ".join(str(w["word"]).split())
+        except (KeyError, TypeError, ValueError):
+            return None
+        if not text or not (math.isfinite(start) and math.isfinite(end)) or start < 0 or end <= start:
+            return None
+        out.append({"word": text[:40], "start": round(start, 3), "end": round(end, 3)})
+    return sorted(out, key=lambda w: w["start"])
+
+
+def subtitle_state(chosen) -> dict | None:
+    """Where a clip's subtitles stand: off (the owner turned them off for it), pending (being heard), review (heard, not yet
+    approved) or approved (what the lines say is what the owner checked). A clip without it uses the words as heard,
+    which nobody has checked."""
+    if not isinstance(chosen, dict) or chosen.get("state") not in SUBTITLE_STATES:
+        return None
+    out = {"state": chosen["state"]}
+    if isinstance(chosen.get("transcript_id"), int) and not isinstance(chosen["transcript_id"], bool):
+        out["transcript_id"] = chosen["transcript_id"]
+    window = chosen.get("window")
+    if isinstance(window, (list, tuple)) and len(window) == 2 and all(seconds(x) is not None for x in window):
+        out["window"] = [seconds(window[0]), seconds(window[1])]
+    return out
+
+
+def subtitle_problems(data: dict) -> list[str]:
+    """What stops a video being finished because of its subtitles. A clip that has never been through the speech review is
+    left alone: it keeps using the words as they were heard."""
+    if data.get("captions") is False:
+        return []
+    out = []
+    for n, c in enumerate(data.get("clips", []), 1):
+        state = c.get("subtitles") or {}
+        if not c.get("sound") or not state:
+            continue
+        if state["state"] in ("pending", "review"):
+            out.append(f"The subtitles of clip {n} are not ready: " + ("they are being made." if state["state"] == "pending"
+                       else "check them and approve them, or turn subtitles off for the clip."))
+        elif state["state"] == "approved" and state.get("window") and not (
+                state["window"][0] - 0.05 <= c["in"] and c["out"] <= state["window"][1] + 0.05):
+            out.append(f"Clip {n} now reaches outside the part its subtitles were made for: make its subtitles again.")
+    return out
 
 
 def looks(chosen) -> dict:

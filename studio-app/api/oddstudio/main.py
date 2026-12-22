@@ -11,7 +11,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
-from . import routes, routes_clipper
+from . import routes, routes_clipper, routes_speech
 from .auth import COOKIE, check_rate, current_user, make_token, record_failure, verify_password
 from .config import get_settings
 from .errors import StudioError
@@ -90,3 +90,4 @@ def media_file(key: str, exp: int, sig: str):
 
 app.include_router(routes.router, prefix="/api", dependencies=[Depends(current_user)])
 app.include_router(routes_clipper.router, prefix="/api", dependencies=[Depends(current_user)])
+app.include_router(routes_speech.router, prefix="/api", dependencies=[Depends(current_user)])

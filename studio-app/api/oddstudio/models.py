@@ -161,6 +161,35 @@ class TimelineRevision(Base):
     created_at: Mapped[datetime] = _created()
 
 
+class ClipTranscript(Base):
+    """The speech of one clip, heard from that clip's own sound and kept until the owner approves it (see speech/).
+    Every time is in seconds of the source file, so trimming a clip never moves a word."""
+    __tablename__ = "clip_transcripts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("story_projects.id", ondelete="CASCADE"), index=True)
+    clip_id: Mapped[str] = mapped_column(String(40))
+    asset_id: Mapped[int] = mapped_column(Integer)
+    src_start: Mapped[float] = mapped_column(Float)          # the part of the file that was transcribed
+    src_end: Mapped[float] = mapped_column(Float)
+    # queued | running | failed | cancelled | review (heard, waiting for the owner) | approved
+    status: Mapped[str] = mapped_column(String(16), default="queued", index=True)
+    provider: Mapped[str] = mapped_column(String(32), default="")
+    model: Mapped[str] = mapped_column(String(64), default="")
+    language: Mapped[str] = mapped_column(String(16), default="")
+    words: Mapped[list] = mapped_column(JSON, default=list)       # {id, text, start, end, confidence, speaker, edited}
+    unaligned: Mapped[list] = mapped_column(JSON, default=list)   # text heard without word times: {start, end, text}
+    cues: Mapped[list] = mapped_column(JSON, default=list)
+    qc: Mapped[dict] = mapped_column(JSON, default=dict)
+    settings: Mapped[dict] = mapped_column(JSON, default=dict)    # how cues are cut
+    revision: Mapped[int] = mapped_column(Integer, default=1)     # changes with every edit: a stale save is refused
+    job_id: Mapped[int | None] = mapped_column(Integer)
+    error: Mapped[str] = mapped_column(Text, default="")
+    approved_by: Mapped[str] = mapped_column(String(200), default="")
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
 class Publication(Base):
     __tablename__ = "publications"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

@@ -11,6 +11,7 @@ from .db import get_db
 from .errors import StudioError
 from .models import Candidate, Project
 from .routes import asset_json, candidate_json, job_json, url
+from .speech import service
 
 router = APIRouter(prefix="/clipper")
 
@@ -224,9 +225,10 @@ def subtitles(pid: int, clip: str, db: Session = Depends(get_db)):
         raise StudioError("that clip is not on the timeline")
     asset, _ = workflow.require_usable(db, c["asset_id"])
     words = clips.read(asset)
+    state = service.summary(db, p, clip)["state"]      # "unverified": the words as first heard, which nobody has checked
     if c.get("subs") is not None:
-        return {"lines": c["subs"], "edited": True, "heard": words is not None}
+        return {"lines": c["subs"], "edited": True, "heard": words is not None, "state": state}
     size = {**options.get(db, "edit"), **(p.edit or {})}["caption_words"]
     inside = [w for w in words or [] if c["in"] <= (w["start"] + w["end"]) / 2 < c["out"]]
     return {"lines": [{"start": g[0]["start"], "end": max(g[-1]["end"], g[0]["start"] + 0.1), "text": " ".join(w["word"] for w in g)}
-                      for g in captions.lines_of(inside, size)], "edited": False, "heard": words is not None}
+                      for g in captions.lines_of(inside, size)], "edited": False, "heard": words is not None, "state": state}

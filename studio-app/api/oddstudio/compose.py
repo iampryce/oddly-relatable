@@ -36,7 +36,8 @@ def owner_lines(c: dict, heard: list[dict]) -> list[dict]:
     out, length = [], c["out"] - c["in"]
     for line in c["subs"]:
         start, end = max(line["start"] - c["in"], 0.0), min(line["end"] - c["in"], length)
-        words = clips.between(captions.edited_words(line, heard), c["in"], c["out"])
+        # a line with times of its own (an approved transcript) is used as it is; only older lines are re-timed from the words
+        words = clips.between(line["words"] if line.get("words") else captions.edited_words(line, heard), c["in"], c["out"])
         if words and end - start >= 0.05:
             out.append({"start": round(start, 3), "end": round(end, 3), "words": words, "style": line.get("style")})
     return out
