@@ -37,6 +37,10 @@ class Settings:
     storage_backend: str = field(default_factory=lambda: _env("STORAGE_BACKEND", "local"))
     s3_bucket: str = field(default_factory=lambda: _env("S3_BUCKET"))
     s3_region: str = field(default_factory=lambda: _env("AWS_REGION", _env("AWS_DEFAULT_REGION")))
+    # An S3-compatible service that is not AWS (Contabo, Wasabi, MinIO…): its address, e.g. https://eu2.contabostorage.com.
+    # Such services take the bucket in the path (path style) and do not know AWS's server-side-encryption header.
+    s3_endpoint: str = field(default_factory=lambda: _env("S3_ENDPOINT_URL").rstrip("/"))
+    s3_path_style: bool = field(default_factory=lambda: _env("S3_PATH_STYLE", "true").lower() != "false")
     s3_prefix: str = field(default_factory=lambda: _env("S3_PREFIX", "oddly-relatable/"))
     # S3 only: how much of the films the worker has fetched stays on its disk, so a render or analysis does not download the
     # same film again. 0 turns it off.

@@ -82,6 +82,8 @@ class S3Storage:
     """New media goes to S3. Media saved on the server volume before the switch to S3 is still read and served from
     there (a key that exists locally wins), so switching backends never breaks existing episodes."""
     kind = "s3"
+    endpoint = ""
+    sse = {"ServerSideEncryption": "AES256"}       # replaced in __init__ for a service that is not AWS
 
     def __init__(self, cfg: dict):
         import boto3  # imported lazily: only needed when S3 is configured
@@ -90,9 +92,19 @@ class S3Storage:
         kid, sec = secret("aws_access_key_id"), secret("aws_secret_access_key")
         creds = {"aws_access_key_id": kid, "aws_secret_access_key": sec} if kid and sec else {}  # else IAM role / env
         from botocore.config import Config
-        self.client = boto3.client("s3", region_name=cfg["region"] or None,
-                                   config=Config(retries={"max_attempts": 5, "mode": "standard"}, connect_timeout=10,
-                                                 read_timeout=120), **creds)
+        self.endpoint = cfg.get("endpoint") or ""
+        # AWS encrypts at rest when asked; other S3 services may refuse the header (they encrypt, or not, their own way)
+        self.sse = {} if self.endpoint else {"ServerSideEncryption": "AES256"}
+        options = {"retries": {"max_attempts": 5, "mode": "standard"}, "connect_timeout": 10, "read_timeout": 120}
+        extra = {}
+        if self.endpoint:
+            # Other services mostly want the bucket in the path, and do not know the checksum headers newer clients add by default
+            options.update(signature_version="s3v4", request_checksum_calculation="when_required",
+                           response_checksum_validation="when_required",
+                           s3={"addressing_style": "path" if cfg.get("path_style", True) else "virtual"})
+            extra["endpoint_url"] = self.endpoint
+        self.client = boto3.client("s3", region_name=cfg["region"] or ("us-east-1" if self.endpoint else None),
+                                   config=Config(**options), **extra, **creds)
         self.local = LocalStorage()
 
     def _k(self, key: str) -> str:
@@ -100,7 +112,7 @@ class S3Storage:
 
     def put_file(self, key: str, src: Path, content_type: str | None = None) -> None:
         ct = content_type or mimetypes.guess_type(str(src))[0] or "application/octet-stream"
-        self.client.upload_file(str(src), self.bucket, self._k(key), ExtraArgs={"ContentType": ct, "ServerSideEncryption": "AES256"})
+        self.client.upload_file(str(src), self.bucket, self._k(key), ExtraArgs={"ContentType": ct, **self.sse})
 
     def get_to_file(self, key: str, dst: Path) -> Path:
         if self.local.local_path(key).exists():
@@ -162,7 +174,7 @@ class S3Storage:
     # -- uploads that go from the browser straight to the bucket, in parts
     def start_multipart(self, key: str, content_type: str) -> str:
         return self.client.create_multipart_upload(Bucket=self.bucket, Key=self._k(key), ContentType=content_type or "application/octet-stream",
-                                                   ServerSideEncryption="AES256")["UploadId"]
+                                                   **self.sse)["UploadId"]
 
     def part_url(self, key: str, upload_id: str, number: int, seconds: int) -> str:
         return self.client.generate_presigned_url("upload_part", Params={"Bucket": self.bucket, "Key": self._k(key), "UploadId": upload_id,
@@ -180,7 +192,7 @@ class S3Storage:
 
     def adopt(self, src: str, dst: str) -> None:
         """Move an object to its final name inside the bucket: a copy made by S3 itself, then the first name goes."""
-        self.client.copy({"Bucket": self.bucket, "Key": self._k(src)}, self.bucket, self._k(dst), ExtraArgs={"ServerSideEncryption": "AES256"})
+        self.client.copy({"Bucket": self.bucket, "Key": self._k(src)}, self.bucket, self._k(dst), ExtraArgs=dict(self.sse))
         self.client.delete_object(Bucket=self.bucket, Key=self._k(src))
 
     def local_path(self, key: str) -> Path | None:
@@ -202,7 +214,7 @@ class S3Storage:
         import uuid
         k = self._k(f"_connection-test/{uuid.uuid4().hex}.txt")
         body = b"oddly relatable connection test"
-        self.client.put_object(Bucket=self.bucket, Key=k, Body=body, ServerSideEncryption="AES256")
+        self.client.put_object(Bucket=self.bucket, Key=k, Body=body, **self.sse)
         got = self.client.get_object(Bucket=self.bucket, Key=k)["Body"].read()
         self.client.delete_object(Bucket=self.bucket, Key=k)
         if got != body:
@@ -221,7 +233,8 @@ def storage_config() -> dict:
     if _cfg_cache and time.time() - _cfg_cache[0] < 5:
         return _cfg_cache[1]
     s = get_settings()
-    cfg = {"backend": s.storage_backend, "bucket": s.s3_bucket, "region": s.s3_region, "prefix": s.s3_prefix}
+    cfg = {"backend": s.storage_backend, "bucket": s.s3_bucket, "region": s.s3_region, "prefix": s.s3_prefix,
+           "endpoint": s.s3_endpoint, "path_style": s.s3_path_style}
     try:
         from .db import new_session
         from .models import Setting
