@@ -30,7 +30,8 @@ from sqlalchemy.orm import Session
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from . import branding, branding_service, captioning, clipper, clips, discovery, editor, formats, oauth, playback, options, providers, rights, timeline, voice, workflow, youtube
+from . import branding, branding_service, reframe_service, captioning, clipper, clips, discovery, editor, formats, oauth, playback, options, providers, rights, timeline, voice, workflow, youtube
+from .speech import service as speech_service
 from .agents import analyst, publisher, research, writer
 from .config import get_settings
 from .db import session_scope
@@ -1019,6 +1020,108 @@ def register(server: MCPServer) -> None:
         first. The approval is recorded in the story's history under this connection's name. It publishes nothing."""
         r = workflow.approve_render(db, _story(db, story_id), _who(), render_id)
         return {"story_id": story_id, "render_id": r.id, "approved": r.approved}
+
+    @tool(READ)
+    def get_framing(db, story_id: int):
+        """Shot-by-shot framing of a square story: for each clip, its state (none, proposed, approved, stale), the shots, where
+        the square sits in each (0 left, 1 right) and warnings (faces that do not fit, faces cut). The top-level `revision`
+        is needed by the tools that change it. A clip whose framing is proposed cannot be rendered until it is approved."""
+        v = reframe_service.view(db, _story(db, story_id))
+        for c in v["clips"]:
+            for n, sh in enumerate((c["reframe"] or {}).get("shots", [])):
+                sh["shot"] = n
+        return v
+
+    @tool(WRITE)
+    def analyse_framing(db, story_id: int, clip_id: str | None = None, priority: Literal["faces", "action", "balanced"] | None = None):
+        """Work out the framing in the background (one clip, or all): finds the shots and picks where the square sits in each.
+        It writes a proposal only: nothing is approved or rendered. Follow it with get_job_status, then get_framing."""
+        settings = {"priority": priority} if priority else {}
+        return job_view(reframe_service.start(db, _story(db, story_id), _who(), clip_id, settings))
+
+    @tool(READ, images=True)
+    def preview_framing_shot(db, story_id: int, clip_id: str, shot: int, centre: float | None = None):
+        """A picture of one shot's framing: the frame with the square outlined, and what the square shows. Give centre (0 to 1)
+        to try a position without saving it. Look at it before approving."""
+        data = reframe_service.picture(db, _story(db, story_id), clip_id, shot, None, centre)
+        return [f"Shot {shot} of {clip_id}" + (f" with the square at {centre}" if centre is not None else ""), Image(data=data, format="jpeg")]
+
+    @tool(WRITE)
+    def adjust_framing_shot(db, story_id: int, clip_id: str, shot: int, revision: int, centre: float | None = None,
+                            keys: list[list[float]] | None = None):
+        """Move the square in one shot: centre holds it at one position (0 left, 1 right), or keys is a list of [time, position]
+        points inside the shot. revision is from get_framing. The framing then needs approving again."""
+        return reframe_service.adjust(db, _story(db, story_id), clip_id, shot, revision, _who(), centre=centre, keys=keys)
+
+    @tool(WRITE)
+    def approve_framing(db, story_id: int, clip_id: str, revision: int):
+        """Approve a clip's framing as it stands (revision from get_framing), so it can be rendered. Look at the shots with
+        preview_framing_shot first. It is recorded under this connection's name. It renders and publishes nothing."""
+        return reframe_service.approve(db, _story(db, story_id), clip_id, revision, _who())
+
+    @tool(OVERWRITE)
+    def discard_framing(db, story_id: int, clip_id: str, revision: int):
+        """Throw a clip's framing away and go back to the old cropping."""
+        return reframe_service.discard(db, _story(db, story_id), clip_id, revision, _who())
+
+    @tool(READ)
+    def get_subtitles(db, story_id: int, clip_id: str, transcript_id: int | None = None):
+        """Where a clip's subtitles stand (none, working, review, approved, disabled). With transcript_id (from the first call)
+        you also get every word with its timing and confidence, the subtitle lines, the checks and the revision the edit tools need."""
+        p = _story(db, story_id)
+        out = speech_service.summary(db, p, clip_id)
+        if transcript_id is not None:
+            tr = speech_service.transcript(db, transcript_id)
+            if tr.project_id != p.id or tr.clip_id != clip_id:
+                raise StudioError("that transcript is not this clip's")
+            out = {**out, "full": speech_service.view(tr)}
+        return out
+
+    @tool(WRITE)
+    def transcribe_clip(db, story_id: int, clip_id: str, language: str | None = None, retry: bool = False):
+        """Hear a clip's own sound in the background and make checked subtitles from it (the same request twice gives the same
+        job). Follow it with get_job_status, then get_subtitles. Nothing is shown on the video until the subtitles are approved."""
+        tr = speech_service.start(db, _story(db, story_id), clip_id, _who(), language=language, retry=retry)
+        job = db.get(Job, tr.job_id) if tr.job_id else None
+        return {"transcript": speech_service.view(tr, full=False), "job": job_view(job) if job else None}
+
+    @tool(WRITE)
+    def edit_subtitle_words(db, transcript_id: int, revision: int, edits: list[dict]):
+        """Fix words in a clip's subtitles. edits is the same list the dashboard sends, for example
+        [{"word": "w3", "text": "there"}]. Read get_subtitles with transcript_id first for the word ids and the revision."""
+        return speech_service.view(speech_service.edit_words(db, speech_service.transcript(db, transcript_id), revision, edits))
+
+    @tool(WRITE)
+    def regenerate_subtitle_cues(db, transcript_id: int, revision: int, max_words: int | None = None, max_chars: int | None = None):
+        """Cut the subtitle lines again, with at most max_words words and max_chars letters each."""
+        chosen = {k: v for k, v in (("max_words", max_words), ("max_chars", max_chars)) if v is not None}
+        return speech_service.view(speech_service.regenerate(db, speech_service.transcript(db, transcript_id), revision, chosen))
+
+    @tool(WRITE)
+    def edit_subtitle_cues(db, transcript_id: int, revision: int, op: Literal["merge", "split"], cue: str, word: str | None = None):
+        """Join a subtitle line with the next one (op merge), or split it before a word (op split, word = that word's id)."""
+        return speech_service.view(speech_service.edit_cues(db, speech_service.transcript(db, transcript_id), revision, op, cue, word))
+
+    @tool(WRITE)
+    def approve_subtitles(db, transcript_id: int, revision: int, timeline_version: str | None = None):
+        """Approve a clip's subtitles as they stand, so they are shown on the video. Read them first (get_subtitles with
+        transcript_id) and fix what is wrong; they cannot be approved while the checks fail. Recorded under this connection's name."""
+        tr = speech_service.transcript(db, transcript_id)
+        p = workflow.project(db, tr.project_id)
+        return speech_service.view(speech_service.approve(db, p, tr, revision, _who(), reviewed=True, expected=timeline_version))
+
+    @tool(OVERWRITE)
+    def disable_subtitles(db, story_id: int, clip_id: str):
+        """Show no subtitles on this clip. It keeps its own sound."""
+        return speech_service.disable(db, _story(db, story_id), clip_id, _who())
+
+    @tool(WRITE)
+    def retry_job(db, job_id: int):
+        """Run a failed or cancelled job again."""
+        j = db.get(Job, job_id)
+        if j is None or j.status not in ("failed", "cancelled"):
+            raise StudioError("only a failed or cancelled job can be retried")
+        return job_view(enqueue(db, j.kind, project_id=j.project_id, payload=j.payload))
 
     @tool(READ)
     def get_render_status(db, job_id: int):
