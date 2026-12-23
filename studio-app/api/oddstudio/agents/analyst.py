@@ -22,13 +22,14 @@ def quality(width: int | None, height: int | None) -> dict:
             "resolution_class": "high" if short >= 1080 else "good" if short >= 720 else "low" if short >= 360 else "very low"}
 
 
-def analyze(db: Session, asset: Asset, say=lambda m: None) -> dict:
+def analyze(db: Session, asset: Asset, say=lambda m, p=None: None) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         say("Finding shot changes")
         src = storage().get_to_file(asset.storage_key, Path(tmp) / "source")
         out = {**(asset.analysis or {}), **quality(asset.width, asset.height), "cuts": media.cuts(src)}
         say("Transcribing speech (on this server)")
-        out["transcript"] = (media.transcribe_long(src, asset.duration, lambda t: say(f"Heard {int(t // 60)} of {int((asset.duration or 0) // 60)} minutes"))
+        out["transcript"] = (media.transcribe_long(src, asset.duration, lambda t: say(f"Heard {int(t // 60)} of {int((asset.duration or 0) // 60)} minutes",
+                                                                           10 + int(85 * min(t / (asset.duration or t or 1), 1))))
                              if asset.has_audio else {"available": True, "segments": []})
     edges = [0.0] + out["cuts"] + [asset.duration or 0]
     out["scenes"] = [{"start": round(a, 2), "end": round(b, 2)} for a, b in zip(edges, edges[1:]) if b - a >= 0.5][:60]

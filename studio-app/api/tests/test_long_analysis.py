@@ -49,5 +49,25 @@ class Parts(unittest.TestCase):
             self.assertFalse(media.transcribe_long(Path("f.mp4"), 3600)["available"])
 
 
+class Progress(unittest.TestCase):
+    def test_the_job_shows_how_far_it_has_heard_not_zero(self):
+        from types import SimpleNamespace
+        from oddstudio.agents import analyst
+        asset = SimpleNamespace(storage_key="a.mp4", duration=6000.0, width=1140, height=480, has_audio=True, analysis={})
+        said = []
+
+        def long_film(path, duration, progress):
+            for t in (0.0, 3000.0, 6000.0):
+                progress(t)
+            return {"available": True, "language": "en", "segments": []}
+        db = mock.Mock()
+        with mock.patch.object(analyst, "storage"), mock.patch.object(analyst.media, "cuts", return_value=[]), \
+                mock.patch.object(analyst.media, "transcribe_long", long_film):
+            analyst.analyze(db, asset, lambda m, p=None: said.append((m, p)))
+        marks = [p for m, p in said if p is not None]
+        self.assertEqual(marks, [10, 52, 95])                      # moves from the start to the end
+        self.assertIn("Heard 50 of 100 minutes", [m for m, p in said])
+
+
 if __name__ == "__main__":
     unittest.main()
