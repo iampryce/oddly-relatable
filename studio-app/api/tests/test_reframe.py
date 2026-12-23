@@ -316,3 +316,71 @@ class Flow(StudioTest):
             pic = api.get(f"/api/reframe/stories/{p.id}/clips/clip1/shots/0.jpg?centre=0.4")
         self.assertEqual((pic.status_code, pic.headers["content-type"]), (200, "image/jpeg"))
         self.assertEqual(self.client().__class__.__name__, api.__class__.__name__)
+
+
+class RenderMatchesPlan(StudioTest):
+    """The finished file must put the square where the approved plan says, in the middle of every shot, whatever else the clip
+    carries (an old face track) and wherever in the film it starts."""
+    SIZE = (270, 480)
+
+    def setUp(self):
+        super().setUp()
+        self.src = self.tmp / "long.mp4"
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=green:s=1280x720:r=30:d=24",
+                        "-vf", "drawbox=x=0:w=427:h=720:c=red:t=fill,drawbox=x=853:w=427:h=720:c=blue:t=fill",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", str(self.src)], check=True)
+        self.asset = SimpleNamespace(id=1, has_audio=False, duration=24.0, storage_key="long.mp4")
+
+    def colours(self, path: Path, at: float) -> tuple[str, str]:
+        return Pixels.edges(self, path, at)
+
+    def expected(self, centre: float, window: float = 0.3164) -> tuple[str, str]:
+        def name(x):
+            return "red" if x < 1 / 3 else "blue" if x > 2 / 3 else "green"
+        return name(centre - window / 2 + 0.01), name(centre + window / 2 - 0.01)
+
+    def shots(self):
+        r = proposal(10.0, 19.0, "approved")
+        # five shots with clearly different, held or gliding positions
+        r["shots"] = [{**r["shots"][0], "start": a, "end": b, "keys": [[a, c0], [b, c1]]}
+                      for (a, b, c0, c1) in ((10.0, 12.0, 0.2, 0.2), (12.0, 14.0, 0.5, 0.5), (14.0, 16.0, 0.8, 0.8),
+                                             (16.0, 18.0, 0.2, 0.2), (18.0, 19.0, 0.5, 0.5))]
+        return r
+
+    def clip(self, start, end, track=None):
+        c = {"id": "clip1", "asset_id": 1, "in": start, "out": end, "start": 0.0, "length": round(end - start, 3), "fit": "crop",
+             "focus": 0.5, "reframe": self.shots()}
+        if track:
+            c["track"] = track
+        return c
+
+    def check(self, c, name):
+        out = self.tmp / f"{name}.mp4"
+        render.render_scene(compose.scene(c, self.asset, self.src, None), out, "crop", 0.0, self.SIZE)
+        story = SimpleNamespace(plan={"clips": [c]}, assets={1: self.asset}, picture=self.SIZE, page=self.SIZE, band=0,
+                                data={"fit": None}, edit={"fit": "blur"})
+        for s in c["reframe"]["shots"]:
+            lo, hi = max(s["start"], c["in"]), min(s["end"], c["out"])
+            if hi - lo < 0.5:
+                continue
+            at = (lo + hi) / 2
+            want = self.expected(reframe.centre_at(s["keys"], at))
+            self.assertEqual(self.colours(out, at - c["in"]), want, f"{name}: the file, mid-shot at {at}")
+            self.assertEqual(self.colours(captioning.picture_at(story, at - c["in"], self.tmp, {1: self.src}), 0.0), want,
+                             f"{name}: the caption preview, mid-shot at {at}")
+
+    def test_a_clip_that_starts_deep_in_the_film_with_an_old_face_track(self):
+        self.check(self.clip(10.0, 19.0, track=[[10.0, 0.5], [11.0, 0.4], [14.0, 0.3], [18.5, 0.6]]), "track")
+
+    def test_the_same_clip_after_a_trim(self):
+        self.check(self.clip(12.5, 18.5, track=[[12.5, 0.5], [15.0, 0.3]]), "trimmed")
+
+    def test_without_a_track_nothing_changes(self):
+        self.check(self.clip(10.0, 19.0), "plain")
+
+    def test_an_old_face_track_never_moves_the_plan_in_time(self):
+        path = [(0.0, 2.0, 0.2, 0.2), (2.0, 4.0, 0.5, 0.5), (4.0, 6.0, 0.8, 0.8)]
+        plain = render.video_filter("crop", 0.5, 6.0, False, self.SIZE, None, path)
+        for track in ([[0, 0.5], [5.0, 0.3]], [[0, -1], [3.0, 0.4]], [[2.5, 0.9]]):
+            self.assertEqual(render.video_filter("crop", 0.5, 6.0, False, self.SIZE, track, path), plain)
+        self.assertEqual(render.video_filter("crop", 0.5, 6.0, False, self.SIZE, None, path, at=1.5).count("gte(t,-1.500)"), 1)

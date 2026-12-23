@@ -65,8 +65,8 @@ def video_filter(fit: str, focus: float, seconds: float, fade: bool, size: tuple
                  track: list | None = None, reframe: list | None = None, at: float = 0.0) -> str:
     width, height = size
     crop = []
-    for at, f in track or []:      # where the track wants the whole picture, a crop holds still
-        crop.append([at, f if f >= 0 else (crop[-1][1] if crop else focus)])
+    for when, f in track or []:      # where the track wants the whole picture, a crop holds still
+        crop.append([when, f if f >= 0 else (crop[-1][1] if crop else focus)])      # (not `at`: that is the shift of the plan below)
     if reframe:       # planned and approved shot by shot: the picture is always filled
         chain = moving(width, height, reframe, at)
     elif fit not in ("crop", "auto"):
@@ -74,10 +74,10 @@ def video_filter(fit: str, focus: float, seconds: float, fade: bool, size: tuple
     elif fit == "crop" or all(f >= 0 for _, f in track or []):
         chain = "[0:v]" + filled(width, height, focus, crop)
     else:       # automatic: the crop, with the whole picture laid over it for the shots that need it
-        ends = [at for at, _ in track[1:]] + [seconds + 1]
-        when = "+".join(f"between(t,{at:.3f},{end - 0.001:.3f})" for (at, f), end in zip(track, ends) if f < 0)
+        ends = [start for start, _ in track[1:]] + [seconds + 1]
+        gaps = "+".join(f"between(t,{start:.3f},{end - 0.001:.3f})" for (start, f), end in zip(track, ends) if f < 0)
         chain = (f"[0:v]split[one][two];[one]{filled(width, height, focus, crop)}[cropped];"
-                 f"{whole(width, height, '[two]', '2')}[all];[cropped][all]overlay=enable='{when}'")
+                 f"{whole(width, height, '[two]', '2')}[all];[cropped][all]overlay=enable='{gaps}'")
     # tpad holds the frame for a picture, which has only one
     chain += f",setsar=1,fps={FPS},tpad=stop_mode=clone:stop_duration={seconds:.3f},trim=duration={seconds:.3f}"
     if fade:
