@@ -380,6 +380,9 @@ def clean(value) -> dict | None:
     for k in ("approved_by", "approved_at"):
         if isinstance(value.get(k), str):
             out[k] = value[k][:60]
+    before = clean({k: v for k, v in value["previous"].items() if k != "previous"}) if isinstance(value.get("previous"), dict) else None
+    if before:
+        out["previous"] = before         # the framing this one replaced, so it can be brought back
     return out
 
 

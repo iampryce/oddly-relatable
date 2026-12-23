@@ -44,6 +44,12 @@ def overrides(kind: str, chosen) -> dict:
     return out
 
 
+def default_style(saved: dict | None) -> dict:
+    """The look new clips start with: what the owner saved, made safe, for each kind."""
+    saved = saved if isinstance(saved, dict) else {}
+    return {kind: overrides(kind, saved.get(kind)) for kind in LOOKS}
+
+
 def look(kind: str, chosen) -> dict:
     """A complete, safe look from whatever was chosen."""
     return {**LOOKS[kind], **overrides(kind, chosen)}

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-DEFAULTS = {"max_words": 4, "max_chars": 28, "min_seconds": 0.5, "max_seconds": 4.0, "gap": 0.04, "pause": 0.6}
+DEFAULTS = {"max_words": 4, "max_chars": 28, "min_seconds": 0.9, "max_seconds": 4.0, "gap": 0.04, "pause": 0.6}
 LIMITS = {"max_words": (1, 8), "max_chars": (8, 60), "min_seconds": (0.1, 3.0), "max_seconds": (1.0, 8.0),
           "gap": (0.0, 0.5), "pause": (0.1, 3.0)}
 SENTENCE = re.compile(r"[.?!…]['\")\]]*$")
@@ -52,7 +52,7 @@ def make(words: list[dict], unaligned: list[dict], chosen: dict | None = None) -
             joined = prev + g
             brief = g[-1]["end"] - g[0]["start"] < s["min_seconds"] or prev[-1]["end"] - prev[0]["start"] < s["min_seconds"]
             if (brief and not SENTENCE.search(prev[-1]["text"]) and g[0]["start"] - prev[-1]["end"] < s["pause"]
-                    and len(joined) <= s["max_words"] + 1 and len(_text(joined)) <= s["max_chars"]
+                    and len(joined) <= s["max_words"] + (1 if s["max_words"] >= 3 else 0) and len(_text(joined)) <= s["max_chars"]
                     and joined[-1]["end"] - joined[0]["start"] <= s["max_seconds"]):
                 merged[-1] = joined
                 continue

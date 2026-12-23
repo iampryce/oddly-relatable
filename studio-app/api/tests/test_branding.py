@@ -292,3 +292,13 @@ class Rendering(StudioTest):
         job = self.run_jobs()[0]
         self.assertEqual(job.status, "failed")
         self.assertIn("picture used by this story's branding is missing", job.error)
+
+
+class SquareWatermark(StudioTest):
+    def test_the_watermark_leaves_the_headline_alone_on_a_square_video(self):
+        top = branding.clean({"watermark": {"enabled": True, "x": 0.94, "y": 0.05}})
+        sq = branding.for_shape(top, "1:1")["watermark"]
+        self.assertEqual((sq["x"], sq["y"]), (0.94, 0.74))
+        self.assertEqual(branding.for_shape(top, "9:16")["watermark"]["y"], 0.05)          # other shapes keep the kit's place
+        own = branding.clean({"watermark": {"enabled": True, "y": 0.05}, "formats": {"1:1": {"watermark": {"y": 0.2}}}})
+        self.assertEqual(branding.for_shape(own, "1:1")["watermark"]["y"], 0.2)           # a place chosen for squares is kept

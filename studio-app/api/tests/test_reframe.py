@@ -7,6 +7,7 @@ from unittest import mock
 
 from oddstudio import captioning, compose, media, reframe, reframe_service, render, timeline, workflow
 from oddstudio.errors import StudioError
+from oddstudio.models import Asset, ProjectAsset
 
 from .helpers import StudioTest, make_clip
 
@@ -254,6 +255,41 @@ class Flow(StudioTest):
         with self.assertRaises(StudioError):
             workflow.request_render(self.db, p)
 
+    def test_an_approved_or_hand_made_framing_is_only_replaced_when_asked_and_can_be_restored(self):
+        p, _ = self.story()
+        self.analysed(p)
+        reframe_service.start(self.db, p, "claude", None, {})                       # only a proposal: free to redo
+        reframe_service.approve(self.db, p, "clip1", timeline.revision(self.db, p), "owner")
+        with self.assertRaisesRegex(StudioError, "approved or was changed by hand"):
+            reframe_service.start(self.db, p, "claude", None, {})
+        reframe_service.adjust(self.db, p, "clip1", 0, timeline.revision(self.db, p), "owner", centre=0.55)
+        reframe_service.approve(self.db, p, "clip1", timeline.revision(self.db, p), "owner")
+        with self.assertRaises(StudioError):
+            reframe_service.start(self.db, p, "claude", None, {})
+        reframe_service.start(self.db, p, "claude", None, {}, replace=True)
+        mine = timeline.current(self.db, p)["clips"][0]["reframe"]["shots"][0]["keys"][0][1]
+        self.assertEqual(mine, 0.55)
+        self.analysed(p)                                                              # the new proposal arrives
+        clip = timeline.current(self.db, p)["clips"][0]
+        self.assertEqual((clip["reframe"]["state"], clip["reframe"]["previous"]["shots"][0]["keys"][0][1]), ("proposed", 0.55))
+        reframe_service.restore(self.db, p, "clip1", timeline.revision(self.db, p), "owner")
+        clip = timeline.current(self.db, p)["clips"][0]
+        self.assertEqual((clip["reframe"]["state"], clip["reframe"]["shots"][0]["keys"][0][1]), ("proposed", 0.55))   # back, but not approved
+        self.assertIn("previous", clip["reframe"])                                    # and the other can be had again
+        with self.assertRaises(StudioError):
+            reframe_service.restore(self.db, p, "clip1", timeline.revision(self.db, p) + 5, "owner")
+
+    def test_one_position_for_every_shot_in_one_call(self):
+        p, _ = self.story()
+        self.analysed(p)
+        reframe_service.approve(self.db, p, "clip1", timeline.revision(self.db, p), "owner")
+        reframe_service.adjust_all(self.db, p, "clip1", timeline.revision(self.db, p), "owner", 0.5)
+        r = timeline.current(self.db, p)["clips"][0]["reframe"]
+        self.assertEqual(({k[1] for s in r["shots"] for k in s["keys"]}, r["state"], all(s["manual"] for s in r["shots"])), ({0.5}, "proposed", True))
+        for bad in (1.5, -0.1):
+            with self.assertRaises(StudioError):
+                reframe_service.adjust_all(self.db, p, "clip1", timeline.revision(self.db, p), "owner", bad)
+
     def test_an_edit_made_on_an_old_revision_is_refused(self):
         p, _ = self.story()
         self.analysed(p)
@@ -309,7 +345,9 @@ class Flow(StudioTest):
         rev = r.json()["revision"]
         self.assertEqual(api.post(f"/api/reframe/stories/{p.id}/clips/clip1/approve", json={"revision": rev}).json()["clips"][0]["status"],
                          "approved")
-        job = api.post(f"/api/reframe/stories/{p.id}/analyse", json={"clip": "clip1", "settings": {"speed": 0.4}})
+        refused = api.post(f"/api/reframe/stories/{p.id}/analyse", json={"clip": "clip1", "settings": {"speed": 0.4}})
+        self.assertEqual(refused.status_code, 409)                         # approved: not replaced unless asked
+        job = api.post(f"/api/reframe/stories/{p.id}/analyse", json={"clip": "clip1", "settings": {"speed": 0.4}, "replace": True})
         self.assertEqual((job.status_code, job.json()["kind"]), (200, "reframe"))
         self.assertEqual(api.post(f"/api/reframe/stories/{p.id}/analyse", json={"settings": {"speed": 9}}).status_code, 409)
         with mock.patch.object(reframe, "preview", return_value=b"\xff\xd8jpeg"):
@@ -414,3 +452,20 @@ def shifted(r: dict, by: float) -> dict:
     out = {**r, "span": [r["span"][0] + by, r["span"][1] + by, r["span"][2]]}
     out["shots"] = [{**s, "start": s["start"] + by, "end": s["end"] + by, "keys": [[t + by, c] for t, c in s["keys"]]} for s in r["shots"]]
     return out
+
+
+class Connections(StudioTest):
+    def test_a_picture_gives_its_database_connection_back_before_drawing(self):
+        p = workflow.create_project(self.db, "clip", aspect="1:1")
+        a = Asset(kind="footage", title="f", storage_key="f.mp4", duration=30.0, width=1280, height=720)
+        self.db.add(a)
+        self.db.commit()
+        self.db.add(ProjectAsset(project_id=p.id, asset_id=a.id))
+        self.db.commit()
+        made = {**proposal(1.0, 10.0), "span": [1.0, 10.0, a.id]}
+        timeline.save(self.db, p, {"clips": [{"id": "clip1", "asset_id": a.id, "in": 1.0, "out": 10.0, "sound": True, "fit": "crop", "reframe": made}]}, 0, "test")
+        held = []
+        with mock.patch.object(reframe, "preview", side_effect=lambda *a_, **k: held.append(self.db.in_transaction()) or b"jpeg"), \
+                mock.patch.object(reframe_service, "source_file", return_value=Path("x.mp4")):
+            self.assertEqual(reframe_service.picture(self.db, p, "clip1", 0, None, None), b"jpeg")
+        self.assertEqual(held, [False])

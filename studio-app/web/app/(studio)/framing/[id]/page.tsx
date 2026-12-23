@@ -26,7 +26,7 @@ export default function Framing() {
   usePoll(!!busy, () => look().catch(() => {}), 2500);
 
   if (!data) return <><Header title="Framing" /><Problem error={error || action.error} /></>;
-  const analyse = (clip?: string) => action.run('analyse', async () => { await api(`/reframe/stories/${id}/analyse`, {body: {clip}}); await look(); });
+  const analyse = (clip?: string, replace = false) => action.run('analyse', async () => { await api(`/reframe/stories/${id}/analyse`, {body: {clip, replace}}); await look(); });
 
   return (
     <>
@@ -37,7 +37,7 @@ export default function Framing() {
       {busy && <div className="card mb-4"><p className="mb-2 text-sm" role="status">{job.log?.split('\n').filter(Boolean).pop() || 'Working out the framing…'}</p><Progress value={job.progress || 5} /></div>}
       {job?.status === 'failed' && <div className="card mb-4"><p className="text-sm text-bad">{job.error}</p></div>}
       <p className="mb-4 text-sm text-muted">The picture is wider than the square, so each shot shows one part of it. Pick where the square sits for each shot. The finished video fills the square: nothing is blurred or padded.</p>
-      {data.clips.map((c: any) => <Clip key={c.id} clip={c} story={id} revision={data.revision} busy={!!busy || !!action.busy} analyse={() => analyse(c.id)} action={action} reload={reload} />)}
+      {data.clips.map((c: any) => <Clip key={c.id} clip={c} story={id} revision={data.revision} busy={!!busy || !!action.busy} analyse={(replace: boolean) => analyse(c.id, replace)} action={action} reload={reload} />)}
     </>
   );
 }
@@ -46,6 +46,7 @@ function Clip({clip, story, revision, busy, analyse, action, reload}: any) {
   const r = clip.reframe;
   const base = `/reframe/stories/${story}/clips/${clip.id}`;
   const [looked, setLooked] = useState(false);
+  const [all, setAll] = useState(0.5);
   const send = (path: string, method = 'POST', body: object = {revision}) => action.run(path, async () => { await api(path, {method, body}); await reload(); });
   return (
     <section className="card mb-6" aria-label={`Clip ${clip.number}`}>
@@ -55,7 +56,15 @@ function Clip({clip, story, revision, busy, analyse, action, reload}: any) {
       </div>
       <p className="mb-3 text-sm text-muted" role="status">{STATE_TEXT[clip.status]}</p>
       <div className="mb-3 flex flex-wrap gap-2">
-        <button className="btn btn-primary" disabled={busy || !clip.can_frame} onClick={analyse}>{r ? 'Work it out again' : 'Work out the framing'}</button>
+        <button className="btn btn-primary" disabled={busy || !clip.can_frame} onClick={() => {
+          const keep = r && (clip.status === 'approved' || r.shots.some((s: Shot) => s.manual));
+          if (keep && !confirm('This framing is approved or was changed by hand. Working it out again replaces it, and the new one must be approved again. The old one is kept: you can bring it back. Continue?')) return;
+          analyse(!!keep);
+        }}>{r ? 'Work it out again' : 'Work out the framing'}</button>
+        {r?.previous && <button className="btn" disabled={busy} onClick={() => confirm('Bring back the earlier framing? It must be approved again.') && send(`${base}/restore`)}>Bring back the earlier framing</button>}
+        {r && clip.status !== 'stale' && <span className="flex items-center gap-2 text-sm">
+          <label>One position for every shot <input type="range" min={0} max={1} step={0.01} value={all} onChange={e => setAll(+e.target.value)} aria-label="Square position for every shot" /></label>
+          <button className="btn" disabled={busy} onClick={() => confirm(`Hold the square at ${Math.round(all * 100)}% for every shot of this clip?`) && send(`${base}/shots`, 'PUT', {revision, centre: all})}>Use for all shots</button></span>}
         {r && <button className="btn btn-danger" disabled={busy} onClick={() => confirm('Throw this framing away and go back to the old cropping?') && send(`${base}/discard`)}>Throw it away</button>}
       </div>
       {r && clip.status !== 'stale' && <>
