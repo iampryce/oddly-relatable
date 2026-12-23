@@ -335,6 +335,38 @@ class Studio(StudioTest):
         with self.assertRaisesRegex(StudioError, "between 5 and 90"):
             clipper.suggest(self.db, asset, [{"start": 1, "end": 2}])
 
+    def test_a_moment_listed_twice_is_listed_once_and_a_clip_says_where_it_was_cut(self):
+        api = self.client()
+        pid = self.analysed(api)
+        asset = clipper.video_of(self.db, self.db.get(Project, pid))
+        listed = clipper.read_suggestions(asset)
+        before = len(listed)
+        same = clipper.suggest(self.db, asset, [{"start": listed[0]["start"], "end": listed[0]["end"], "title": "The same moment again"}])
+        self.assertEqual((same, len(clipper.read_suggestions(asset))), ([], before))      # already listed: not listed twice
+        with mock.patch.object(clips, "faces_in", return_value=[]):
+            cut = self.clip(pid, start=1.5, end=11.3, title="OK")
+            exact = self.clip(pid, start=1.5, end=11.3, title="Sorry, but", exact=True)
+        self.assertEqual(cut["requested"], [1.5, 11.3])
+        self.assertTrue(cut.get("moved") and "exact" in cut["note"])
+        self.assertTrue(len(cut["title"].split()) > 2 and cut["title"].startswith("OK"))           # not just "OK"
+        self.assertEqual((exact["start"], exact["end"], "moved" in exact), (1.5, 11.3, False))
+
+    def test_new_clips_start_with_the_owners_saved_style_and_the_channels_branding(self):
+        from oddstudio import branding_service, options
+        api = self.client()
+        pid = self.analysed(api)
+        options.put(self.db, "clip_style", {"top": {"size": 72, "outline": 0, "band_gap": 48}, "subtitles": {"size": 68, "position": 0.62, "outline": 8, "bogus": 1}})
+        origin = self.db.get(Project, pid)
+        origin.channel = origin.channel or "main"
+        self.db.commit()
+        branding_service.set_default(self.db, origin.channel, branding_service.create(self.db, "House", "", {}).id)
+        with mock.patch.object(clips, "faces_in", return_value=[]):
+            made = self.clip(pid, start=1.5, end=11.3, exact=True, look={"subtitles": {"size": 60}})
+        look = timeline.current(self.db, self.db.get(Project, made["story_id"]))["look"]
+        self.assertEqual((look["top"]["size"], look["top"]["band_gap"], look["subtitles"]["position"], look["subtitles"]["outline"]), (72, 48, 0.62, 8))
+        self.assertEqual(look["subtitles"]["size"], 60)                                    # what the clip asks for wins
+        self.assertTrue((self.db.get(Project, made["story_id"]).branding or {}).get("snapshot"))       # the channel's kit is on it
+
     def test_a_broken_file_fails_the_job_and_can_be_retried(self):
         api = self.client()
         pid = self.video(api, 12)

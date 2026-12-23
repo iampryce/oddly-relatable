@@ -336,10 +336,13 @@ def suggest(db: Session, asset: Asset, wanted: list[dict]) -> list[dict]:
     if words is None:
         raise StudioError("analyse the video first")
     new = []
+    kept = [s for s in read_suggestions(asset) if state_of(s) != "rejected"]
     for n, w in enumerate(wanted, 1):
         start, end = clips.bounds(words, float(w["start"]), float(w["end"]), asset.duration)
         if not clips.MIN_SECONDS <= end - start <= clips.MAX_SECONDS:
             raise StudioError(f"moment {n} is {end - start:.0f} s long: keep it between {clips.MIN_SECONDS:.0f} and {clips.MAX_SECONDS:.0f} s")
+        if any(_overlap(start, end, s["start"], s["end"]) >= 0.6 for s in kept + new):
+            continue        # the same moment is already listed
         said = " ".join(x["word"] for x in clips.between(words, start, end))
         new.append({"id": uuid.uuid4().hex[:10], "source": w.get("source", "claude"), "status": "new", "story_id": None,
                     "start": start, "end": end, "score": 0.0, "kind": w.get("kind") if w.get("kind") in detect.KINDS else "talk",
@@ -349,6 +352,12 @@ def suggest(db: Session, asset: Asset, wanted: list[dict]) -> list[dict]:
     with writing(db, asset) as items:
         items += new
     return new
+
+
+def _overlap(a0: float, a1: float, b0: float, b1: float) -> float:
+    """How much of the shorter of two passages lies inside the other, 0 to 1."""
+    both = min(a1, b1) - max(a0, b0)
+    return max(both, 0.0) / (min(a1 - a0, b1 - b0) or 1.0)
 
 
 def _published(db: Session, p: Project) -> bool:

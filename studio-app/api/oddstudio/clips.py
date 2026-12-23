@@ -15,7 +15,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from . import captions, formats, media, timeline, workflow
+from . import branding_service, captions, formats, media, options, timeline, workflow
 from .errors import StudioError
 from .models import Asset, Project
 from .queue import enqueue
@@ -237,6 +237,11 @@ def look(video: Path, start: float, end: float, work: Path) -> tuple[list, list[
 
 # ---- making the clips ----------------------------------------------------------------------------------------------
 
+def overrides_of(look_, kind: str) -> dict:
+    chosen = (look_ or {}).get(kind)
+    return chosen if isinstance(chosen, dict) else {}
+
+
 def make(db: Session, origin: Project, asset_id: int, wanted: list[dict], user: str) -> list[dict]:
     """One new story for each chosen passage, queued to be framed and rendered. The owner approves each before it can
     be published."""
@@ -260,23 +265,29 @@ def make(db: Session, origin: Project, asset_id: int, wanted: list[dict], user: 
             start, end = bounds(words, start, end, asset.duration)
         if not MIN_SECONDS <= end - start <= MAX_SECONDS:
             raise StudioError(f"clip {n} is {end - start:.0f} s long: keep each clip between {MIN_SECONDS:.0f} and {MAX_SECONDS:.0f} s")
-        title = str(w.get("title") or "").strip() or " ".join(x["word"] for x in between(words, start, end)[:8]) \
-            or f"Clip at {start:.0f}s"
+        title = str(w.get("title") or "").strip()
+        if len(title.split()) < 2 or len(title) < 8:      # "OK" or "Sorry" says nothing: say what the clip opens with
+            opening = " ".join(x["word"] for x in between(words, start, end)[:8])
+            title = f"{title}: {opening}" if title and opening else (title or opening or f"Clip at {start:.0f}s")
         aspect = w.get("aspect") or "9:16"
         if aspect not in SHAPES:
             raise StudioError(f"clip {n}: choose a reel (9:16) or a square (1:1)")
         chosen.append((title[:200], str(w.get("headline") or "").strip()[:80], start, end, w.get("look"), w.get("hook"), aspect,
-                       w.get("render", True)))
+                       w.get("render", True), (float(w["start"]), float(w["end"]))))
     out = []
-    for title, headline, start, end, look_, hook, aspect, then_render in chosen:
+    for title, headline, start, end, look_, hook, aspect, then_render, asked in chosen:
         p = workflow.create_project(db, title, f"Clip of {asset.title} from {start:.0f}s to {end:.0f}s",
                                     content_format=origin.content_format, channel=origin.channel, aspect=aspect)
         # a clip ends on its own last line, with no end card, and its thumbnail needs no title over its own captions
         p.edit = {"max_seconds": 120, "outro_text": "", "thumbnail_title": False, "framed": True}
         workflow.link_asset(db, p.id, asset.id)
         db.commit()
+        kit = branding_service.suggested(db, origin.channel)         # the channel's own branding kit, when it has one
+        if kit:
+            branding_service.apply(db, p, kit, user)
         # always a full look: without one, subtitles fall back to the much larger narration style
-        look_ = {kind: captions.look(kind, (look_ or {}).get(kind)) for kind in captions.LOOKS}
+        saved = captions.default_style(options.get(db, "clip_style"))          # the owner's own starting look, then this clip's changes
+        look_ = {kind: captions.look(kind, {**saved[kind], **overrides_of(look_, kind)}) for kind in captions.LOOKS}
         clip = {"id": "clip1", "asset_id": asset.id, "in": start, "out": end, "scene": None, "sound": True,
                 "text": headline, "fit": "crop"}
         timeline.save(db, p, {"clips": [clip], "muted": [], "captions": True, "look": look_, "hook": hook}, 0, user)
@@ -284,7 +295,10 @@ def make(db: Session, origin: Project, asset_id: int, wanted: list[dict], user: 
         workflow.log(db, origin.id, f"Made a clip: {title}")
         origin.research = {**(origin.research or {}), "clips": (origin.research or {}).get("clips", []) + [p.id]}
         db.commit()
-        out.append({"story_id": p.id, "title": title, "start": start, "end": end, "job_id": job.id})
+        moved = abs(asked[0] - start) > 0.05 or abs(asked[1] - end) > 0.05
+        out.append({"story_id": p.id, "title": title, "start": start, "end": end, "job_id": job.id, "requested": list(asked),
+                    **({"moved": True, "note": f"Asked for {asked[0]}-{asked[1]} s; cut at {start}-{end} s so it starts and ends on whole "
+                        "sentences. Ask with exact true to cut exactly where you say."} if moved else {})})
     return out
 
 

@@ -50,6 +50,9 @@ def refresh_status(db: Session, p: Project) -> str:
         voiced = (p.voiceover or {}).get("script_version") == p.script_version
         needs_voice = timeline.needs_voice(p, timeline.current(db, p))
         status = "awaiting_script_approval" if not p.script_approved else "rendering" if not needs_voice or voiced else "voiceover_generation"
+    elif timeline.current(db, p).get("clips") and db.query(ProjectAsset).filter_by(project_id=p.id).count():
+        # a video cut from footage has no script to write: say what it is waiting for
+        status = "needs_framing_approval" if reframe.problems(timeline.current(db, p)) else "editing"
     elif db.query(ProjectAsset).filter_by(project_id=p.id).count():
         status = "script_generation"
     else:

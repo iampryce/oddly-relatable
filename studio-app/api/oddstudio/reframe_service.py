@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import tempfile
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -12,6 +13,9 @@ from .errors import StudioError
 from .models import Asset, Job, Project
 from .queue import enqueue
 from .storage import LocalStorage, storage
+
+
+_drawing = threading.BoundedSemaphore(3)      # at most three pictures are drawn at once
 
 
 def clip_of(data: dict, clip_id: str) -> dict:
@@ -49,11 +53,19 @@ def view(db: Session, p: Project) -> dict:
             "clips": out, "problems": reframe.problems(data)}
 
 
-def start(db: Session, p: Project, user: str, clip: str | None, settings: dict | None) -> Job:
-    """Work out the framing in the background. Nothing on the timeline changes until it is done, and then only as a proposal."""
+def start(db: Session, p: Project, user: str, clip: str | None, settings: dict | None, replace: bool = False) -> Job:
+    """Work out the framing in the background. Nothing on the timeline changes until it is done, and then only as a proposal.
+    A framing that is approved, or has been changed by hand, is only replaced when asked for; the one it replaces is kept."""
     data = timeline.current(db, p)
     if clip:
         clip_of(data, clip)
+    if not replace:
+        worth = [str(n) for n, c in enumerate(data["clips"], 1) if (not clip or c["id"] == clip) and (c.get("reframe") or {}).get("shots")
+                 and (c["reframe"]["state"] == "approved" or any(s["manual"] for s in c["reframe"]["shots"]))]
+        if worth:
+            raise StudioError(f"Clip {', '.join(worth)} already has a framing that is approved or was changed by hand. Working it out again "
+                              "replaces it and it must be approved again; the old one is kept and can be restored. Ask again with replace "
+                              "set to confirm.")
     if not any(c["asset_id"] for c in data["clips"]):
         raise StudioError("put a clip on the timeline first")
     reframe.Settings.clean(settings)
@@ -77,7 +89,12 @@ def run(db: Session, p: Project, payload: dict, say) -> dict:
                                              lambda m, pct=None: say(m, pct))
     if not found:
         raise StudioError("none of the clips has a picture that can be framed")
-    save(db, p, payload.get("user", ""), lambda c: found.get(c["id"]))
+    def replaced(c):
+        new = found.get(c["id"])
+        if new is not None and c.get("reframe"):
+            new = {**new, "previous": {k: v for k, v in c["reframe"].items() if k != "previous"}}
+        return new
+    save(db, p, payload.get("user", ""), replaced)
     return {"clips": {k: len(v["shots"]) for k, v in found.items()}}
 
 
@@ -163,6 +180,40 @@ def discard(db: Session, p: Project, clip: str, revision: int, user: str) -> dic
     return view(db, p)
 
 
+def restore(db: Session, p: Project, clip: str, revision: int, user: str) -> dict:
+    """Bring back the framing this one replaced (it needs approving again; the current one is kept so this can be undone)."""
+    c = _checked(db, p, clip, revision)
+    before = c["reframe"].get("previous")
+    if not before:
+        raise StudioError("there is no earlier framing to bring back")
+
+    def change(item):
+        if item["id"] != clip:
+            return None
+        now = {k: v for k, v in item["reframe"].items() if k != "previous"}
+        back = {k: v for k, v in before.items() if k not in ("approved_by", "approved_at", "previous")}
+        return {**back, "state": "proposed", "previous": now}
+    save(db, p, user, change)
+    return view(db, p)
+
+
+def adjust_all(db: Session, p: Project, clip: str, revision: int, user: str, centre: float) -> dict:
+    """Hold the square at one position for every shot of the clip. The proposal needs approving again."""
+    c = _checked(db, p, clip, revision)
+    if isinstance(centre, bool) or not 0 <= float(centre) <= 1:
+        raise StudioError("the position must be between 0 (left) and 1 (right)")
+
+    def change(item):
+        if item["id"] != clip:
+            return None
+        shots = [{**s, "keys": [[s["start"], float(centre)], [s["end"], float(centre)]], "manual": True, "note": "Set by hand."}
+                 for s in item["reframe"]["shots"]]
+        moved = {k: v for k, v in item["reframe"].items() if k not in ("approved_by", "approved_at")}
+        return {**moved, "state": "proposed", "shots": shots}
+    save(db, p, user, change)
+    return view(db, p)
+
+
 def picture(db: Session, p: Project, clip: str, shot: int, at: float | None, centre: float | None) -> bytes:
     """One picture of a shot's decision (or of a position being tried): the frame, the window, and what the window shows."""
     c = clip_of(timeline.current(db, p), clip)
@@ -172,6 +223,7 @@ def picture(db: Session, p: Project, clip: str, shot: int, at: float | None, cen
     s = r["shots"][shot]
     t = min(max(at if at is not None else (s["start"] + s["end"]) / 2, s["start"]), s["end"] - 0.01)
     here = reframe.centre_at(s["keys"], t) if centre is None else min(max(centre, 0.0), 1.0)
-    asset = db.get(Asset, c["asset_id"])
-    with tempfile.TemporaryDirectory() as tmp:
-        return reframe.preview(source_file(asset, Path(tmp)), t, here, r["window"])
+    asset, window = db.get(Asset, c["asset_id"]), r["window"]
+    db.close()          # a picture takes seconds: give the connection back first, or a page of them starves every other request
+    with _drawing, tempfile.TemporaryDirectory() as tmp:
+        return reframe.preview(source_file(asset, Path(tmp)), t, here, window)

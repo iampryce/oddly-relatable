@@ -156,7 +156,13 @@ def merge(base: dict, over: dict) -> dict:
 def for_shape(config: dict, aspect: str) -> dict:
     """What a video of this shape uses: the kit's settings with that shape's own changes laid over them."""
     base = {k: v for k, v in config.items() if k != "formats"}
-    return merge(base, (config.get("formats") or {}).get(aspect, {}))
+    own = (config.get("formats") or {}).get(aspect, {})
+    out = merge(base, own)
+    mark, said = out.get("watermark") or {}, (own.get("watermark") or {})
+    if aspect == "1:1" and mark.get("y", 1) < 0.5 and "y" not in said:
+        # a square picture has its headline on the black above it: a mark in the top corner would sit on the headline
+        out["watermark"] = {**mark, "x": said.get("x", 0.94), "y": 0.74}
+    return out
 
 
 # ---- images --------------------------------------------------------------------------------------------------------

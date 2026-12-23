@@ -22,6 +22,8 @@ DEFAULTS: dict[str, dict] = {
         {"name": "Funny reaction", "text": "Me pretending everything is under control."},
         {"name": "Relationship", "text": "When she says she's not angry."},
         {"name": "Unexpected moment", "text": "I was not expecting that answer."}]},
+    # the look every new clip starts with, per kind ("top" text and "subtitles"): see captions.overrides for the fields
+    "clip_style": {"top": {}, "subtitles": {}},
     "youtube": {"privacy": "private", "category_id": "22", "made_for_kids": False},
 }
 

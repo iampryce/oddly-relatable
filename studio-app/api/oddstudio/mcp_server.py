@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from . import branding, branding_service, reframe_service, captioning, clipper, clips, discovery, editor, formats, oauth, playback, options, providers, rights, timeline, voice, workflow, youtube
+from . import branding, branding_service, captions, reframe_service, captioning, clipper, clips, discovery, editor, formats, oauth, playback, options, providers, rights, timeline, voice, workflow, youtube
 from .speech import service as speech_service
 from .agents import analyst, publisher, research, writer
 from .config import get_settings
@@ -246,6 +246,8 @@ class ClipPlan(BaseModel):
     end: float = Field(gt=0, description="seconds where it ends; 5 to 90 s after start, usually 20 to 60")
     title: str = Field(max_length=100, description="the clip's title")
     headline: str = Field("", max_length=80, description="optional short line shown at the top of the whole clip")
+    exact: bool = Field(False, description="true: cut exactly at start and end. false: the studio moves them to the nearest "
+                                           "sentence edges, and the reply says where they ended up")
     aspect: Literal["9:16", "1:1"] = Field("9:16", description="1:1 for a square picture on a black reel screen with the "
                                            "headline on the black above it (the usual choice unless the user asks for a full "
                                            "reel); 9:16 for a picture that fills the screen")
@@ -594,7 +596,9 @@ def register(server: MCPServer) -> None:
         if bool(candidate_id) == bool(asset_id):
             raise StudioError("give either candidate_id or asset_id")
         if asset_id:
-            return asset_view(db, _asset(db, asset_id), full=True)
+            full = asset_view(db, _asset(db, asset_id), full=True)      # the film's transcript and scene list are not rights
+            keep = ("asset_id", "kind", "title", "rights_status", "origin", "usable", "rights", "source_url", "acquired_at")
+            return {k: full[k] for k in keep if k in full}
         c = _candidate(db, candidate_id)
         view = candidate_view(c, full=True)
         confirmed = bool((c.permission or {}).get("confirmed_by"))
@@ -1033,11 +1037,24 @@ def register(server: MCPServer) -> None:
         return v
 
     @tool(WRITE)
-    def analyse_framing(db, story_id: int, clip_id: str | None = None, priority: Literal["faces", "action", "balanced"] | None = None):
+    def analyse_framing(db, story_id: int, clip_id: str | None = None, priority: Literal["faces", "action", "balanced"] | None = None,
+                        replace: bool = False):
         """Work out the framing in the background (one clip, or all): finds the shots and picks where the square sits in each.
-        It writes a proposal only: nothing is approved or rendered. Follow it with get_job_status, then get_framing."""
+        It writes a proposal only: nothing is approved or rendered. A framing that is approved or changed by hand is not
+        replaced unless replace is true (and then it needs approving again; the old one is kept: restore_framing brings it back).
+        Follow it with get_job_status, then get_framing."""
         settings = {"priority": priority} if priority else {}
-        return job_view(reframe_service.start(db, _story(db, story_id), _who(), clip_id, settings))
+        return job_view(reframe_service.start(db, _story(db, story_id), _who(), clip_id, settings, replace))
+
+    @tool(WRITE)
+    def set_framing_all_shots(db, story_id: int, clip_id: str, revision: int, centre: float):
+        """Hold the square at one position (0 left, 1 right) for every shot of a clip in one call. It needs approving again."""
+        return reframe_service.adjust_all(db, _story(db, story_id), clip_id, revision, _who(), centre)
+
+    @tool(WRITE)
+    def restore_framing(db, story_id: int, clip_id: str, revision: int):
+        """Bring back the framing the last analysis replaced. It needs approving again; the current one is kept."""
+        return reframe_service.restore(db, _story(db, story_id), clip_id, revision, _who())
 
     @tool(READ, images=True)
     def preview_framing_shot(db, story_id: int, clip_id: str, shot: int, centre: float | None = None):
@@ -1122,6 +1139,24 @@ def register(server: MCPServer) -> None:
         if j is None or j.status not in ("failed", "cancelled"):
             raise StudioError("only a failed or cancelled job can be retried")
         return job_view(enqueue(db, j.kind, project_id=j.project_id, payload=j.payload))
+
+    @tool(READ)
+    def get_default_clip_style(db):
+        """The look every new clip starts with (its text on top and its subtitles), and the fields you can set."""
+        return {"style": captions.default_style(options.get(db, "clip_style")), "fields": "font (sans, serif, mono), size, color, "
+                "outline, outline_color, background, background_opacity, position (0 top, 1 bottom), band_gap, margin, align; "
+                "subtitles also highlight"}
+
+    @tool(WRITE)
+    def set_default_clip_style(db, top: dict | None = None, subtitles: dict | None = None):
+        """Save the look new clips start with, for the text on top and the subtitles. Only the fields you give are changed. Clips
+        already made are not touched. Example: top {"font": "sans", "size": 72, "color": "#FFFFFF", "outline": 0, "band_gap": 48},
+        subtitles {"size": 68, "position": 0.62, "outline": 8}."""
+        now = captions.default_style(options.get(db, "clip_style"))
+        new = {"top": {**now["top"], **captions.overrides("top", top)}, "subtitles": {**now["subtitles"], **captions.overrides("subtitles", subtitles)}}
+        options.put(db, "clip_style", new)
+        db.commit()
+        return {"style": new}
 
     @tool(READ)
     def get_render_status(db, job_id: int):

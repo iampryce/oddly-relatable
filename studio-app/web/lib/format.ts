@@ -2,6 +2,7 @@ export const STATUS: Record<string, string> = {
   created: 'Just started', researching: 'Looking for footage', candidates_available: 'Results to check',
   awaiting_footage_approval: 'Pick your footage', rights_verification: 'Confirm permission',
   acquiring_footage: 'Downloading', analysing_footage: 'Studying the clip', script_generation: 'Ready for a script',
+  editing: 'Editing', needs_framing_approval: 'Needs framing approval',
   awaiting_script_approval: 'Approve the script', awaiting_visuals: 'Add visuals', voiceover_generation: 'Ready for voiceover', rendering: 'Making the video',
   awaiting_final_approval: 'Approve the video', ready_to_publish: 'Ready to publish', published: 'Published',
   failed: 'Something went wrong', cancelled: 'Cancelled',
@@ -17,6 +18,8 @@ export const NEXT: Record<string, string> = {
   acquiring_footage: 'The clip is downloading. This page updates by itself.',
   analysing_footage: 'The clip is being studied. This page updates by itself.',
   script_generation: 'Ask Claude to write the narration, or write it yourself.',
+  editing: 'Finish the cut, framing and subtitles, then make the video.',
+  needs_framing_approval: 'Open Framing, look at each shot, then approve it.',
   awaiting_script_approval: 'Read the script and approve it.',
   awaiting_visuals: 'Add a picture or video for every scene.',
   voiceover_generation: 'Make the voiceover.',
@@ -38,14 +41,14 @@ export function nextStep(s: {status: string; original?: boolean}): string {
 /** The same for original formats: script, visuals, voice, video, YouTube. */
 export const ORIGINAL_STEP: Record<string, number> = {
   created: 1, candidates_available: 2, awaiting_footage_approval: 2, rights_verification: 2, acquiring_footage: 2,
-  analysing_footage: 2, script_generation: 1, awaiting_visuals: 2, awaiting_script_approval: 1, voiceover_generation: 3,
+  analysing_footage: 2, script_generation: 1, editing: 3, needs_framing_approval: 3, awaiting_visuals: 2, awaiting_script_approval: 1, voiceover_generation: 3,
   rendering: 4, awaiting_final_approval: 4, ready_to_publish: 5, published: 6,
 };
 
 /** Where each state sits among the six steps of a video (1 = find footage). */
 export const STEP: Record<string, number> = {
   created: 1, researching: 1, candidates_available: 1, awaiting_footage_approval: 1, rights_verification: 1,
-  acquiring_footage: 2, analysing_footage: 2, script_generation: 3, awaiting_visuals: 3, awaiting_script_approval: 3, voiceover_generation: 4,
+  acquiring_footage: 2, analysing_footage: 2, script_generation: 3, editing: 3, needs_framing_approval: 3, awaiting_visuals: 3, awaiting_script_approval: 3, voiceover_generation: 4,
   rendering: 5, awaiting_final_approval: 5, ready_to_publish: 6, published: 7,
 };
 
