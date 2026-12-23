@@ -15,3 +15,6 @@ A 1:1 export of a wide film shows only part of the picture (a 16:9-ish frame at 
 - Settings (`reframe.Settings`): fps, min shot length, priority (faces | action | balanced), speed, steadiness, minimum face size.
 
 API: `/api/reframe/stories/{id}` (+ `/analyse`, `/clips/{clip}/shots/{n}`, `/approve`, `/discard`, `/shots/{n}.jpg`).
+
+## Claude connector tools
+`get_framing`, `analyse_framing`, `preview_framing_shot`, `adjust_framing_shot`, `approve_framing`, `discard_framing`. Approval is recorded under the connection's name; it renders and publishes nothing. Subtitles have the matching set: `get_subtitles`, `transcribe_clip`, `edit_subtitle_words`, `regenerate_subtitle_cues`, `edit_subtitle_cues`, `approve_subtitles`, `disable_subtitles`; and `retry_job` for failed jobs.

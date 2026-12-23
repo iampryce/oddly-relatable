@@ -40,7 +40,9 @@ get_caption_timeline get_caption_styles create_caption update_caption delete_cap
 preview_caption_timeline update_caption_timeline
 list_branding_kits get_branding_kit get_story_branding preview_branding apply_branding_kit
 create_branding_kit update_branding_kit duplicate_branding_kit remove_branding_kit set_channel_branding_kit
-set_story_branding_changes add_branding_picture approve_final_video""".split()
+set_story_branding_changes add_branding_picture approve_final_video
+get_framing analyse_framing preview_framing_shot adjust_framing_shot approve_framing discard_framing
+get_subtitles transcribe_clip edit_subtitle_words regenerate_subtitle_cues edit_subtitle_cues approve_subtitles disable_subtitles retry_job""".split()
 
 
 class McpServer(StudioTest):
@@ -348,6 +350,38 @@ class McpServer(StudioTest):
         self.db.commit()
         self.assertIn("out of date", self.refused("approve_final_video", story_id=sid, render_id=r2.id))   # stale: never approved
         self.assertTrue(self.call("remove_branding_kit", kit_id=new["id"])["archived"])         # in use: archived, not lost
+
+    def test_claude_can_run_the_whole_framing_flow(self):
+        from oddstudio import timeline as timeline_mod
+        from oddstudio.models import Asset, ProjectAsset
+        self.token = self.sign_in()[1]["access_token"]
+        story = workflow.create_project(self.db, "t", "p", aspect="1:1")
+        a = Asset(kind="footage", title="film", storage_key="f.mp4", duration=30.0, width=1280, height=720)
+        self.db.add(a)
+        self.db.commit()
+        self.db.add(ProjectAsset(project_id=story.id, asset_id=a.id))
+        self.db.commit()
+        made = {"version": 1, "state": "proposed", "span": [1.0, 10.0, a.id], "window": 0.3164, "source": [1280, 720],
+                "shots": [{"start": 1.0, "end": 10.0, "keys": [[1.0, 0.2], [10.0, 0.2]], "manual": False, "faces": 1, "fit": 1.0,
+                           "clipped": 0, "action": False, "note": ""}]}
+        clip = {"id": "clip1", "asset_id": a.id, "in": 1.0, "out": 10.0, "sound": True, "fit": "crop", "reframe": made}
+        timeline_mod.save(self.db, story, {"clips": [clip]}, 0, "test")
+        v = self.call("get_framing", story_id=story.id)
+        self.assertEqual(v["clips"][0]["status"], "proposed")
+        self.assertEqual(v["clips"][0]["reframe"]["shots"][0]["shot"], 0)
+        self.assertIn("approve", self.refused("render_video", story_id=story.id).lower())
+        moved = self.call("adjust_framing_shot", story_id=story.id, clip_id="clip1", shot=0, revision=v["revision"], centre=0.7)
+        self.assertTrue(moved["clips"][0]["reframe"]["shots"][0]["manual"])
+        self.assertIn("changed", self.refused("approve_framing", story_id=story.id, clip_id="clip1", revision=v["revision"]))   # old revision
+        with mock.patch("oddstudio.reframe_service.picture", return_value=b"\xff\xd8jpeg"):
+            self.call("preview_framing_shot", story_id=story.id, clip_id="clip1", shot=0, centre=0.5)
+        done = self.call("approve_framing", story_id=story.id, clip_id="clip1", revision=moved["revision"])
+        self.assertEqual(done["clips"][0]["status"], "approved")
+        self.assertEqual(self.call("discard_framing", story_id=story.id, clip_id="clip1", revision=done["revision"])["clips"][0]["status"], "none")
+        job = self.call("analyse_framing", story_id=story.id)
+        self.assertEqual(job["kind"], "reframe")
+        self.assertIn("only a failed", self.refused("retry_job", job_id=job["job_id"]))
+        self.assertEqual(self.call("get_subtitles", story_id=story.id, clip_id="clip1")["clip_id"], "clip1")
 
     def test_claude_looks_at_results_before_downloading(self):
         self.token = self.sign_in()[1]["access_token"]
