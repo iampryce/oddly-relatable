@@ -28,6 +28,7 @@ class Scene:
     text_to: float | None = None
     text_style: dict | None = None
     lines: list | None = None     # the owner's own subtitle lines: {start, end, words, style}, timed from the clip's start
+    reframe: list | None = None   # the approved shot-by-shot crop path: [(from, to, centre at from, centre at to)], seconds from the start
 
     @property
     def seconds(self) -> float:
@@ -49,13 +50,26 @@ def filled(width: int, height: int, focus: float, track: list | None) -> str:
             f"crop={width}:{height}:{position(focus, width, track)}:(ih-{height})/2")
 
 
+def moving(width: int, height: int, path: list, at: float = 0.0) -> str:
+    """The filled picture with a crop that follows `path`: straight lines between the planned positions, a jump only at a cut.
+    The position is the centre of the crop as a share of the picture's width, so it does not depend on the picture's size."""
+    def piece(a: float, b: float, x0: float, x1: float, last: bool) -> str:
+        span = f"gte(t,{a - at:.3f})" + ("" if last else f"*lt(t,{b - at:.3f})")
+        return f"{span}*({x0:.5f}+{x1 - x0:.5f}*(t-{a - at:.3f})/{max(b - a, 0.001):.3f})" if abs(x1 - x0) > 1e-5 else f"{span}*{x0:.5f}"
+    where = "+".join(piece(a, b, x0, x1, i == len(path) - 1) for i, (a, b, x0, x1) in enumerate(path))
+    return (f"[0:v]scale={width}:{height}:force_original_aspect_ratio=increase,"
+            f"crop={width}:{height}:'max(0,min(iw-{width},({where})*iw-{width}/2))':(ih-{height})/2")
+
+
 def video_filter(fit: str, focus: float, seconds: float, fade: bool, size: tuple[int, int] = (W, H),
-                 track: list | None = None) -> str:
+                 track: list | None = None, reframe: list | None = None, at: float = 0.0) -> str:
     width, height = size
     crop = []
     for at, f in track or []:      # where the track wants the whole picture, a crop holds still
         crop.append([at, f if f >= 0 else (crop[-1][1] if crop else focus)])
-    if fit not in ("crop", "auto"):
+    if reframe:       # planned and approved shot by shot: the picture is always filled
+        chain = moving(width, height, reframe, at)
+    elif fit not in ("crop", "auto"):
         chain = whole(width, height)
     elif fit == "crop" or all(f >= 0 for _, f in track or []):
         chain = "[0:v]" + filled(width, height, focus, crop)
@@ -83,7 +97,7 @@ def position(focus: float, width: int, track: list | None) -> str:
 def render_scene(scene: Scene, dst: Path, fit: str, original_volume: float, size: tuple[int, int] = (W, H)) -> None:
     secs = scene.seconds
     args = ["-ss", f"{scene.start:.3f}", "-t", f"{scene.end - scene.start:.3f}", *media.SAFE, "-i", str(scene.source)]
-    graph = [video_filter(fit, scene.focus, secs, scene.transition == "fade", size, scene.track)]
+    graph = [video_filter(fit, scene.focus, secs, scene.transition == "fade", size, scene.track, scene.reframe)]
     mix = []
     args += ["-f", "lavfi", "-t", f"{secs:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
     graph.append("[1:a]anull[silence]")

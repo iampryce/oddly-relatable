@@ -22,6 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, object_session
 
 from . import captions as text_look
+from . import reframe
 from .agents import writer
 from .errors import StudioError
 from .models import Asset, Project, RightsRecord, Timeline, TimelineRevision, now
@@ -90,6 +91,8 @@ def check(db: Session, p: Project, data: dict) -> dict:
                       "text": str(c.get("text") or "").strip()[:80], "sound": bool(c.get("sound"))})
         if track := followed(c.get("track"), focus):
             clips[-1]["track"] = track
+        if (framed := reframe.clean(c.get("reframe"))) is not None:
+            clips[-1]["reframe"] = framed
         if (subs := subtitles(c.get("subs"), n)) is not None:
             clips[-1]["subs"] = subs
         if state := subtitle_state(c.get("subtitles")):

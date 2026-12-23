@@ -8,7 +8,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from . import assets, branding, clipper, clips, compose, formats, media, moments, net, options, render, timeline, voice, workflow, youtube
+from . import assets, branding, clipper, clips, compose, formats, media, moments, net, options, reframe, render, timeline, voice, workflow, youtube
 from .agents import analyst
 from .config import get_settings
 from .errors import StudioError
@@ -130,7 +130,7 @@ def build_video(ctx: Ctx, p, *, preview: bool) -> dict:
     plan = timeline.layout(p, data)
     if not plan["clips"]:
         raise StudioError("put at least one clip on the timeline first")
-    problems = plan["problems"] + (timeline.subtitle_problems(data) if edit["captions"] else [])
+    problems = plan["problems"] + (timeline.subtitle_problems(data) if edit["captions"] else []) + reframe.problems(data)
     if not preview and problems:
         raise StudioError(" ".join(problems))
     spoken = [x for x in plan["lines"] if not x["muted"] and x["start"] is not None]
@@ -277,6 +277,11 @@ def speech(ctx: Ctx) -> dict:
     return speech_service.run(ctx.db, ctx.job, ctx.say)
 
 
+def reframing(ctx: Ctx) -> dict:
+    from . import reframe_service
+    return reframe_service.run(ctx.db, workflow.project(ctx.db, ctx.job.project_id), ctx.job.payload, ctx.say)
+
+
 def find_moments(ctx: Ctx) -> dict:
     asset = clips.source(ctx.db, ctx.job.payload["asset_id"])
     return {"asset_id": asset.id, "suggestions": clipper.analyse(ctx.db, asset, ctx.say)}
@@ -287,7 +292,7 @@ def frame(ctx: Ctx) -> dict:
                        then_render=ctx.job.payload.get("render", True))
 
 
-HANDLERS = {"moments": find_moments, "transcribe": transcribe_speech, "speech": speech, "frame": frame, "film": film, "shots": shots, "acquire": acquire, "analyze": analyze, "voiceover": voiceover, "render": render_video, "preview": preview_video, "publish": publish}
+HANDLERS = {"moments": find_moments, "transcribe": transcribe_speech, "speech": speech, "reframe": reframing, "frame": frame, "film": film, "shots": shots, "acquire": acquire, "analyze": analyze, "voiceover": voiceover, "render": render_video, "preview": preview_video, "publish": publish}
 
 
 def run_job(db: Session, job_id: int) -> Job | None:

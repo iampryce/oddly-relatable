@@ -6,7 +6,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from . import captions, clips, formats, options, render
+from . import captions, clips, formats, options, reframe, render
 from .models import Asset, Project
 
 
@@ -53,6 +53,7 @@ def scene(c: dict, asset: Asset, source: Path, heard: list[dict] | None) -> rend
         source=source, start=c["in"], end=c["out"], has_audio=asset.has_audio,
         words=clips.between(said, c["in"], c["out"]) if said and mine is None else None, lines=mine,
         track=[[max(at - c["in"], 0), f] for at, f in c["track"]] if c.get("track") else None,
+        reframe=reframe.segments(c["reframe"], c["in"], c["out"]) if reframe.status(c) in ("proposed", "approved") else None,
         focus=c.get("focus", 0.5), transition=c.get("transition", "cut"), fit=c.get("fit"), text=c.get("text", ""),
         text_from=0.0 if start is None else max(start - c["in"], 0.0), text_to=None if end is None else max(end - c["in"], 0.0),
         text_style=c.get("text_style"), sound=c.get("sound", False))

@@ -142,6 +142,7 @@ export default function TimelinePage() {
         <span role="status" className={`text-sm ${saved === 'failed' ? 'text-bad' : 'text-muted'}`}>{saved === 'saved' ? 'All changes saved' : saved === 'saving' ? 'Saving…' : 'Not saved'}</span>
         <button className="btn" onClick={undo} disabled={!history.length}><Undo2 size={16} aria-hidden />Undo</button>
         {clip?.sound && <Link className="btn" href={`/speech/${id}?clip=${clip.id}`}>Subtitles</Link>}
+        {view.aspect === '1:1' && <Link className="btn" href={`/framing/${id}`}>Framing</Link>}
         <Link className="btn" href={`/stories/${id}`}>Back to story</Link>
       </Header>
       <Problem error={saveError || action.error} />
