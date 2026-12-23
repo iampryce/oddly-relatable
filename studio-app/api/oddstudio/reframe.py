@@ -406,6 +406,14 @@ def problems(data: dict) -> list[str]:
     return out
 
 
+def path_of(clip: dict) -> list | None:
+    """The crop path the render AND every preview use for a clip: None when it has no framing to follow. The one place that
+    decides it, so the picture shown while editing cannot differ from the finished file."""
+    if status(clip) not in ("proposed", "approved"):
+        return None
+    return segments(clip["reframe"], clip["in"], clip["out"])
+
+
 def segments(r: dict, clip_in: float, clip_out: float) -> list[tuple[float, float, float, float]]:
     """The crop path as [(from, to, centre at from, centre at to)] in seconds from the clip's start, covering all of it. Inside a
     shot the centre is a straight line between its points; at a cut it jumps."""

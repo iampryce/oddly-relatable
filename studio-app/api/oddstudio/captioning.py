@@ -663,7 +663,7 @@ def picture_at(story: Story, t: float, work: Path, files: dict) -> Path:
     into = t - c["start"]
     fit = c.get("fit") or story.data.get("fit") or story.edit["fit"]
     focus = focus_at(c, into, fit)
-    path = reframe.segments(c["reframe"], c["in"], c["out"]) if reframe.status(c) in ("proposed", "approved") else None
+    path = reframe.path_of(c)
     graph = render.video_filter("blur" if focus < 0 else fit, max(focus, 0.0), FRAME, False, story.picture, reframe=path, at=into)
     seek = ["-ss", f"{c['in'] + into:.3f}"] if asset.duration else []
     media.ffmpeg(*seek, *media.SAFE, "-i", str(files[asset.id]), "-filter_complex", graph.removesuffix("[v]") + pad + "[v]",

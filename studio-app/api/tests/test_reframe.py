@@ -355,7 +355,7 @@ class RenderMatchesPlan(StudioTest):
         return c
 
     def check(self, c, name):
-        out = self.tmp / f"{name}.mp4"
+        out = self.tmp / f"result-{name}.mp4"
         render.render_scene(compose.scene(c, self.asset, self.src, None), out, "crop", 0.0, self.SIZE)
         story = SimpleNamespace(plan={"clips": [c]}, assets={1: self.asset}, picture=self.SIZE, page=self.SIZE, band=0,
                                 data={"fit": None}, edit={"fit": "blur"})
@@ -384,3 +384,33 @@ class RenderMatchesPlan(StudioTest):
         for track in ([[0, 0.5], [5.0, 0.3]], [[0, -1], [3.0, 0.4]], [[2.5, 0.9]]):
             self.assertEqual(render.video_filter("crop", 0.5, 6.0, False, self.SIZE, track, path), plain)
         self.assertEqual(render.video_filter("crop", 0.5, 6.0, False, self.SIZE, None, path, at=1.5).count("gte(t,-1.500)"), 1)
+
+    def test_the_path_is_clamped_before_the_first_key_and_after_the_last(self):
+        r = proposal(10.0, 19.0, "approved")
+        r["shots"] = [{**r["shots"][0], "start": 10.0, "end": 19.0, "keys": [[12.0, 0.3], [16.0, 0.7]]}]
+        path = reframe.segments(r, 10.0, 19.0)
+        self.assertEqual((path[0][0], path[0][2]), (0.0, 0.3))            # before the first key: held at it
+        self.assertEqual((path[-1][1], path[-1][3]), (9.0, 0.7))          # after the last: held, never carried on
+        self.assertTrue(all(0.0 <= v <= 1.0 for seg in path for v in seg[2:]))
+        self.assertIsNone(reframe.path_of({"asset_id": 1, "in": 10.0, "out": 19.0}))
+        self.assertEqual(reframe.path_of({"asset_id": 1, "in": 10.0, "out": 19.0, "reframe": r}), path)
+
+    def test_a_clip_far_into_a_long_file_with_few_keyframes(self):
+        far = self.tmp / "far.mp4"
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=green:s=1280x720:r=30:d=130",
+                        "-vf", "drawbox=x=0:w=427:h=720:c=red:t=fill,drawbox=x=853:w=427:h=720:c=blue:t=fill",
+                        "-c:v", "libx264", "-g", "600", "-pix_fmt", "yuv420p", str(far)], check=True)
+        self.src, self.asset = far, SimpleNamespace(id=1, has_audio=False, duration=130.0, storage_key="far.mp4")
+        c = self.clip(100.0, 109.0)
+        c["reframe"] = shifted(self.shots(), 90.0)
+        self.check(c, "far")
+        c = self.clip(102.5, 108.5)
+        c["reframe"] = shifted(self.shots(), 90.0)
+        self.check(c, "far-trimmed")
+
+
+def shifted(r: dict, by: float) -> dict:
+    """The same plan, `by` seconds later in the film."""
+    out = {**r, "span": [r["span"][0] + by, r["span"][1] + by, r["span"][2]]}
+    out["shots"] = [{**s, "start": s["start"] + by, "end": s["end"] + by, "keys": [[t + by, c] for t, c in s["keys"]]} for s in r["shots"]]
+    return out
