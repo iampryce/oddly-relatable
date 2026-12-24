@@ -208,4 +208,4 @@ def preview(config: dict, aspect: str, moment: str) -> bytes:
 def _frame(work: Path, ground: str, frame: tuple[int, int], pictures: list, over: str, at: float) -> None:
     """The ASS file is timed for a 10 s video: show the frame at `at` seconds into it."""
     media.ffmpeg("-f", "lavfi", "-i", f"color=c=0x{ground}:s={frame[0]}x{frame[1]}:r=10:d=10", *pictures, "-filter_complex",
-                 f"[0:v]ass=p.ass[t];{over}", "-map", "[v]", "-ss", f"{at:.2f}", "-frames:v", "1", "p.png", cwd=work)
+                 f"[0:v]ass=p.ass:{captions.ASS}[t];{over}", "-map", "[v]", "-ss", f"{at:.2f}", "-frames:v", "1", "p.png", cwd=work)

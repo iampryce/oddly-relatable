@@ -245,7 +245,7 @@ def assemble(scenes: list[Scene], work: Path, *, lines: list[Line] = (), fit: st
     if brand:       # the watermark and the end card's logo go on with the emoji, the same way
         emoji_on = [*emoji_on, *brand.overlays(brand_files or {}, work, canvas or size, sum(s.seconds for s in scenes), total, bool(card))]
     pictures, over = emoji.overlay_graph(emoji_on, args.count("-i"), "t", "v")
-    media.ffmpeg(*args, *pictures, "-filter_complex", f"[0:v]{f'pad={canvas[0]}:{canvas[1]}:0:{(canvas[1] - size[1]) // 2}:black,' if canvas else ''}ass=text.ass[t];{over};{audio}", "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}",
+    media.ffmpeg(*args, *pictures, "-filter_complex", f"[0:v]{f'pad={canvas[0]}:{canvas[1]}:0:{(canvas[1] - size[1]) // 2}:black,' if canvas else ''}ass=text.ass:{captions.ASS}[t];{over};{audio}", "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}",
                  "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "192k",
                  "-movflags", "+faststart", "final.mp4", cwd=work)
     return work / "final.mp4", total
@@ -257,6 +257,6 @@ def thumbnail(video: Path, at: float, title: str, work: Path, size: tuple[int, i
     text, emoji_on = emoji.layer(text, work)
     (work / "thumb.ass").write_text(text, encoding="utf-8")
     pictures, over = emoji.overlay_graph(emoji_on, 1, "t", "v")
-    media.ffmpeg("-i", "frame.jpg", *pictures, "-filter_complex", f"[0:v]ass=thumb.ass[t];{over}", "-map", "[v]", "-frames:v", "1",
+    media.ffmpeg("-i", "frame.jpg", *pictures, "-filter_complex", f"[0:v]ass=thumb.ass:{captions.ASS}[t];{over}", "-map", "[v]", "-frames:v", "1",
                  "-q:v", "3", "thumb.jpg", cwd=work)
     return work / "thumb.jpg"
