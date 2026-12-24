@@ -80,7 +80,7 @@ in `PROVIDERS`.
 | Variable | Default | |
 |---|---|---|
 | `SPEECH_PROVIDER` | `faster-whisper` | `faster-whisper` or `whisperx` |
-| `SPEECH_MODEL` | `base` | `tiny`, `base`, `small`, `medium`, `large-v3`… larger is slower and more accurate |
+| `SPEECH_MODEL` | `small` | `tiny`, `base`, `small`, `medium`, `large-v3`… larger is slower and more accurate |
 | `SPEECH_DEVICE` | `cpu` | `cuda` uses a GPU if the worker has one. A GPU is never required |
 | `SPEECH_COMPUTE_TYPE` | int8 on cpu, float16 on cuda | |
 | `SPEECH_VAD` | `true` | skips non-speech. Turn off if quiet speech is being dropped |
@@ -174,3 +174,6 @@ Verified here: the whole studio path with a stand-in engine, and the `faster-whi
 **WhisperX was tried and did not run**: `pip install whisperx` (3.7.2) with the newest CPU torch/torchaudio (2.11) installed, but importing it failed (`torchaudio` has no `AudioMetaData`; its pyannote dependency needs an older torchaudio). The provider code is written against WhisperX's documented API and has never produced a transcript. Before relying on it, install a matching torch/torchaudio pair in a separate worker image and run `SPEECH_PROVIDER=whisperx SPEECH_REAL_TEST=1 python -m unittest tests.test_speech_real`. Also not verified: GPU operation, non-English speech,
 and Story 16 itself (its transcript is made by running the job on the live studio after deploy; nothing was run against
 production data).
+
+### Why `small`
+Measured on the studio server (CPU, int8) on the same 90 s of film dialogue: `base` 15 s, 0.4 GB, mean word confidence 0.83, and it misheard whole phrases ("Pegasus, what's this here? It's" for "Pegasus wants to see us"; "save her success" for "savor success"). `small` 27 s, 1.0 GB, confidence 0.91, and heard both correctly. The worker's limit is 4 GiB and long films are heard in 10-minute parts, so `small` fits. Set `SPEECH_MODEL=base` to go back.
