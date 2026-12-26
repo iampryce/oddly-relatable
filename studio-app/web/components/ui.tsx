@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import {api} from '@/lib/api';
-import {STATUS, tone} from '@/lib/format';
+import {kindName, STATUS, tone, took} from '@/lib/format';
 
 const TONES = {good: 'bg-good/15 text-good', bad: 'bg-bad/15 text-bad', busy: 'bg-busy/15 text-busy', warn: 'bg-accent/15 text-accent', muted: 'bg-panel2 text-muted'};
 
@@ -44,14 +44,14 @@ export function Jobs({jobs, retry}: {jobs: any[]; retry?: (id: number) => void})
         <li key={j.id} className="py-3">
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <Badge value={j.status} />
-            <span className="font-medium capitalize">{j.kind}</span>
+            <span className="font-medium">{kindName(j.kind)}</span>
             {j.story && <Link className="link" href={`/stories/${j.project_id}`}>{j.story}</Link>}
-            <span className="ml-auto text-xs text-muted">{j.log?.trim().split('\n').pop()}</span>
+            <span className="ml-auto text-xs text-muted">{took(j.created_at, j.status === 'running' || j.status === 'queued' ? null : j.finished_at) && `${j.status === 'running' ? 'running for' : j.status === 'queued' ? 'waiting for' : 'took'} ${took(j.created_at, j.status === 'running' || j.status === 'queued' ? null : j.finished_at)} · `}{j.log?.trim().split('\n').pop()}</span>
             {(j.status === 'failed' || j.status === 'cancelled') && retry && <button className="btn" onClick={() => retry(j.id)}>Retry</button>}
             {(j.status === 'queued' || j.status === 'running') && <button className="btn btn-danger" onClick={() => api(`/jobs/${j.id}/cancel`, {method: 'POST'})}>Cancel</button>}
           </div>
           {j.status === 'running' && <div className="mt-2"><Progress value={j.progress} /></div>}
-          {j.error && <p className="mt-1 text-sm text-bad">{j.error}</p>}
+          {j.error && <details className="mt-1 text-sm"><summary className="cursor-pointer text-bad">This did not finish. Press Retry, or open for details.</summary><p className="mt-1 text-muted">{j.error}</p></details>}
         </li>
       ))}
     </ul>
