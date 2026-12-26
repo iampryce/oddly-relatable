@@ -86,9 +86,10 @@ def acquisition(provider: str, provider_downloads: bool, verdict: dict, license_
                        "Ask the creator for the original file and written permission, then import it here. Or choose another clip.")
     if permitted or verdict.get("status") == "allowed":
         return {"blocked": False, "why": "", "to_resolve": ""}
+    # Not blocked, but said plainly: the owner decides, and the credit line is still added where one is owed.
     if verdict.get("status") == "prohibited":
-        return blocked(f"Its licence ({verdict.get('license') or license_name}) does not allow commercial use or editing.", ask)
-    return blocked("No licence was found that allows this use.", ask)
+        return {"blocked": False, "why": f"Its licence ({verdict.get('license') or license_name}) does not allow commercial use or editing.", "to_resolve": ask}
+    return {"blocked": False, "why": "No licence was found that allows this use.", "to_resolve": ask}
 
 
 def credit_line(title: str, creator: str, license_name: str, source_url: str) -> str:

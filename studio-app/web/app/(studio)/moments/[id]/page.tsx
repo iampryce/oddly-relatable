@@ -51,7 +51,7 @@ export default function Moments() {
           <a className="link tap text-sm" href={f.page_url} target="_blank" rel="noreferrer">Watch and check it ↗</a>
           <label className="my-2 flex items-center gap-3 text-sm"><input type="checkbox" className="size-5 shrink-0" checked={checked.includes(f.identifier)}
             onChange={e => setChecked(o => e.target.checked ? [...o, f.identifier] : o.filter(x => x !== f.identifier))} />I checked that it is public domain</label>
-          <button className="btn w-full" disabled={!checked.includes(f.identifier) || !!action.busy || working}
+          <button className="btn w-full" disabled={!!action.busy || working}
             onClick={() => action.run(f.identifier, async () => { await api(`/stories/${id}/films`, {body: {identifier: f.identifier, checked: true}}); setFilms(null); setVideo(null); setPicked([]); })}>Get this film and cut it</button>
         </div>)}</div>}
         <div className="mt-3"><p className="sub mb-2">Or cut a long video of your own, one you have permission for, or a film for your commentary:</p><Upload projectId={Number(id)} onDone={reload} /></div>

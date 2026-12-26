@@ -130,7 +130,7 @@ def build_video(ctx: Ctx, p, *, preview: bool) -> dict:
     plan = timeline.layout(p, data)
     if not plan["clips"]:
         raise StudioError("put at least one clip on the timeline first")
-    problems = plan["problems"] + (timeline.subtitle_problems(data) if edit["captions"] else []) + reframe.problems(data)
+    problems = plan["problems"] + (timeline.subtitle_problems(data) if edit["captions"] else [])   # framing never blocks: a proposal is used as it is
     if not preview and problems:
         raise StudioError(" ".join(problems))
     spoken = [x for x in plan["lines"] if not x["muted"] and x["start"] is not None]

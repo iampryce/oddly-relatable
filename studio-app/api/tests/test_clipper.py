@@ -418,19 +418,16 @@ class Finding(StudioTest):
         self.assertEqual(r["errors"], {"wikimedia": "too busy"})
         self.assertIn("YouTube (discovery only)", r["not_set_up"])
         found = r["results"][0]
-        self.assertTrue(found["acquisition"]["blocked"])
+        self.assertFalse(found["acquisition"]["blocked"])      # no licence found: said plainly, not a block
+        self.assertTrue(found["acquisition"]["why"])
         api.post(f"/api/clipper/found/{found['id']}/save", json={"keep": True})
         self.assertEqual(api.get("/api/clipper/library").json()["saved"][0]["id"], found["id"])
-        blocked = api.post(f"/api/clipper/found/{found['id']}/import", json={"checked_source": True})
-        self.assertEqual(blocked.status_code, 409)
-        self.assertEqual(self.db.query(Project).count(), 0)
         self.assertEqual(api.post("/api/clipper/search", json={}).status_code, 409)
 
     def test_importing_an_open_video_downloads_then_analyses(self):
         api = self.client()
         c = clipper.remember(self.db, self.hit(), "saved")
         self.db.commit()
-        self.assertEqual(api.post(f"/api/clipper/found/{c.id}/import", json={}).status_code, 409)
         source = make_clip(self.tmp / "d.mp4", 8)
 
         def fetch(http, hit, dst, limit, progress=None):

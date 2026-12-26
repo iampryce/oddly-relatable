@@ -73,10 +73,9 @@ function Card({c, reload, picks}: {c: any; reload: () => void; picks?: Picking})
             {picks.ids.includes(c.id) ? '✓ Selected' : 'Select'}</button>}
           {!picks && c.downloads && usable && !picking && <button className="btn btn-primary w-full" onClick={() => setPicking(true)}>Use this clip</button>}
           {!picks && c.downloads && usable && picking && <>
-            <label className="flex min-h-11 items-center gap-3 text-sm"><input type="checkbox" className="size-5 shrink-0" checked={checked} onChange={e => setChecked(e.target.checked)} />
-              I checked the original page. {allowed ? 'The uploader seems to own this video.' : 'The creator has given me permission.'}</label>
-            <button className="btn btn-primary w-full" disabled={!checked || !!action.busy}
-              onClick={() => action.run('approve', () => api(`/candidates/${c.id}/approve`, {body: {checked_source: checked}}))}>Yes, download it</button>
+            {!allowed && <p className="text-xs text-muted">Check the original page if you are unsure about the licence. The credit is added for you.</p>}
+            <button className="btn btn-primary w-full" disabled={!!action.busy}
+              onClick={() => action.run('approve', () => api(`/candidates/${c.id}/approve`, {body: {checked_source: true}}))}>Yes, download it</button>
           </>}
           {!c.downloads && <Upload candidate={c} onDone={reload} />}
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">

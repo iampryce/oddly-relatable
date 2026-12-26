@@ -158,8 +158,9 @@ class Workflow(StudioTest):
                       rights=rights.assess("youtube", "creativeCommon"))
         self.db.add_all([c, y])
         self.db.commit()
-        for cid, body in [(c.id, {"checked_source": True}), (c.id, {"checked_source": False}), (y.id, {"checked_source": True})]:
-            self.assertEqual(api.post(f"/api/candidates/{cid}/approve", json=body).status_code, 409)
+        # A licence that does not allow reuse is a warning, not a block: the owner decides. A site that forbids downloading still cannot be.
+        self.assertEqual(api.post(f"/api/candidates/{y.id}/approve", json={"checked_source": True}).status_code, 409)
+        self.assertEqual(api.post(f"/api/candidates/{c.id}/approve", json={"checked_source": False}).status_code, 200)
 
     def test_interrupted_job_becomes_retryable(self):
         from oddstudio.queue import enqueue, claim, recover

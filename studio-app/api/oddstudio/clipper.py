@@ -193,8 +193,6 @@ def import_found(db: Session, cid: int, user: str, *, checked_source: bool) -> d
     gate = rights.acquisition(provider.name, provider.downloads, c.rights, c.license_name, False)
     if gate["blocked"]:
         raise StudioError(f"Cannot be imported. {gate['why']} {gate['to_resolve']}")
-    if not checked_source:
-        raise StudioError("open the source page and check the licence first")
     p = new_source(db, c.title)
     c.project_id = p.id
     job = workflow.approve_candidate(db, c.id, user, checked_source=True, then={"analyse": True})
