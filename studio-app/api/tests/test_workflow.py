@@ -44,6 +44,25 @@ class Workflow(StudioTest):
         self.assertIn("Sam", r.json()["rights"]["attribution"])
         self.assertTrue(r.json()["rights"]["commercial_use"])
 
+    def test_stock_site_licences_can_be_imported_by_hand(self):
+        api = self.client()
+        clip = make_clip(self.tmp / "p.mp4", 2)
+        pexels = dict(basis="licensed", license_name="Pexels License", creator="Ann", source_url="https://www.pexels.com/video/a-dog-123/")
+        r = self.upload(api, clip, **pexels)
+        self.assertEqual(r.status_code, 200, r.text)
+        rights = r.json()["rights"]
+        self.assertEqual((rights["status"], rights["license_name"], rights["commercial_use"], rights["modification"]), ("licensed", "Pexels License", True, True))
+        self.assertIn("Do not redistribute the clip unaltered", rights["restrictions"])       # the studio's own rules for Pexels clips
+        self.assertEqual(rights["license_url"], "https://www.pexels.com/license/")
+        px = self.upload(api, clip, basis="licensed", license_name="Pixabay Content License", source_url="https://pixabay.com/videos/x-1/")
+        self.assertEqual(px.status_code, 200, px.text)
+        # the ticked box is still needed, and the link must be on the site the licence belongs to
+        self.assertEqual(self.upload(api, clip, **pexels, confirm="false").status_code, 409)
+        for link in ("https://pixabay.com/videos/x-1/", "https://evilpexels.com/v", "https://pexels.com.evil.test/v", "https://example.com/pexels.com", "pexels.com/v", ""):
+            r = self.upload(api, clip, **{**pexels, "source_url": link})
+            self.assertEqual(r.status_code, 409, link)
+        self.assertEqual(self.upload(api, clip, **{**pexels, "license_name": "pexels license"}).status_code, 409)     # exact names only
+
     def test_full_production(self):
         api = self.client()
         pid = api.post("/api/stories", json={"prompt": "a small kindness"}).json()["id"]
