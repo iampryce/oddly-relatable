@@ -53,7 +53,7 @@ class Settings:
     whisper_cache: str = field(default_factory=lambda: _env("WHISPER_CACHE"))
     # speech engine for clip subtitles (see docs/SPEECH.md): the provider, its model, and where it runs
     speech_provider: str = field(default_factory=lambda: _env("SPEECH_PROVIDER", "faster-whisper"))
-    speech_model: str = field(default_factory=lambda: _env("SPEECH_MODEL", "base"))
+    speech_model: str = field(default_factory=lambda: _env("SPEECH_MODEL", "small"))
     speech_device: str = field(default_factory=lambda: _env("SPEECH_DEVICE", "cpu"))          # cpu | cuda
     speech_compute: str = field(default_factory=lambda: _env("SPEECH_COMPUTE_TYPE", ""))      # "" = int8 on cpu, float16 on cuda
     speech_vad: bool = field(default_factory=lambda: _env("SPEECH_VAD", "true").lower() != "false")

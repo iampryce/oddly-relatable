@@ -88,7 +88,7 @@ def transcribe(path: Path, words: bool = False, progress=None) -> dict:
     except ImportError:
         return {"available": False, "segments": []}
     try:
-        model = WhisperModel("base", device="cpu", compute_type="int8", download_root=get_settings().whisper_cache or None)
+        model = WhisperModel(get_settings().speech_model, device="cpu", compute_type="int8", download_root=get_settings().whisper_cache or None)
         segments, info = model.transcribe(str(path), vad_filter=True, word_timestamps=words)
         heard = []
         for s in segments:      # transcribed as they are read, so this is where the time goes
