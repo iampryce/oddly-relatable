@@ -24,3 +24,14 @@ export function needsYou(stories: Story[]): {id: number; title: string; status: 
 export function failedJobs<T extends {id: number; kind: string; status: string; project_id?: number | null}>(jobs: T[]): T[] {
   return jobs.filter(j => j.status === 'failed' && !jobs.some(o => o.id > j.id && o.kind === j.kind && o.project_id === j.project_id));
 }
+
+export type Group = 'all' | 'needs' | 'working' | 'ready' | 'posted';
+export const GROUPS: [Group, string][] = [['all', 'All'], ['needs', 'Needs you'], ['working', 'In progress'], ['ready', 'Ready'], ['posted', 'Posted']];
+
+/** Which filter a video belongs to. "Ready" means finished and waiting to be sent to YouTube. */
+export function groupOf(status: string): Exclude<Group, 'all'> {
+  if (status === 'published') return 'posted';
+  if (status === 'ready_to_publish') return 'ready';
+  if (status in ASK) return 'needs';
+  return 'working';
+}

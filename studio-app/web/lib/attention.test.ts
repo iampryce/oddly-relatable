@@ -15,3 +15,13 @@ test('a failed job that was run again later is not shown', () => {
     {id: 4, kind: 'reframe', status: 'failed', project_id: 2}];
   assert.deepEqual(failedJobs(jobs).map(j => j.id), [4]);
 });
+
+import {groupOf} from './attention.ts';
+test('each video belongs to exactly one filter', () => {
+  assert.equal(groupOf('published'), 'posted');
+  assert.equal(groupOf('ready_to_publish'), 'ready');
+  assert.equal(groupOf('needs_framing_approval'), 'needs');
+  assert.equal(groupOf('failed'), 'needs');
+  assert.equal(groupOf('rendering'), 'working');
+  assert.equal(groupOf('cancelled'), 'working');
+});
