@@ -1,6 +1,8 @@
 """The dashboard's routes. Rules live in workflow.py; these only read, validate and call it."""
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 import mimetypes
 import re
 import tempfile
@@ -599,6 +601,11 @@ def list_assets(db: Session = Depends(get_db)):
     return [asset_json(db, a) for a in db.query(Asset).order_by(Asset.id.desc())]
 
 
+# licence name -> (provider whose rules apply, the only site the original link may be on, the licence's page)
+STOCK_LICENCES = {"Pexels License": ("pexels", "pexels.com", "https://www.pexels.com/license/"),
+                  "Pixabay Content License": ("pixabay", "pixabay.com", "https://pixabay.com/service/license-summary/")}
+
+
 def _terms(db: Session, *, title: str, basis: str, kind: str, creator: str, source_url: str, license_name: str, license_url: str,
            evidence: str, project_id: int | None, candidate_id: int | None, confirm: bool) -> dict:
     """The rules for importing a file, checked before any of it is sent. Returns what the rights record is made from."""
@@ -618,12 +625,18 @@ def _terms(db: Session, *, title: str, basis: str, kind: str, creator: str, sour
         raise StudioError("confirm that you have the right to use this file")
     if basis == "permission" and (len(evidence.strip()) < 30 or not creator.strip()):
         raise StudioError("record the creator and who agreed, how and when (at least 30 characters)")
-    assessment = None
+    assessment, provider = None, "manual"
     if basis == "licensed":
-        assessment = rights.assess("manual", license_name, license_url, creator)
+        stock = STOCK_LICENCES.get(license_name.strip())
+        if stock:       # a stock site: the same rules as a clip found there, and the link must really be that site's
+            provider, domain, license_url = stock[0], stock[1], license_url or stock[2]
+            host = (urlsplit(source_url.strip()).hostname or "").lower()
+            if urlsplit(source_url.strip()).scheme not in ("http", "https") or not (host == domain or host.endswith("." + domain)):
+                raise StudioError(f"the original link must be a page on {domain}")
+        assessment = rights.assess(provider, license_name, license_url, creator)
         if assessment["status"] != "allowed" or not source_url.strip():
             raise StudioError("a licensed file needs a source link and a licence that allows commercial use and editing "
-                              "(CC0, CC BY, CC BY-SA or public domain)")
+                              "(CC0, CC BY, CC BY-SA, Public domain, Pexels License or Pixabay Content License)")
     candidate = db.get(Candidate, candidate_id) if candidate_id else None
     if candidate:
         project_id = candidate.project_id or project_id      # one saved in the clipper has no story yet
@@ -631,12 +644,13 @@ def _terms(db: Session, *, title: str, basis: str, kind: str, creator: str, sour
     if project_id:
         workflow.project(db, project_id)
     return dict(kind=kind, title=title, basis=basis, creator=creator, source_url=source_url, license_name=license_name,
-                license_url=license_url, evidence=evidence, assessment=assessment, candidate=candidate, project_id=project_id)
+                license_url=license_url, evidence=evidence, assessment=assessment, candidate=candidate, project_id=project_id,
+                provider=provider)
 
 
 async def _import(db: Session, t: dict, path: Path, user: str, staged: str | None = None) -> dict:
     candidate = t["candidate"]
-    record = workflow.make_rights(status=t["basis"], confirmed_by=user, provider=candidate.provider if candidate else "manual",
+    record = workflow.make_rights(status=t["basis"], confirmed_by=user, provider=candidate.provider if candidate else t.get("provider", "manual"),
                                   source_url=t["source_url"], creator=t["creator"], title=t["title"], license_name=t["license_name"],
                                   license_url=t["license_url"], evidence=t["evidence"], assessment=t["assessment"])
     asset = await run_in_threadpool(assets.store, db, path, kind=t["kind"], title=t["title"], record=record, staged=staged,
