@@ -95,3 +95,21 @@ export function sending(sent: number, total: number, ms: number): {percent: numb
   const wait = !rate || sent >= total ? '' : left < 60 ? ` · ${left < 10 ? 'a few seconds' : `about ${left} s`} left` : ` · about ${Math.ceil(left / 60)} min left`;
   return {percent, text: `${mb(sent)} of ${mb(total)} MB (${percent}%)${rate ? ` · ${mb(rate)} MB/s` : ''}${wait}`};
 }
+
+const KIND: Record<string, string> = {
+  render: 'Making the video', reframe: 'Choosing the framing', frame: 'Picking the picture', moments: 'Finding the best moments',
+  analysis: 'Studying the video', analyse: 'Studying the video', transcribe: 'Writing out what is said', voiceover: 'Making the voiceover',
+  download: 'Downloading', acquire: 'Downloading', publish: 'Sending to YouTube', upload: 'Sending to YouTube',
+};
+/** A task name a person would use. Unknown kinds are shown as they are, readable. */
+export function kindName(kind: string): string { return KIND[kind] || kind.replace(/[_-]/g, ' ').replace(/^./, c => c.toUpperCase()); }
+
+/** How long a task took, or has been running: "45 s", "3 min 20 s". */
+export function took(start?: string | null, end?: string | null, now: number = Date.now()): string {
+  if (!start) return '';
+  const zone = (iso: string) => new Date(/[zZ]|[+-]\d\d:\d\d$/.test(iso) ? iso : `${iso}Z`).getTime();
+  const sec = Math.max(0, Math.round(((end ? zone(end) : now) - zone(start)) / 1000));
+  if (sec < 60) return `${sec} s`;
+  if (sec < 3600) return `${Math.floor(sec / 60)} min ${sec % 60} s`;
+  return `${Math.floor(sec / 3600)} h ${Math.floor((sec % 3600) / 60)} min`;
+}

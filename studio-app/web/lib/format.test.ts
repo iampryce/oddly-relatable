@@ -22,3 +22,13 @@ test('upload progress in plain words', () => {
   assert.equal(sending(1, 0, 0).percent, 0);
   assert.equal(sending(2.5 * MB, 5 * MB, 500).text, '2.5 of 5 MB (50%)');
 });
+
+import {kindName, took} from './format.ts';
+test('task names and durations are plain words', () => {
+  assert.equal(kindName('render'), 'Making the video');
+  assert.equal(kindName('make_thing'), 'Make thing');
+  assert.equal(took('2026-12-01T10:00:00', '2026-12-01T10:00:45'), '45 s');
+  assert.equal(took('2026-12-01T10:00:00Z', '2026-12-01T10:03:20Z'), '3 min 20 s');
+  assert.equal(took(null), '');
+});
+test('hours', () => { assert.equal(took('2026-12-01T10:00:00Z', '2026-12-01T12:05:00Z'), '2 h 5 min'); });

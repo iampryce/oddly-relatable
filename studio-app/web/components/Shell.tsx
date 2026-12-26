@@ -6,8 +6,8 @@ import {ChevronDown, Clapperboard, FileText, Film, Home, Images, ListChecks, Log
 import {api} from '@/lib/api';
 
 type Item = [string, string, typeof Home];
-const MAIN: Item[] = [['/', 'Home', Home], ['/stories', 'My videos', Clapperboard], ['/clipper', 'Movie Clipper', Scissors], ['/library', 'Footage', Images], ['/branding', 'Branding kits', Palette], ['/published', 'Published', Send]];
-const MORE: Item[] = [['/scripts', 'Scripts', FileText], ['/voiceovers', 'Voices', Mic], ['/editor', 'Editor', Film], ['/queue', 'Progress', ListChecks]];
+const MAIN: Item[] = [['/', 'Home', Home], ['/stories', 'My videos', Clapperboard], ['/clipper', 'Movie Clipper', Scissors], ['/library', 'Footage', Images], ['/branding', 'Branding kits', Palette], ['/queue', 'Progress', ListChecks], ['/published', 'Published', Send]];
+const MORE: Item[] = [['/scripts', 'Scripts', FileText], ['/voiceovers', 'Voices', Mic], ['/editor', 'Editor', Film]];
 const SETUP: Item[] = [['/integrations', 'Connections', Plug], ['/settings', 'Settings', Settings]];
 
 export default function Shell({children}: {children: React.ReactNode}) {

@@ -225,17 +225,19 @@ export default function Story() {
       </Step>
 
       <Step n={at.video} title="Video" current={current} done={!!render?.approved && render.current}>
-        <div className="card flex flex-wrap items-start gap-5">
-          {render && <video key={render.url} src={render.url} poster={render.thumbnail} controls className="w-64 rounded-xl bg-black" />}
-          <div className="space-y-3">
-            {!!footage.length && <Link className="btn btn-primary" href={`/timeline/${id}`}>Open the video editor</Link>}
-            {!!s.timeline_revision && <p className="text-sm text-muted">Rendering uses your saved timeline.</p>}
-            <button className="btn" disabled={(scenes.length ? !s.script_approved || (s.has_narration && !s.voiceover.current) : !footage.length) || !!action.busy} onClick={() => post('render', '/render')}>{render ? 'Render again' : 'Render video'}</button>
-            {render && !render.current && <p className="text-sm text-accent">This video is from an older script or timeline.</p>}
-            {render?.credits && <p className="max-w-md whitespace-pre-line text-xs text-muted">{render.credits}</p>}
-            {render?.current && !render.approved && <button className="btn btn-primary block" onClick={() => post('ok', '/render/approve', {render_id: render.id})}>Approve this video</button>}
-            {render && <a className="btn" href={render.url} download>Download MP4</a>}
+        <div className="card space-y-4">
+          {render && <video key={render.url} src={render.url} poster={render.thumbnail} controls className="mx-auto max-h-[70vh] w-full max-w-md rounded-xl bg-black" />}
+          {render?.current && !render.approved && <p className="text-center text-sm text-muted">Watch it all the way through, then approve it. Nothing is sent to YouTube until you publish.</p>}
+          <div className="mx-auto flex max-w-md flex-col gap-2">
+            {render?.current && !render.approved && <button className="btn btn-primary min-h-12 text-base" onClick={() => post('ok', '/render/approve', {render_id: render.id})}>Approve this video</button>}
+            {render && <a className="btn min-h-12 text-base" href={render.url} download>Download MP4</a>}
+            {s.aspect === '1:1' && !!footage.length && <Link className="btn min-h-12 text-base" href={`/framing/${id}`}>Check the framing</Link>}
+            {!!footage.length && <Link className="btn min-h-12 text-base" href={`/timeline/${id}`}>Open the video editor</Link>}
+            <button className="btn min-h-12 text-base" disabled={(scenes.length ? !s.script_approved || (s.has_narration && !s.voiceover.current) : !footage.length) || !!action.busy} onClick={() => post('render', '/render')}>{render ? 'Render again' : 'Render video'}</button>
           </div>
+          {!!s.timeline_revision && <p className="text-center text-sm text-muted">Rendering uses your saved timeline.</p>}
+          {render && !render.current && <p className="text-center text-sm text-accent">This video is from an older script or timeline.</p>}
+          {render?.credits && <p className="mx-auto max-w-md whitespace-pre-line text-xs text-muted">{render.credits}</p>}
         </div>
       </Step>
 

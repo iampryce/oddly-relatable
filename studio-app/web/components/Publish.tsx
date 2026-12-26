@@ -17,6 +17,8 @@ export default function Publish({s, reload}: {s: any; reload: () => void}) {
       <button className="btn" disabled={!s.render || !!action.busy} onClick={() => action.run('draft', () => api(`/stories/${s.id}/youtube/draft`, {method: 'POST'}))}>Draft title and description</button>
       <Problem error={action.error} />
       {meta.title !== undefined && <>
+        <div className="flex flex-wrap gap-2"><button type="button" className="btn min-h-10" onClick={() => navigator.clipboard?.writeText(meta.title || '')}>Copy title</button>
+          <button type="button" className="btn min-h-10" onClick={() => navigator.clipboard?.writeText(meta.description || '')}>Copy description</button></div>
         <label className="block"><span className="label">Title</span><input className="input" maxLength={100} value={meta.title} onChange={e => setMeta({...meta, title: e.target.value})} /></label>
         <label className="block"><span className="label">Description (credits must stay)</span><textarea className="input" rows={9} value={meta.description} onChange={e => setMeta({...meta, description: e.target.value})} /></label>
         <label className="block"><span className="label">Thumbnail words (applied at the next render)</span><input className="input" maxLength={60} value={meta.thumbnail_text || ''} onChange={e => setMeta({...meta, thumbnail_text: e.target.value})} /></label>

@@ -2,15 +2,20 @@
 import Link from 'next/link';
 import {useRouter} from 'next/navigation';
 import {useState} from 'react';
-import {ArrowRight, ChevronRight, Video} from 'lucide-react';
+import {ArrowRight, ChevronRight, Scissors, Video} from 'lucide-react';
 import {api} from '@/lib/api';
 import {useAction, useData} from '@/lib/hooks';
 import {nextStep} from '@/lib/format';
+import {failedJobs, needsYou} from '@/lib/attention';
 import {Badge, Problem} from '@/components/ui';
 
 export default function Home() {
   const {data, error} = useData<any>('/overview', 4000);
   const connections = useData<any>('/integrations');
+  const all = useData<any[]>('/stories', 6000);
+  const jobs = useData<any[]>('/jobs', 6000);
+  const todo = needsYou(all.data || []).filter(s => s.status !== 'failed');
+  const failed = failedJobs(jobs.data || []).slice(0, 3);
   const [prompt, setPrompt] = useState('');
   const options = useData<any>('/formats');
   const [kind, setKind] = useState('comedy');
@@ -29,7 +34,25 @@ export default function Home() {
   return (
     <div className="mx-auto max-w-3xl pt-6 md:pt-14">
       <Problem error={error || action.error} />
-      <h1 className="h1 mb-5 text-center">What shall we make today?</h1>
+      {(!!todo.length || !!failed.length) && (
+        <section className="mb-8 rounded-2xl border border-accent/40 bg-panel p-4" aria-label="Needs you">
+          <h2 className="mb-2 text-base font-semibold">Needs you ({todo.length + failed.length})</h2>
+          <ul className="divide-y divide-line">
+            {todo.slice(0, 5).map(s => (
+              <li key={s.id}><Link href={`/stories/${s.id}`} className="flex min-h-12 items-center gap-3 py-2 hover:text-accent">
+                <span className="min-w-0 flex-1"><span className="block truncate font-medium first-letter:uppercase">{s.title}</span><span className="block text-sm text-muted">{s.ask}</span></span>
+                <ChevronRight size={18} className="text-muted" aria-hidden /></Link></li>
+            ))}
+            {failed.map(j => (
+              <li key={`j${j.id}`}><Link href="/queue" className="flex min-h-12 items-center gap-3 py-2 hover:text-accent">
+                <span className="min-w-0 flex-1"><span className="block truncate font-medium">{j.story || 'A task'} did not finish</span><span className="block text-sm text-muted">Open Progress to see what happened and try again</span></span>
+                <ChevronRight size={18} className="text-muted" aria-hidden /></Link></li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <div className="mb-6 flex justify-center"><Link href="/clipper" className="btn btn-primary min-h-12 px-6 text-base"><Scissors size={18} aria-hidden />Make a clip from a film or video</Link></div>
+      <h1 className="h1 mb-5 text-center">Or start a new video from an idea</h1>
       <div className="mb-3 flex flex-wrap justify-center gap-2" role="radiogroup" aria-label="Content format">
         {options.data?.formats.map((f: any) => (
           <button key={f.key} type="button" role="radio" aria-checked={kind === f.key} onClick={() => setKind(f.key)}
