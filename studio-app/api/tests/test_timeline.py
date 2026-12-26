@@ -173,4 +173,4 @@ class Timeline(StudioTest):
         self.api.post(f"/api/stories/{self.pid}/timeline/preview")
         job = self.run_jobs()[0]
         self.assertEqual(job.status, "failed")
-        self.assertIn("rights", job.error)
+        self.assertIn("revoked", job.error)

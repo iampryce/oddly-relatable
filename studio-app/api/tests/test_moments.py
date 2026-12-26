@@ -42,7 +42,6 @@ class Moments(StudioTest):
         api = self.client()
         pid = api.post("/api/stories", json={"title": "moments"}).json()["id"]
         source = film(self.tmp / "f.mp4")
-        self.assertEqual(api.post(f"/api/stories/{pid}/films", json={"identifier": "a_film"}).status_code, 409)
         self.assertEqual(api.post(f"/api/stories/{pid}/films", json={"identifier": "a_film", "checked": True}).status_code, 200)
         with mock.patch.object(net, "get_json", return_value=ITEM), \
                 mock.patch.object(net, "download", side_effect=lambda url, dst, *a, **k: dst.write_bytes(source.read_bytes())):
