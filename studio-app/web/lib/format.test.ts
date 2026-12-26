@@ -31,3 +31,4 @@ test('task names and durations are plain words', () => {
   assert.equal(took('2026-12-01T10:00:00Z', '2026-12-01T10:03:20Z'), '3 min 20 s');
   assert.equal(took(null), '');
 });
+test('hours', () => { assert.equal(took('2026-12-01T10:00:00Z', '2026-12-01T12:05:00Z'), '2 h 5 min'); });

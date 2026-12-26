@@ -109,5 +109,7 @@ export function took(start?: string | null, end?: string | null, now: number = D
   if (!start) return '';
   const zone = (iso: string) => new Date(/[zZ]|[+-]\d\d:\d\d$/.test(iso) ? iso : `${iso}Z`).getTime();
   const sec = Math.max(0, Math.round(((end ? zone(end) : now) - zone(start)) / 1000));
-  return sec < 60 ? `${sec} s` : `${Math.floor(sec / 60)} min ${sec % 60} s`;
+  if (sec < 60) return `${sec} s`;
+  if (sec < 3600) return `${Math.floor(sec / 60)} min ${sec % 60} s`;
+  return `${Math.floor(sec / 3600)} h ${Math.floor((sec % 3600) / 60)} min`;
 }

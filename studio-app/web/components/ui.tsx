@@ -37,6 +37,13 @@ export function Thumb({src, className = ''}: {src?: string; className?: string})
     : <div className={`grid w-full place-items-center rounded-lg bg-ink text-xs text-muted ${className}`}>No preview</div>;
 }
 
+function duration(j: any): string {
+  const live = j.status === 'running' || j.status === 'queued';
+  if (!live && !j.finished_at) return '';
+  const t = took(j.created_at, live ? null : j.finished_at);
+  return t ? `${j.status === 'running' ? 'running for' : j.status === 'queued' ? 'waiting for' : 'took'} ${t} · ` : '';
+}
+
 export function Jobs({jobs, retry}: {jobs: any[]; retry?: (id: number) => void}) {
   return (
     <ul className="divide-y divide-line">
@@ -46,7 +53,7 @@ export function Jobs({jobs, retry}: {jobs: any[]; retry?: (id: number) => void})
             <Badge value={j.status} />
             <span className="font-medium">{kindName(j.kind)}</span>
             {j.story && <Link className="link" href={`/stories/${j.project_id}`}>{j.story}</Link>}
-            <span className="ml-auto text-xs text-muted">{took(j.created_at, j.status === 'running' || j.status === 'queued' ? null : j.finished_at) && `${j.status === 'running' ? 'running for' : j.status === 'queued' ? 'waiting for' : 'took'} ${took(j.created_at, j.status === 'running' || j.status === 'queued' ? null : j.finished_at)} · `}{j.log?.trim().split('\n').pop()}</span>
+            <span className="ml-auto text-xs text-muted">{duration(j)}{j.log?.trim().split('\n').pop()}</span>
             {(j.status === 'failed' || j.status === 'cancelled') && retry && <button className="btn" onClick={() => retry(j.id)}>Retry</button>}
             {(j.status === 'queued' || j.status === 'running') && <button className="btn btn-danger" onClick={() => api(`/jobs/${j.id}/cancel`, {method: 'POST'})}>Cancel</button>}
           </div>
