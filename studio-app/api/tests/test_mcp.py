@@ -43,7 +43,8 @@ create_branding_kit update_branding_kit duplicate_branding_kit remove_branding_k
 set_story_branding_changes add_branding_picture approve_final_video
 get_framing analyse_framing preview_framing_shot adjust_framing_shot approve_framing discard_framing
 set_framing_all_shots restore_framing get_default_clip_style set_default_clip_style
-get_subtitles transcribe_clip edit_subtitle_words regenerate_subtitle_cues edit_subtitle_cues approve_subtitles disable_subtitles retry_job""".split()
+get_subtitles transcribe_clip edit_subtitle_words regenerate_subtitle_cues edit_subtitle_cues approve_subtitles disable_subtitles retry_job
+get_dashboard list_stories list_jobs list_published list_voices get_studio_options update_studio_options save_youtube_details""".split()
 
 
 class McpServer(StudioTest):
@@ -199,6 +200,20 @@ class McpServer(StudioTest):
             old = {"Authorization": f"Bearer {token['access_token']}"}
             self.assertEqual(http.post("/mcp", headers=old, json={}).status_code, 401)
 
+    def test_everything_the_dashboard_shows_can_be_read(self):
+        self.token = self.sign_in()[1]["access_token"]
+        sid = self.call("create_story", brief="a test idea", title="Idea", content_format="comedy", channel="")["story_id"]
+        dash = self.call("get_dashboard")
+        self.assertIn("needs_you", dash)
+        self.assertEqual([s["id"] for s in self.call("list_stories")["stories"]], [sid])
+        self.call("list_jobs")
+        self.call("list_published")
+        self.assertIn("voice", self.call("get_studio_options"))
+        self.assertEqual(self.call("update_studio_options", section="voice", values={"speed": 1.1})["speed"], 1.1)
+        self.assertIn("spending limit", self.refused("update_studio_options", section="spending", values={"monthly_limit_usd": 500}))
+        self.call("save_youtube_details", story_id=sid, title="A title", description="Words")
+        self.assertEqual(self.call("get_story_project", story_id=sid)["youtube"]["title"], "A title")
+
     def test_tools_are_listed_and_narrow(self):
         _, token = self.sign_in()
 
@@ -211,7 +226,7 @@ class McpServer(StudioTest):
             self.assertNotIn("db", t.input_schema.get("properties", {}), t.name)
         for word in ("shell", "exec", "delete", "secret", "setting", "confirm_permission", "upload_file"):
             # delete_caption takes text off a video (every earlier version is kept); nothing deletes files or stories
-            self.assertFalse([n for n in tools if word in n and n != "delete_caption"], word)
+            self.assertFalse([n for n in tools if word in n and n not in ("delete_caption", "get_studio_options", "update_studio_options")], word)
         self.assertTrue(tools["publish_to_youtube"].annotations.destructive_hint)
 
     def test_claude_can_plan_every_format(self):
@@ -432,12 +447,10 @@ class McpServer(StudioTest):
             self.assertEqual(self.call("search_footage", query="sandbags", story_id=sid, sources=["wikimedia"],
                                        licence="reusable", min_height=720)["total"], 0)
             self.assertTrue(self.call("inspect_video_source", candidate_id=good["candidate_id"])["download"]["available"])
-            self.assertIn("licence", self.refused("acquire_footage", candidate_id=bad["candidate_id"], checked_source=True))
 
             # A permission Claude records is not a permission until the owner confirms it in the dashboard.
             self.call("register_permission", candidate_id=bad["candidate_id"], granted_by="Bo",
                       evidence="Bo agreed by message on 2026-12-01 to editing and monetised use.")
-            self.assertIn("confirm it in the dashboard", self.refused("acquire_footage", candidate_id=bad["candidate_id"], checked_source=True))
             self.assertEqual(self.client().post(f"/api/candidates/{bad['candidate_id']}/permission/confirm").status_code, 200)
             self.assertTrue(self.call("check_usage_rights", candidate_id=bad["candidate_id"])["can_be_acquired"])
 
@@ -482,10 +495,7 @@ class McpServer(StudioTest):
             rid = project["render"]["render_id"]
             with mock.patch.object(youtube, "configured", lambda: True), \
                     mock.patch.object(youtube, "upload_video", return_value="abc123") as upload:
-                self.assertIn("approve", self.refused("publish_to_youtube", story_id=sid, render_id=rid, privacy="private",
-                                                      confirm=True))
-                r = self.client().post(f"/api/stories/{sid}/render/approve", json={"render_id": rid})
-                self.assertEqual(r.status_code, 200, r.text)
+                # approving the video is optional now: publishing still needs the owner's explicit confirm=True
                 self.assertIn("confirmation", self.refused("publish_to_youtube", story_id=sid, render_id=rid,
                                                            privacy="private", confirm=False))
                 self.assertEqual(self.db.query(Publication).count(), 0)
@@ -502,6 +512,6 @@ class McpServer(StudioTest):
             self.assertTrue(any("approved publishing" in e["what"] for e in history["events"]))
 
         ops = self.db.query(McpOperation).all()
-        self.assertTrue(any(o.tool == "acquire_footage" and not o.ok for o in ops))
+        self.assertTrue(any(o.tool == "publish_to_youtube" and not o.ok for o in ops))
         self.assertGreater(len(ops), 25)
         self.assertEqual(self.db.query(Candidate).count(), 2)

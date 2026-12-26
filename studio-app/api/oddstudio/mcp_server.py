@@ -1029,7 +1029,7 @@ def register(server: MCPServer) -> None:
     def get_framing(db, story_id: int):
         """Shot-by-shot framing of a square story: for each clip, its state (none, proposed, approved, stale), the shots, where
         the square sits in each (0 left, 1 right) and warnings (faces that do not fit, faces cut). The top-level `revision`
-        is needed by the tools that change it. A clip whose framing is proposed cannot be rendered until it is approved."""
+        is needed by the tools that change it. A proposed framing is used by the render as it is: approving it is optional."""
         v = reframe_service.view(db, _story(db, story_id))
         for c in v["clips"]:
             for n, sh in enumerate((c["reframe"] or {}).get("shots", [])):
@@ -1139,6 +1139,62 @@ def register(server: MCPServer) -> None:
         if j is None or j.status not in ("failed", "cancelled"):
             raise StudioError("only a failed or cancelled job can be retried")
         return job_view(enqueue(db, j.kind, project_id=j.project_id, payload=j.payload))
+
+    @tool(READ)
+    def get_dashboard(db):
+        """What the Home page shows: counts by status, the latest videos and tasks, spend, and what needs the owner (videos to
+        approve, failed tasks)."""
+        from . import routes
+        d = routes.overview(db)
+        needs = [{"story_id": s["id"], "title": s["title"], "status": s["status"]} for s in routes.stories(db)
+                 if s["status"] in ("awaiting_final_approval", "awaiting_script_approval", "awaiting_visuals", "ready_to_publish", "failed",
+                                    "rights_verification", "awaiting_footage_approval")]
+        return {**{k: d[k] for k in ("counts", "media", "published", "spend", "limit", "jobs")}, "needs_you": needs}
+
+    @tool(READ)
+    def list_stories(db):
+        """Every video (My videos page): id, title, status, format, shape, length, channel."""
+        from . import routes
+        return {"stories": [{k: s[k] for k in ("id", "title", "status", "format_name", "aspect", "target_seconds", "channel", "updated_at")}
+                            for s in routes.stories(db)]}
+
+    @tool(READ)
+    def list_jobs(db):
+        """The Progress page: the 60 latest tasks with status, progress, error and the last log line."""
+        from . import routes
+        return {"jobs": routes.jobs(db)}
+
+    @tool(READ)
+    def list_published(db):
+        """The Published page: videos sent to YouTube."""
+        from . import routes
+        return {"published": routes.published(db)}
+
+    @tool(READ)
+    def list_voices(db):
+        """The voices that can be used for narration, and the current voice settings."""
+        from . import routes
+        return routes.voices(db)
+
+    @tool(READ)
+    def get_studio_options(db):
+        """The studio's options by section (brand, voice, edit, clip_style, youtube, clip_captions, spending). No keys or passwords."""
+        return {k: options.get(db, k) for k in options.DEFAULTS}
+
+    @tool(WRITE)
+    def update_studio_options(db, section: str, values: dict):
+        """Change one options section (names and fields: get_studio_options). Only the fields you give change. The monthly spending
+        limit, keys, passwords and storage can only be changed by the owner in Settings."""
+        if section == "spending":
+            raise StudioError("the spending limit can only be changed by the owner in Settings")
+        return options.put(db, section, values)
+
+    @tool(WRITE)
+    def save_youtube_details(db, story_id: int, title: str, description: str = "", hashtags: list[str] | None = None, thumbnail_text: str = ""):
+        """Save the YouTube title, description, hashtags and thumbnail words for a video. Nothing is sent to YouTube."""
+        workflow.set_youtube(db, _story(db, story_id), {"title": title[:100], "description": description[:5000],
+                                                          "hashtags": hashtags or [], "thumbnail_text": thumbnail_text[:60]})
+        return {"saved": True}
 
     @tool(READ)
     def get_default_clip_style(db):

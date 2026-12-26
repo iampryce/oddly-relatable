@@ -33,9 +33,8 @@ export default function SelectionBar({items, remove, reload}: {items: any[]; rem
           <button type="button" className="tap shrink-0 text-muted hover:text-bad" aria-label={`Remove ${c.title}`} onClick={() => remove(c.id)} disabled={busy}>✕</button>
         </li>)}
       </ul>
-      <label className="flex min-h-11 items-center gap-3 text-sm"><input type="checkbox" className="size-5 shrink-0" checked={confirmed === set} onChange={e => setConfirmed(e.target.checked ? set : '')} />
-        I checked the original page of each. Each uploader seems to own the video, or the creator gave me permission.</label>
-      <button type="button" className="btn btn-primary w-full sm:w-auto" disabled={confirmed !== set || busy} onClick={download}>
+      <p className="mb-2 text-xs text-muted">The link to each original page is above. The credit line is added to the video description where one is owed.</p>
+      <button type="button" className="btn btn-primary w-full sm:w-auto" disabled={busy} onClick={download}>
         {busy ? 'Adding…' : `Download ${items.length} clip${items.length > 1 ? 's' : ''}`}</button>
       <Problem error={error} />
     </div>

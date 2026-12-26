@@ -497,8 +497,6 @@ class Film(BaseModel):
 @router.post("/stories/{pid}/films")
 def add_film(pid: int, body: Film, db: Session = Depends(get_db), user: str = Depends(current_user)):
     workflow.project(db, pid)
-    if not body.checked:
-        raise StudioError("open the film's page and check that it really is public domain first")
     return job_json(enqueue(db, "film", project_id=pid, payload={"identifier": body.identifier, "user": user}))
 
 

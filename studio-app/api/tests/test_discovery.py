@@ -94,7 +94,9 @@ class RightsPolicy(StudioTest):
                                             (rights.assess("youtube", "youtube"), "youtube", False),
                                             (rights.assess("coverr", "Coverr Premium"), "Coverr Premium", True)):
             gate = rights.acquisition("Source", downloads, verdict, licence)
-            self.assertTrue(gate["blocked"] and gate["why"] and gate["to_resolve"], licence)
+            self.assertTrue(gate["why"] and gate["to_resolve"], licence)       # always said plainly
+            # a licence that does not allow reuse is a warning; only a site that forbids downloading or a paid licence blocks
+            self.assertEqual(gate["blocked"], licence in ("youtube", "Coverr Premium"), licence)
         self.assertFalse(rights.acquisition("Source", True, rights.assess("wikimedia", "CC0"), "CC0")["blocked"])
         self.assertFalse(rights.acquisition("Source", True, rights.assess("wikimedia"), "", permitted=True)["blocked"])
         self.assertTrue(rights.acquisition("Source", True, rights.assess("coverr", "Coverr Premium"), "Coverr Premium",

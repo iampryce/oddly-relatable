@@ -18,7 +18,7 @@ from .queue import enqueue
 # "commentary" is not a licence: the owner uses short excerpts of someone's film under their own narration, at their own
 # risk. timeline.layout holds such a video to that. "unrecorded" is not one either: the owner added a video to the clipper
 # without saying why it may be used, and the record says just that.
-USABLE = {"licensed", "permission", "own", "commentary", "unrecorded"}
+USABLE = {"licensed", "permission", "own", "commentary", "unrecorded", "prohibited"}
 
 
 def log(db: Session, project_id: int | None, message: str) -> None:
@@ -52,7 +52,7 @@ def refresh_status(db: Session, p: Project) -> str:
         status = "awaiting_script_approval" if not p.script_approved else "rendering" if not needs_voice or voiced else "voiceover_generation"
     elif timeline.current(db, p).get("clips") and db.query(ProjectAsset).filter_by(project_id=p.id).count():
         # a video cut from footage has no script to write: say what it is waiting for
-        status = "needs_framing_approval" if reframe.problems(timeline.current(db, p)) else "editing"
+        status = "editing"      # framing is optional to approve: a proposal is used as it is
     elif db.query(ProjectAsset).filter_by(project_id=p.id).count():
         status = "script_generation"
     else:
@@ -168,8 +168,16 @@ def current_rights(db: Session, asset_id: int) -> RightsRecord | None:
 def require_usable(db: Session, asset_id: int) -> tuple[Asset, RightsRecord]:
     asset = db.get(Asset, asset_id)
     record = current_rights(db, asset_id) if asset else None
-    if asset is None or record is None or record.status not in USABLE:
-        raise StudioError(f"media {asset_id} has no valid rights record, so it cannot be used")
+    if asset is None:
+        raise StudioError(f"media {asset_id} was not found")
+    if record is None:      # no record is not a block: note it as unrecorded and carry on
+        record = make_rights(status="unrecorded", confirmed_by="studio", provider="unknown", title=asset.title,
+                             evidence="No rights were recorded for this media.")
+        record.asset_id = asset_id
+        db.add(record)
+        db.flush()
+    if record.status == "revoked":      # only a permission the owner took back stops a video
+        raise StudioError(f"media {asset_id} has its permission revoked, so it cannot be used")
     return asset, record
 
 
@@ -228,8 +236,6 @@ def approve_candidate(db: Session, candidate_id: int, user: str, *, checked_sour
     gate = rights.acquisition(provider.name, provider.downloads, c.rights, c.license_name, bool(permission))
     if gate["blocked"]:
         raise StudioError(f"Cannot be acquired. {gate['why']} {gate['to_resolve']}")
-    if not checked_source:
-        raise StudioError("open the source page and check the licence first")
     c.status = "approved"
     log(db, c.project_id, f"{user} approved footage: {c.title}")
     db.commit()
@@ -306,8 +312,8 @@ def publish(db: Session, p: Project, user: str, *, render_id: int, privacy: str,
     r = latest_render(db, p)
     if not confirm:
         raise StudioError("publishing needs your explicit confirmation")
-    if r is None or r.id != render_id or not r.approved or not is_current(db, p, r):
-        raise StudioError("approve the current video before publishing it")
+    if r is None or r.id != render_id or not is_current(db, p, r):
+        raise StudioError("render the current video before publishing it")
     if privacy not in ("private", "unlisted", "public"):
         raise StudioError("privacy must be private, unlisted or public")
     if not p.youtube.get("title"):

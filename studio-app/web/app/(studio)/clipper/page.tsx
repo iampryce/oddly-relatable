@@ -51,14 +51,13 @@ export default function Clipper() {
         : <Thumb src={c.thumbnail_url} className="mb-2 aspect-video" />}
       <p className="font-semibold leading-snug">{c.title}</p>
       <p className="sub text-sm">{c.duration ? stamp(c.duration) : 'Length not stated'} · {c.provider.replace('_', ' ')}{c.creator && ` · ${c.creator}`}</p>
-      <p className={`mt-1 text-sm ${c.acquisition.blocked ? 'text-muted' : 'text-good'}`}>{c.acquisition.blocked ? c.acquisition.why : `Can be imported: ${c.rights.license}. Check the source page first.`}</p>
+      <p className={`mt-1 text-sm ${c.acquisition.blocked ? 'text-muted' : 'text-good'}`}>{c.acquisition.blocked ? c.acquisition.why : `Can be imported: ${c.rights.license}.`}</p>
       <div className="mt-3 flex flex-wrap gap-2">
         {c.preview_url ? <button className="btn" onClick={() => setWatching(watching === c.id ? null : c.id)}>{watching === c.id ? 'Close' : 'Preview'}</button> : null}
         <a className="btn" href={c.source_url} target="_blank" rel="noreferrer noopener">Source</a>
         <button className="btn" disabled={!!action.busy} onClick={() => keep(c, c.status !== 'saved')}>{c.status === 'saved' ? 'Saved ✓' : 'Save'}</button>
         {!c.acquisition.blocked && <button className="btn btn-primary" disabled={!!action.busy}
-          onClick={() => confirm(`Have you opened the source page and checked that this video may be used?\n\n${c.source_url}`)
-            && action.run(`in${c.id}`, async () => router.push(`/clipper/${(await api(`/clipper/found/${c.id}/import`, {body: {checked_source: true}})).story_id}`))}>Import</button>}
+          onClick={() => action.run(`in${c.id}`, async () => router.push(`/clipper/${(await api(`/clipper/found/${c.id}/import`, {body: {checked_source: true}})).story_id}`))}>Import</button>}
       </div>
       {c.acquisition.blocked && <div className="mt-2">
         <p className="mb-2 text-sm text-muted">Have the file and the creator&apos;s permission? Upload it here.</p>

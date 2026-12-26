@@ -19,7 +19,7 @@ export const NEXT: Record<string, string> = {
   analysing_footage: 'The clip is being studied. This page updates by itself.',
   script_generation: 'Ask Claude to write the narration, or write it yourself.',
   editing: 'Finish the cut, framing and subtitles, then make the video.',
-  needs_framing_approval: 'Open Framing, look at each shot, then approve it.',
+  needs_framing_approval: 'Open Framing and check each shot. Approving it is optional.',
   awaiting_script_approval: 'Read the script and approve it.',
   awaiting_visuals: 'Add a picture or video for every scene.',
   voiceover_generation: 'Make the voiceover.',
