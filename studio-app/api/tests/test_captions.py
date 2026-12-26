@@ -5,10 +5,11 @@ import unittest
 
 import httpx
 
-from oddstudio import captioning, clips, emoji, timeline, workflow
+from oddstudio import captioning, captions, clips, emoji, timeline, workflow
 from oddstudio.models import Asset, Job, Publication, Render, Timeline
 from oddstudio.storage import storage
 
+from .helpers import StudioTest
 from .test_mcp import McpServer
 
 SAID = "well that was not what I expected at all my friend".split()
@@ -260,3 +261,28 @@ def load_tests(loader, tests, pattern):
     suite = loader.suiteClass()
     suite.addTests(Captions(n) for n in vars(Captions) if n.startswith("test_"))
     return suite
+
+
+BUNDLED = {"poppins": "Poppins-Bold", "anton": "Anton-Regular", "bebas": "BebasNeue-Regular", "archivo": "ArchivoBlack-Regular",
+           "bangers": "Bangers-Regular", "typewriter": "CourierPrime-Bold"}
+
+
+class BundledFonts(StudioTest):
+    def test_every_font_is_found_and_the_bundled_ones_come_from_the_folder(self):
+        import subprocess
+        for key, family in captions.FONTS.items():
+            ass = self.tmp / f"{key}.ass"
+            ass.write_text("[Script Info]\nScriptType: v4.00+\nPlayResX: 640\nPlayResY: 360\n\n[V4+ Styles]\n"
+                           "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
+                           "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+                           f"Style: S,{family},60,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,2,0,5,10,10,10,1\n\n"
+                           "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                           "Dialogue: 0,0:00:00.00,0:00:02.00,S,,0,0,0,,Hello there\n", encoding="utf-8")
+            log = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "verbose", "-f", "lavfi", "-i", "color=c=black:s=640x360:d=1",
+                                  "-vf", f"ass={ass.name}:{captions.ASS}", "-frames:v", "1", "-f", "null", "-"],
+                                 cwd=self.tmp, capture_output=True, text=True).stderr
+            chosen = [l for l in log.splitlines() if "fontselect" in l and f"({family}," in l]
+            self.assertTrue(chosen, f"{key}: {family} was not looked up\n{log[-600:]}")
+            if key in BUNDLED:
+                self.assertIn(f"-> {BUNDLED[key]}", chosen[0], f"{key}: not taken from the bundled folder: {chosen[0]}")
+                self.assertTrue((captions.FONT_DIR / f"{BUNDLED[key]}.ttf").is_file())

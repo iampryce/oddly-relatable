@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
-from . import media
+from . import captions, media
 
 log = logging.getLogger("oddstudio.emoji")
 
@@ -155,7 +155,7 @@ def _where(head: str, style: str, text: str, index: int, page: tuple[int, int], 
     import numpy as np
     doc = head + f"Dialogue: 0,0:00:00.00,0:00:10.00,{style},,0,0,0,,{_convert(text, _sizes(head).get(style, 50), 'probe', index)}\n"
     (work / "probe.ass").write_text(doc, encoding="utf-8")
-    media.ffmpeg("-f", "lavfi", "-i", f"color=c=black:s={page[0]}x{page[1]}:d=0.04:r=25", "-vf", "ass=probe.ass", "-frames:v", "1",
+    media.ffmpeg("-f", "lavfi", "-i", f"color=c=black:s={page[0]}x{page[1]}:d=0.04:r=25", "-vf", f"ass=probe.ass:{captions.ASS}", "-frames:v", "1",
                  "-f", "rawvideo", "-pix_fmt", "rgb24", "probe.rgb", cwd=work)
     frame = np.frombuffer((work / "probe.rgb").read_bytes(), np.uint8).reshape(page[1], page[0], 3)
     hit = (frame[..., 0] > 180) & (frame[..., 1] < 80) & (frame[..., 2] > 180)

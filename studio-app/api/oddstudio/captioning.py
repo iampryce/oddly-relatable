@@ -517,7 +517,7 @@ def measure(page: tuple[int, int], row: str, text: str, work: Path) -> tuple[int
     doc = captions.header(*page, extra=[",".join(white).replace("{}", "Probe", 1)]) + captions.event(0, 10, "Probe", captions.clean(text))
     doc = emoji.prepare(doc, "ink")        # an emoji takes room in the line, so it counts in the box
     (work / "probe.ass").write_text(doc, encoding="utf-8")
-    log = media.ffmpeg("-f", "lavfi", "-i", f"color=c=black:s={page[0]}x{page[1]}:d=0.04:r=25", "-vf", "ass=probe.ass,bbox",
+    log = media.ffmpeg("-f", "lavfi", "-i", f"color=c=black:s={page[0]}x{page[1]}:d=0.04:r=25", "-vf", f"ass=probe.ass:{captions.ASS},bbox",
                        "-frames:v", "1", "-f", "null", "-", cwd=work).stderr
     found = re.search(r"x1:(\d+) x2:(\d+) y1:(\d+) y2:(\d+)", log)
     if not found:
@@ -696,7 +696,7 @@ def frames(story: Story, times: list[float]) -> list[tuple[float, bytes]]:
             height = round(story.page[1] * PREVIEW_WIDTH / story.page[0] / 2) * 2
             pictures, over = emoji.overlay_graph(emoji_on, 1, "t", "u", offset=t)
             media.ffmpeg("-loop", "1", "-i", "base.png", *pictures, "-filter_complex",
-                         f"[0:v]setpts=PTS+{t:.3f}/TB,ass=text.ass[t];{over};[u]scale={PREVIEW_WIDTH}:{height}[o]", "-map", "[o]",
+                         f"[0:v]setpts=PTS+{t:.3f}/TB,ass=text.ass:{captions.ASS}[t];{over};[u]scale={PREVIEW_WIDTH}:{height}[o]", "-map", "[o]",
                          "-frames:v", "1", "-q:v", "3", "shot.jpg", cwd=work)
             out.append((t, (work / "shot.jpg").read_bytes()))
     return out

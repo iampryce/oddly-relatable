@@ -2,14 +2,19 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 W, H = 1080, 1920
 YELLOW = r"{\c&H26E4FF&}"
 WHITE = r"{\c&HFFFFFF&}"
 
 
-# Only fonts the server image has (fonts-dejavu-core).
-FONTS = {"sans": "DejaVu Sans", "serif": "DejaVu Serif", "mono": "DejaVu Sans Mono"}
+# The DejaVu fonts come with the server image (fonts-dejavu-core); the others are bundled in oddstudio/fonts.
+FONT_DIR = Path(__file__).parent / "fonts"      # bundled, all under the SIL Open Font Licence (see fonts/licenses)
+ASS = f"fontsdir={FONT_DIR}"                    # added to every `ass=` filter so the bundled fonts are found wherever FFmpeg runs
+FONTS = {"sans": "DejaVu Sans", "serif": "DejaVu Serif", "mono": "DejaVu Sans Mono",
+         "poppins": "Poppins", "anton": "Anton", "bebas": "Bebas Neue", "archivo": "Archivo Black", "bangers": "Bangers",
+         "typewriter": "Courier Prime"}
 # position: how far down the picture the text starts (0 top, 1 bottom). The defaults keep clear of the buttons and
 # descriptions that TikTok, Reels and Shorts lay over the edges.
 LOOKS = {"top": {"font": "sans", "size": 50, "color": "#FFFFFF", "position": 0.12},
