@@ -5,7 +5,8 @@
 # Postgres, Redis, the API and the worker have no published ports. Caddy sends the Claude connector's paths to it, and everything else to the dashboard container,
 # which forwards /api/* to the API on the private Compose network, with ONE exception: footage uploads
 # (PUT /api/media/upload) go straight to the API, so they never pass through Next.js and are the only route allowed
-# above 50 MB.
+# above 50 MB. So do the three small calls that run a direct-to-bucket upload (start, finish, abort): finishing a big file
+# (joining the parts, checking it) takes minutes, and Next.js gives up on a proxied request after 30 seconds.
 {
 	http_port 80
 	https_port {$PUBLIC_PORT}
@@ -43,6 +44,16 @@ http://{$PUBLIC_HOST} {
 		# MAX_UPLOAD_MB (1024 by default) plus headroom
 		request_body {
 			max_size 1100MB
+		}
+		reverse_proxy api:8000
+	}
+	@media_upload_steps {
+		method POST
+		path /api/media/upload/start /api/media/upload/finish /api/media/upload/abort
+	}
+	handle @media_upload_steps {
+		request_body {
+			max_size 5MB
 		}
 		reverse_proxy api:8000
 	}
