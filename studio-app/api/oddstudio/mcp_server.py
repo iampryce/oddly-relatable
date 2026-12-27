@@ -1324,7 +1324,7 @@ def register(server: MCPServer) -> None:
         rows = db.query(Publication).filter_by(project_id=story_id).order_by(Publication.id.desc()).all()
         return {"story_id": story_id, "publications": [
             {"publication_id": x.id, "status": x.status, "privacy": x.privacy, "publish_at": x.publish_at,
-             "url": f"https://youtu.be/{x.video_id}" if workflow.YOUTUBE_ID.match(x.video_id) else "",
+             "url": f"https://youtu.be/{x.video_id}" if x.video_id and x.video_id != "manual" else "",
              "by_hand": x.approved_by.endswith(workflow.BY_HAND), "error": x.error} for x in rows]}
 
     # -- branding kits (the owner creates and edits kits in the dashboard; these tools read them and put one on a story)

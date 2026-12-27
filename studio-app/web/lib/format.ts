@@ -116,5 +116,5 @@ export function took(start?: string | null, end?: string | null, now: number = D
 
 /** A watch link for a stored video id, or "" for a video marked as posted elsewhere ("manual"). */
 export function watchLink(videoId?: string | null): string {
-  return videoId && /^[A-Za-z0-9_-]{11}$/.test(videoId) ? `https://youtu.be/${videoId}` : '';
+  return videoId && videoId !== 'manual' ? `https://youtu.be/${videoId}` : '';
 }
