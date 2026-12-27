@@ -63,6 +63,37 @@ class Workflow(StudioTest):
             self.assertEqual(r.status_code, 409, link)
         self.assertEqual(self.upload(api, clip, **{**pexels, "license_name": "pexels license"}).status_code, 409)     # exact names only
 
+    def test_a_video_posted_by_hand_can_be_marked_published_and_unmarked(self):
+        from oddstudio.models import Publication
+        api = self.client()
+        pid = api.post("/api/stories", json={"prompt": "posted by hand"}).json()["id"]
+        self.assertEqual(api.post(f"/api/stories/{pid}/published", json={}).status_code, 409)       # nothing made yet
+        p = workflow.project(self.db, pid)
+        self.db.add(Render(project_id=pid, script_version=p.script_version, video_key="v.mp4", duration=5.0))
+        self.db.commit()
+        self.assertEqual(api.post(f"/api/stories/{pid}/published", json={"link": "ftp://x"}).status_code, 409)
+        r = api.post(f"/api/stories/{pid}/published", json={"link": "https://www.youtube.com/shorts/dQw4w9WgXcQ?feature=share"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["video_id"], "dQw4w9WgXcQ")
+        story = api.get(f"/api/stories/{pid}").json()
+        self.assertEqual(story["status"], "published")
+        self.assertTrue(story["publications"][0]["approved_by"].endswith("(by hand)"))
+        self.assertEqual(api.post(f"/api/stories/{pid}/published", json={}).status_code, 409)         # not twice
+        self.assertEqual(api.delete(f"/api/stories/{pid}/published/{r.json()['id']}").status_code, 200)
+        self.assertNotEqual(api.get(f"/api/stories/{pid}").json()["status"], "published")
+        # a link from another site, or none, is noted as posted without a watch link
+        other = api.post(f"/api/stories/{pid}/published", json={"link": "https://www.tiktok.com/@a/video/1"}).json()
+        self.assertEqual(other["video_id"], "manual")
+        # a real upload is never removed through this
+        real = Publication(project_id=pid, render_id=self.db.query(Render).one().id, status="published", video_id="abc", approved_by="owner")
+        self.db.add(real)
+        self.db.commit()
+        self.assertEqual(api.delete(f"/api/stories/{pid}/published/{real.id}").status_code, 409)
+        for link, want in [("https://youtu.be/dQw4w9WgXcQ", "dQw4w9WgXcQ"), ("https://youtube.com/watch?v=dQw4w9WgXcQ&t=5", "dQw4w9WgXcQ"),
+                           ("https://m.youtube.com/live/dQw4w9WgXcQ", "dQw4w9WgXcQ"), ("https://youtube.com/watch?v=short", ""),
+                           ("https://evil.test/youtu.be/dQw4w9WgXcQ", ""), ("", "")]:
+            self.assertEqual(workflow.youtube_id(link), want, link)
+
     def test_full_production(self):
         api = self.client()
         pid = api.post("/api/stories", json={"prompt": "a small kindness"}).json()["id"]
