@@ -177,7 +177,7 @@ def story(pid: int, db: Session = Depends(get_db)):
                            if discovery.shown(c)],
             "scene_plan": (p.research or {}).get("scene_plan", []),
             "render": render_json(db, render, p) if render else None, "timeline_revision": timeline.revision(db, p),
-            "publications": [row(x, "id", "status", "privacy", "publish_at", "video_id", "error", "created_at")
+            "publications": [row(x, "id", "status", "privacy", "publish_at", "video_id", "error", "approved_by", "created_at")
                              for x in db.query(Publication).filter_by(project_id=pid).order_by(Publication.id.desc())],
             "jobs": [job_json(j) for j in db.query(Job).filter_by(project_id=pid).order_by(Job.id.desc()).limit(10)],
             "events": [row(e, "id", "message", "created_at")
@@ -444,6 +444,24 @@ class Metadata(BaseModel):
 @router.put("/stories/{pid}/youtube")
 def put_youtube(pid: int, body: Metadata, db: Session = Depends(get_db)):
     workflow.set_youtube(db, workflow.project(db, pid), body.model_dump())
+    return {}
+
+
+class PostedByHand(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    link: str = Field("", max_length=500)
+
+
+@router.post("/stories/{pid}/published")
+def mark_published(pid: int, body: PostedByHand, db: Session = Depends(get_db), user: str = Depends(current_user)):
+    """The owner posted it themselves: record that, so the video shows as published."""
+    pub = workflow.mark_published(db, workflow.project(db, pid), user, body.link)
+    return row(pub, "id", "status", "video_id")
+
+
+@router.delete("/stories/{pid}/published/{pub_id}")
+def unmark_published(pid: int, pub_id: int, db: Session = Depends(get_db), user: str = Depends(current_user)):
+    workflow.unmark_published(db, workflow.project(db, pid), user, pub_id)
     return {}
 
 

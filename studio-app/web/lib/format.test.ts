@@ -32,3 +32,11 @@ test('task names and durations are plain words', () => {
   assert.equal(took(null), '');
 });
 test('hours', () => { assert.equal(took('2026-12-01T10:00:00Z', '2026-12-01T12:05:00Z'), '2 h 5 min'); });
+
+import {watchLink} from './format.ts';
+test('only a real YouTube id gets a watch link', () => {
+  assert.equal(watchLink('dQw4w9WgXcQ'), 'https://youtu.be/dQw4w9WgXcQ');
+  assert.equal(watchLink('manual'), '');
+  assert.equal(watchLink(''), '');
+  assert.equal(watchLink(undefined), '');
+});

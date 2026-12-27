@@ -1303,6 +1303,20 @@ def register(server: MCPServer) -> None:
                                publish_at=publish_at, confirm=confirm)
         return {"story_id": story_id, "publication_id": pub.id, "status": pub.status}
 
+    @tool(WRITE)
+    def mark_published_by_hand(db, story_id: int, link: str = ""):
+        """Record that the owner posted this video themselves (YouTube Studio, TikTok, anywhere), so the studio shows it as
+        published. Nothing is uploaded or sent. Only when the user says they posted it; give their link if they have one (a YouTube
+        link is kept as a watch link). It applies to the latest render."""
+        pub = workflow.mark_published(db, _story(db, story_id), _who(), link)
+        return {"story_id": story_id, "publication_id": pub.id, "status": pub.status}
+
+    @tool(OVERWRITE)
+    def unmark_published_by_hand(db, story_id: int, publication_id: int):
+        """Take back a published-by-hand mark made by mistake. An upload the studio made to YouTube cannot be removed this way."""
+        workflow.unmark_published(db, _story(db, story_id), _who(), publication_id)
+        return {"story_id": story_id, "removed": publication_id}
+
     @tool(READ)
     def get_youtube_publish_status(db, story_id: int):
         """Uploads made for a story."""
@@ -1310,7 +1324,8 @@ def register(server: MCPServer) -> None:
         rows = db.query(Publication).filter_by(project_id=story_id).order_by(Publication.id.desc()).all()
         return {"story_id": story_id, "publications": [
             {"publication_id": x.id, "status": x.status, "privacy": x.privacy, "publish_at": x.publish_at,
-             "url": f"https://youtu.be/{x.video_id}" if x.video_id else "", "error": x.error} for x in rows]}
+             "url": f"https://youtu.be/{x.video_id}" if workflow.YOUTUBE_ID.match(x.video_id) else "",
+             "by_hand": x.approved_by.endswith(workflow.BY_HAND), "error": x.error} for x in rows]}
 
     # -- branding kits (the owner creates and edits kits in the dashboard; these tools read them and put one on a story)
 

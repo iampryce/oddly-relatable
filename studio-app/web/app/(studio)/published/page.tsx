@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import {useData} from '@/lib/hooks';
-import {when} from '@/lib/format';
+import {watchLink, when} from '@/lib/format';
 import {Badge, Empty, Header, Problem, Thumb} from '@/components/ui';
 
 export default function Published() {
@@ -18,7 +18,7 @@ export default function Published() {
             <p className="font-medium">{p.title}</p>
             <p className="mb-2 text-xs text-muted">{when(p.created_at)} · {p.privacy}{p.publish_at ? ` · scheduled ${when(p.publish_at)}` : ''} · approved by {p.approved_by}</p>
             <div className="flex gap-3 text-sm"><Badge value={p.status} />
-              {p.video_id && <a className="link" href={`https://youtu.be/${p.video_id}`} target="_blank" rel="noreferrer">Watch ↗</a>}
+              {watchLink(p.video_id) && <a className="link" href={watchLink(p.video_id)} target="_blank" rel="noreferrer">Watch ↗</a>}
               <Link className="link" href={`/stories/${p.story_id}`}>Story</Link></div>
             {p.error && <p className="mt-2 text-sm text-bad">{p.error}</p>}
           </div>

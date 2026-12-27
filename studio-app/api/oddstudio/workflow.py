@@ -5,6 +5,9 @@ the owner presses; no agent tool reaches them.
 """
 from __future__ import annotations
 
+import re
+from urllib.parse import parse_qs, urlsplit
+
 from difflib import SequenceMatcher
 
 from sqlalchemy.orm import Session
@@ -304,6 +307,62 @@ def approve_render(db: Session, p: Project, user: str, render_id: int) -> Render
     log(db, p.id, f"{user} approved the final video")
     db.commit()
     return r
+
+
+YOUTUBE_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
+
+
+def youtube_id(link: str) -> str:
+    """The video id in a YouTube address (watch, youtu.be, shorts, live, embed), or "" for anything else."""
+    u = urlsplit((link or "").strip())
+    host = (u.hostname or "").lower().removeprefix("www.").removeprefix("m.")
+    if host == "youtu.be":
+        ident = u.path.strip("/").split("/")[0]
+    elif host in ("youtube.com", "music.youtube.com"):
+        parts = [x for x in u.path.split("/") if x]
+        ident = (parse_qs(u.query).get("v") or [""])[0] if u.path.startswith("/watch") else \
+            parts[1] if len(parts) > 1 and parts[0] in ("shorts", "live", "embed", "v") else ""
+    else:
+        return ""
+    return ident if YOUTUBE_ID.match(ident) else ""
+
+
+BY_HAND = " (by hand)"
+
+
+def mark_published(db: Session, p: Project, user: str, link: str = "") -> Publication:
+    """The owner posted the video themselves (YouTube Studio, TikTok, anywhere). Records it so the studio shows it as published.
+    Nothing is sent anywhere. A YouTube address keeps its link; any other address is only noted as posted."""
+    r = latest_render(db, p)
+    if r is None:
+        raise StudioError("make the video first: there is nothing to mark as published")
+    if db.query(Publication).filter(Publication.render_id == r.id, Publication.status != "failed").count():
+        raise StudioError("this video is already marked as published or was sent to YouTube")
+    link = (link or "").strip()
+    if link and urlsplit(link).scheme not in ("http", "https"):
+        raise StudioError("the link must start with http:// or https://, or be left empty")
+    pub = Publication(project_id=p.id, render_id=r.id, status="published", privacy="public", video_id=youtube_id(link) or "manual",
+                      approved_by=user + BY_HAND)
+    db.add(pub)
+    log(db, p.id, f"{user} marked the video as published by hand" + (f": {link[:200]}" if link else ""))
+    db.flush()
+    refresh_status(db, p)
+    db.commit()
+    return pub
+
+
+def unmark_published(db: Session, p: Project, user: str, publication_id: int) -> None:
+    """Takes back a 'published by hand' mark made by mistake. A real upload to YouTube is never removed here."""
+    pub = db.get(Publication, publication_id)
+    if pub is None or pub.project_id != p.id:
+        raise StudioError("publication not found")
+    if not pub.approved_by.endswith(BY_HAND):
+        raise StudioError("only a video marked as published by hand can be unmarked: remove an uploaded one in YouTube Studio")
+    db.delete(pub)
+    log(db, p.id, f"{user} took back the published-by-hand mark")
+    db.flush()
+    refresh_status(db, p)
+    db.commit()
 
 
 def publish(db: Session, p: Project, user: str, *, render_id: int, privacy: str, publish_at: str = "",
