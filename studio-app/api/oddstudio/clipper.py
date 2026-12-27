@@ -7,6 +7,7 @@ opens, renders and publishes as usual.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import tempfile
 import uuid
@@ -16,7 +17,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from sqlalchemy.orm import Session
 
-from . import clips, detect, discovery, media, moments, net, providers, rights, workflow
+from . import audio_events, clips, detect, discovery, media, moments, net, providers, rights, workflow
 from .agents import research, writer
 from .errors import StudioError
 from .models import (Asset, Candidate, Job, Project, ProjectAsset, Publication, Render, ResearchSession, RightsRecord,
@@ -25,6 +26,8 @@ from .providers import Hit
 from .providers.base import number, plain
 from .queue import enqueue
 from .storage import storage
+
+log = logging.getLogger(__name__)
 
 # Sources that hold long entertainment video. To add one: a Provider with a search_long method, and its key here.
 SOURCES = ("internet_archive", "youtube", "dailymotion", "wikimedia")
@@ -252,6 +255,14 @@ def _store(asset: Asset, name: str, value) -> None:
         storage().put_file(_key(asset.id, name), path, "application/json")
 
 
+def has_sound_events(asset: Asset) -> bool:
+    """Whether laughter, applause and the like were looked for in this video's sound (videos analysed earlier lack it)."""
+    try:
+        return "audio" in _load(asset, "signals")
+    except Exception:
+        return False
+
+
 def read_suggestions(asset: Asset) -> list[dict]:
     return _load(asset, "suggestions") if "clipper" in (asset.analysis or {}) else []
 
@@ -301,6 +312,17 @@ def analyse(db: Session, asset: Asset, say) -> int:
         _store(asset, "signals", {"loud": loud, "loud_step": 0.5, "motion": motion, "cuts": [round(i / moments.FPS, 2) for i in cuts]})
         asset.analysis = {**(asset.analysis or {}), "signals": True}
         db.commit()
+    signals = _load(asset, "signals")
+    if "audio" not in signals:       # videos analysed before this existed get it the next time they are analysed
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                src = storage().get_to_file(asset.storage_key, Path(tmp) / f"source{Path(asset.storage_key).suffix}")
+                say("Listening for laughter and reactions", 88)
+                signals["audio"] = audio_events.analyse(src) if asset.has_audio else {"step": audio_events.STEP}
+            _store(asset, "signals", signals)
+            db.commit()
+        except Exception:       # a bonus signal: the moments are still found without it, and it is tried again next time
+            log.exception("sound analysis failed for asset %s", asset.id)
     say("Choosing moments", 95)
     existing = read_suggestions(asset)
     if not existing:
