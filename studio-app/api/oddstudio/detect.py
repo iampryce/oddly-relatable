@@ -10,6 +10,8 @@ import math
 import re
 import statistics
 
+from . import audio_events
+
 LENGTHS = ((15, 30), (30, 45), (45, 60), (60, 90))
 EACH = 3                  # suggestions per length, at most
 OVERLAP = 0.2             # two suggestions may share this much of the shorter one
@@ -68,6 +70,7 @@ def measure(pieces: list[dict], signals: dict) -> None:
     """Adds to each piece what stands out about it."""
     loud, step = signals.get("loud") or [], signals.get("loud_step", 0.5)
     motion, cuts = signals.get("motion") or [], signals.get("cuts") or []
+    audio = signals.get("audio") or {}
     level = statistics.median(loud) if loud else -30.0
     moving = statistics.median(motion) if motion else 0.0
     for n, u in enumerate(pieces):
@@ -98,6 +101,28 @@ def measure(pieces: list[dict], signals: dict) -> None:
             score["action"] = (min(max(0.0, busy - 1.5), 3.0) + max(0.0, shots - 0.4) * 2) * min(length / 4, 1.0)
         if score["funny"] and peak >= 6:
             score["funny"] += 0.8
+        if audio:       # what the soundtrack contains: a laugh comes just after the line, so look a little past the end
+            laugh, at = audio_events.strongest(audio, "laughter", u["start"], u["end"] + 2.5)
+            if laugh >= 0.3:
+                score["funny"] += 1.5 * laugh
+                notes.append(("laughter", round(at, 1), laugh))
+            cheer, at = audio_events.strongest(audio, "applause", u["start"], u["end"] + 2.0)
+            if cheer >= 0.3:
+                score["reaction"] += 1.2 * cheer
+                notes.append(("applause", round(at, 1), cheer))
+            cry, at = audio_events.strongest(audio, "crying", u["start"], u["end"])
+            if cry >= 0.3:
+                score["emotional"] += 1.5 * cry
+                notes.append(("crying", round(at, 1), cry))
+            shout, at = audio_events.strongest(audio, "shouting", u["start"], u["end"])
+            if shout >= 0.4:
+                score["dramatic"] += 0.6 * shout
+                score["argument"] += 0.4 * shout
+                notes.append(("shouting", round(at, 1), shout))
+            boom, at = audio_events.strongest(audio, "impact", u["start"], u["end"])
+            if boom >= 0.3:
+                score["dramatic"] += 0.8 * boom
+                notes.append(("impact", round(at, 1), boom))
         u.update(score=score, questions=questions, peak=peak, notes=notes)
 
 
@@ -159,6 +184,10 @@ def describe(pieces: list[dict]) -> dict:
     loud = max((n for p in pieces for n in p["notes"] if n[0] == "loud"), key=lambda n: n[2], default=None)
     if loud:
         why.append(f"the sound jumps at {_clock(loud[1])}")
+    for name in ("laughter", "applause", "crying", "shouting", "impact"):
+        heard = max((n for p in pieces for n in p["notes"] if n[0] == name), key=lambda n: n[2], default=None)
+        if heard:
+            why.append(f"{audio_events.LABELS[name]} heard at {_clock(heard[1])}")
     if kind == "action":
         why.append("a lot of movement and quick cuts, little talk")
     if not why:

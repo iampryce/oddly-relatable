@@ -44,7 +44,7 @@ set_story_branding_changes add_branding_picture approve_final_video
 get_framing analyse_framing preview_framing_shot adjust_framing_shot approve_framing discard_framing
 set_framing_all_shots restore_framing get_default_clip_style set_default_clip_style
 get_subtitles transcribe_clip edit_subtitle_words regenerate_subtitle_cues edit_subtitle_cues approve_subtitles disable_subtitles retry_job
-get_dashboard list_stories list_jobs list_published list_voices get_studio_options update_studio_options save_youtube_details""".split()
+get_dashboard list_stories list_jobs list_published list_voices get_studio_options update_studio_options save_youtube_details get_audio_events""".split()
 
 
 class McpServer(StudioTest):
@@ -385,7 +385,8 @@ class McpServer(StudioTest):
         v = self.call("get_framing", story_id=story.id)
         self.assertEqual(v["clips"][0]["status"], "proposed")
         self.assertEqual(v["clips"][0]["reframe"]["shots"][0]["shot"], 0)
-        self.assertIn("approve", self.refused("render_video", story_id=story.id).lower())
+        self.assertTrue(v["problems"])      # said as information ...
+        self.assertEqual(self.call("render_video", story_id=story.id)["kind"], "render")      # ... a proposed framing does not stop a render
         moved = self.call("adjust_framing_shot", story_id=story.id, clip_id="clip1", shot=0, revision=v["revision"], centre=0.7)
         self.assertTrue(moved["clips"][0]["reframe"]["shots"][0]["manual"])
         self.assertIn("changed", self.refused("approve_framing", story_id=story.id, clip_id="clip1", revision=v["revision"]))   # old revision

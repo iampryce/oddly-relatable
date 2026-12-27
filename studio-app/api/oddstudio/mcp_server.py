@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from . import branding, branding_service, captions, reframe_service, captioning, clipper, clips, discovery, editor, formats, oauth, playback, options, providers, rights, timeline, voice, workflow, youtube
+from . import audio_events, branding, branding_service, captions, reframe_service, captioning, clipper, clips, discovery, editor, formats, oauth, playback, options, providers, rights, timeline, voice, workflow, youtube
 from .speech import service as speech_service
 from .agents import analyst, publisher, research, writer
 from .config import get_settings
@@ -796,11 +796,13 @@ def register(server: MCPServer) -> None:
     @tool(WRITE)
     def find_clip_moments(db, story_id: int, more: bool = False, shortest: float | None = None, longest: float | None = None):
         """The studio's own suggestions for a video in the Movie & Entertainment Clipper (story_id as shown there), from
-        loudness, shot changes and words. The first call starts the analysis and returns a job: wait, then call again.
-        `more` adds further ones. They are pointers, not judgement: read get_transcript and choose for yourself."""
+        loudness, shot changes, words, and now sound events (laughter, applause, crying, shouting, explosions: see
+        get_audio_events). The first call starts the analysis and returns a job: wait, then call again. A video analysed
+        before sound events existed is analysed again to add them; its suggestions are kept. `more` adds further ones. They
+        are pointers, not judgement: read get_transcript and get_audio_events and choose for yourself."""
         p = clipper.source_project(db, story_id)
         asset = clipper.video_of(db, p)
-        if asset is None or "clipper" not in (asset.analysis or {}):
+        if asset is None or "clipper" not in (asset.analysis or {}) or not clipper.has_sound_events(asset):
             return job_view(clipper.request_analysis(db, p))
         if more:
             clipper.more(db, asset, shortest=shortest, longest=longest)
@@ -814,6 +816,22 @@ def register(server: MCPServer) -> None:
         if asset is None:
             raise StudioError("that video has no file yet")
         return {"moments": clipper.suggest(db, asset, [m.model_dump() for m in moments_found])}
+
+    @tool(READ)
+    def get_audio_events(db, story_id: int, kind: Literal["laughter", "applause", "shouting", "crying", "impact"] = "laughter",
+                         minimum_strength: float = 0.4):
+        """Where the soundtrack of a clipper video contains laughter, applause or cheering, shouting or screaming, crying, or an
+        impact (explosion, gunshots): stretches in seconds with a strength from 0 to 1. Found by a local sound model, so it hears
+        what the transcript cannot: a laugh after a joke, a crowd reacting. Read it with get_transcript to find moments that land.
+        Only for a video that has been analysed (find_clip_moments); one analysed earlier may need analysing again."""
+        asset = clipper.video_of(db, clipper.source_project(db, story_id))
+        if asset is None:
+            raise StudioError("that video has no file yet")
+        if not clipper.has_sound_events(asset):
+            raise StudioError("the sound of this video has not been analysed yet: call find_clip_moments, wait for the job, then try again")
+        audio = clipper._load(asset, "signals")["audio"]
+        found = audio_events.ranges(audio, kind, minimum=max(0.1, min(minimum_strength, 0.95)))
+        return {"kind": kind, "count": len(found), "stretches": found[:200]}
 
     # -- the editor's timeline
 
