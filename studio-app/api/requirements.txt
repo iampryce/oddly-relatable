@@ -12,3 +12,5 @@ cryptography==50.0.2
 mcp==2.3.0
 opencv-python-headless==4.13.0.92     # finds faces, to frame clips
 pillow==12.0.0                         # draws colour emoji (they are laid over the video)
+numpy==2.5.5                           # sound analysis
+onnxruntime==1.32.0                    # runs the small sound model (also used by faster-whisper)

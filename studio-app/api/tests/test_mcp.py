@@ -385,7 +385,8 @@ class McpServer(StudioTest):
         v = self.call("get_framing", story_id=story.id)
         self.assertEqual(v["clips"][0]["status"], "proposed")
         self.assertEqual(v["clips"][0]["reframe"]["shots"][0]["shot"], 0)
-        self.assertIn("approve", self.refused("render_video", story_id=story.id).lower())
+        self.assertTrue(v["problems"])      # said as information ...
+        self.assertEqual(self.call("render_video", story_id=story.id)["kind"], "render")      # ... a proposed framing does not stop a render
         moved = self.call("adjust_framing_shot", story_id=story.id, clip_id="clip1", shot=0, revision=v["revision"], centre=0.7)
         self.assertTrue(moved["clips"][0]["reframe"]["shots"][0]["manual"])
         self.assertIn("changed", self.refused("approve_framing", story_id=story.id, clip_id="clip1", revision=v["revision"]))   # old revision

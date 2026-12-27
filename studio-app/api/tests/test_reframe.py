@@ -228,15 +228,14 @@ class Flow(StudioTest):
             reframe_service.run(self.db, p, {"user": "claude", "clip": None, "settings": {}}, lambda *a: None)
         return timeline.current(self.db, p)
 
-    def test_a_proposal_blocks_rendering_until_the_owner_approves_it(self):
+    def test_a_proposal_does_not_block_rendering_and_can_still_be_approved(self):
         p, _ = self.story()
         self.assertEqual(reframe.problems(timeline.current(self.db, p)), [])
         workflow.request_render(self.db, p)                                # a clip never framed this way renders as it always did
         data = self.analysed(p)
         self.assertEqual(reframe.status(data["clips"][0]), "proposed")
-        with self.assertRaises(StudioError) as e:
-            workflow.request_render(self.db, p)
-        self.assertIn("approve its framing", str(e.exception))
+        workflow.request_render(self.db, p)                                # the owner asked for no hard stops: a proposal is used as it is
+        self.assertTrue(reframe.problems(data))                            # still reported, as information
         reframe_service.approve(self.db, p, "clip1", timeline.revision(self.db, p), "owner")
         clip = timeline.current(self.db, p)["clips"][0]
         self.assertEqual((clip["reframe"]["state"], clip["reframe"]["approved_by"]), ("approved", "owner"))
@@ -252,8 +251,7 @@ class Flow(StudioTest):
         shot = clip["reframe"]["shots"][0]
         self.assertEqual((clip["reframe"]["state"], shot["manual"], shot["keys"][0][1]), ("proposed", True, 0.55))
         self.assertNotIn("approved_by", clip["reframe"])
-        with self.assertRaises(StudioError):
-            workflow.request_render(self.db, p)
+        workflow.request_render(self.db, p)                                # needs approving again, but does not stop a render
 
     def test_an_approved_or_hand_made_framing_is_only_replaced_when_asked_and_can_be_restored(self):
         p, _ = self.story()
@@ -319,9 +317,8 @@ class Flow(StudioTest):
         data["clips"][0]["out"] = 11.5
         timeline.save(self.db, p, data, timeline.revision(self.db, p), "owner")
         self.assertEqual(reframe.status(timeline.current(self.db, p)["clips"][0]), "stale")
-        with self.assertRaises(StudioError) as e:
-            workflow.request_render(self.db, p)
-        self.assertIn("framed", str(e.exception))
+        workflow.request_render(self.db, p)                              # not blocked: the render uses the default crop for it
+        self.assertIn("framed", " ".join(reframe.problems(timeline.current(self.db, p))))      # and the page still says why
         data["clips"][0]["out"] = 8.0                                    # trimmed inside it: still good
         timeline.save(self.db, p, data, timeline.revision(self.db, p), "owner")
         self.assertEqual(reframe.status(timeline.current(self.db, p)["clips"][0]), "approved")

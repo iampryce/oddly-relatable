@@ -9,7 +9,7 @@ from difflib import SequenceMatcher
 
 from sqlalchemy.orm import Session
 
-from . import formats, options, reframe, rights, timeline
+from . import formats, options, rights, timeline
 from .errors import StudioError
 from .models import (Asset, Candidate, Event, Job, Project, ProjectAsset, Publication, Render, ResearchSession,
                      RightsRecord, ScriptRevision, now)
@@ -417,7 +417,7 @@ def request_render(db: Session, p: Project):
     problems = timeline.layout(p, timeline.current(db, p))["problems"]      # a video of picked moments needs no script
     if (p.edit or {}).get("captions") is not False:
         problems += timeline.subtitle_problems(timeline.current(db, p))
-    problems += reframe.problems(timeline.current(db, p))
+    # framing never blocks a render: an unapproved proposal is used as it is
     if problems:
         raise StudioError(" ".join(problems))
     job = enqueue(db, "render", project_id=p.id)
