@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
-from . import captions, media
+from . import captions, ffexpr, media
 
 log = logging.getLogger("oddstudio.emoji")
 
@@ -211,7 +211,7 @@ def overlay_graph(overlays: list[Overlay], first_input: int, src: str, dst: str,
     for n, o in enumerate(overlays):
         args += ["-loop", "1", "-framerate", "2", "-i", o.png]
         label = dst if n == len(overlays) - 1 else f"{dst}{n}"
-        when = "+".join(f"between(t,{a:.2f},{b:.2f})" for a, b in o.times)
+        when = ffexpr.total([f"between(t,{a:.2f},{b:.2f})" for a, b in o.times], empty="")
         parts.append(f"[{first_input + n}:v]setpts=PTS+{offset:.3f}/TB,format=rgba,scale={o.width}:{o.height}:flags=lanczos[{dst}e{n}]")
         parts.append(f"[{last}][{dst}e{n}]overlay=x={o.x}:y={o.y}:enable='{when}':format=auto[{label}]")
         last = label

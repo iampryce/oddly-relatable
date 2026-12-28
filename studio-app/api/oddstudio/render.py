@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import captions, emoji, media
+from . import captions, emoji, ffexpr, media
 
 W, H, FPS = 1080, 1920, 30
 OUTRO = 2.0
@@ -56,7 +56,7 @@ def moving(width: int, height: int, path: list, at: float = 0.0) -> str:
     def piece(a: float, b: float, x0: float, x1: float, last: bool) -> str:
         span = f"gte(t,{a - at:.3f})" + ("" if last else f"*lt(t,{b - at:.3f})")
         return f"{span}*({x0:.5f}+{x1 - x0:.5f}*(t-{a - at:.3f})/{max(b - a, 0.001):.3f})" if abs(x1 - x0) > 1e-5 else f"{span}*{x0:.5f}"
-    where = "+".join(piece(a, b, x0, x1, i == len(path) - 1) for i, (a, b, x0, x1) in enumerate(path))
+    where = ffexpr.total([piece(a, b, x0, x1, i == len(path) - 1) for i, (a, b, x0, x1) in enumerate(path)])
     return (f"[0:v]scale={width}:{height}:force_original_aspect_ratio=increase,"
             f"crop={width}:{height}:'max(0,min(iw-{width},({where})*iw-{width}/2))':(ih-{height})/2")
 
@@ -75,7 +75,7 @@ def video_filter(fit: str, focus: float, seconds: float, fade: bool, size: tuple
         chain = "[0:v]" + filled(width, height, focus, crop)
     else:       # automatic: the crop, with the whole picture laid over it for the shots that need it
         ends = [start for start, _ in track[1:]] + [seconds + 1]
-        gaps = "+".join(f"between(t,{start:.3f},{end - 0.001:.3f})" for (start, f), end in zip(track, ends) if f < 0)
+        gaps = ffexpr.total([f"between(t,{start:.3f},{end - 0.001:.3f})" for (start, f), end in zip(track, ends) if f < 0])
         chain = (f"[0:v]split[one][two];[one]{filled(width, height, focus, crop)}[cropped];"
                  f"{whole(width, height, '[two]', '2')}[all];[cropped][all]overlay=enable='{gaps}'")
     # tpad holds the frame for a picture, which has only one
@@ -88,10 +88,8 @@ def video_filter(fit: str, focus: float, seconds: float, fade: bool, size: tuple
 def position(focus: float, width: int, track: list | None) -> str:
     if not track:
         return f"(iw-{width})*{focus:.3f}"
-    where = f"{track[0][1]:.3f}"
-    for at, value in track[1:]:
-        where = f"if(gte(t,{at:.3f}),{value:.3f},{where})"
-    return f"'(iw-{width})*{where}'"
+    where = ffexpr.steps(track[0][1], [(at, value) for at, value in track[1:]])
+    return f"'(iw-{width})*({where})'"
 
 
 def render_scene(scene: Scene, dst: Path, fit: str, original_volume: float, size: tuple[int, int] = (W, H)) -> None:

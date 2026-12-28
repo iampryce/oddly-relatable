@@ -20,7 +20,13 @@ def run(args: list[str], timeout: int = 900, cwd: Path | None = None) -> subproc
     except subprocess.TimeoutExpired:
         raise StudioError(f"{Path(args[0]).name} took longer than {timeout} s and was stopped")
     if p.returncode != 0:
-        raise StudioError(f"{Path(args[0]).name} failed: {p.stderr.strip()[-600:]}")
+        err = p.stderr.strip()
+        tail = err[-600:]
+        # FFmpeg names the real cause first and then many lines of knock-on errors: keep that first line too
+        first = next((line for line in err.splitlines() if "rror" in line or "Invalid" in line), "")
+        if first and first not in tail:
+            tail = f"{first[:300]}\n…\n{tail}"
+        raise StudioError(f"{Path(args[0]).name} failed: {tail}")
     return p
 
 
