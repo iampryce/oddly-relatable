@@ -5,6 +5,8 @@ times, or `words=None` when the words could not be placed in time: the studio ne
 text "needs review" instead.
 
 - faster-whisper (default): installed in the studio image; CPU is enough. Word times come from the model's attention.
+  Its speech filter (VAD) drops lines shouted over crowd noise or music, so every stretch it left silent is heard again
+  without the filter, keeping only confidently heard words (see `_listen_again`).
 - whisperx: optional. Whisper plus a separate forced-alignment model, which times words more tightly. It is not in
   the default image (see docs/SPEECH.md); selecting it where it is missing fails the job with a clear message.
 """
@@ -55,6 +57,61 @@ class Timeout(StudioError):
     pass
 
 
+GAP = 1.0                 # a stretch with no words at least this long is heard again without the speech filter
+SURE = 0.5                # words from that second pass are kept only when the model is at least this sure of them
+PAD = 0.15
+# What Whisper says over silence or music when there is nothing to hear: never kept from the second pass.
+PHANTOMS = {"thank you", "thank you.", "thanks for watching", "thanks for watching!", "you", "bye", "bye.",
+            "please subscribe", "subtitles by the amara.org community"}
+
+
+def _seconds(audio) -> float:
+    """Length of the (16 kHz mono WAV) piece, 0 when it cannot be read."""
+    import wave
+    try:
+        with wave.open(str(audio)) as w:
+            return w.getnframes() / float(w.getframerate())
+    except Exception:
+        return 0.0
+
+
+def _words(s, deadline) -> list[Word]:
+    if deadline and time.monotonic() > deadline:
+        raise Timeout("speech recognition took too long and was stopped")
+    return [Word(w.word.strip(), float(w.start), float(w.end), float(w.probability))
+            for w in (s.words or []) if w.word.strip() and w.end >= w.start]
+
+
+def silent_stretches(segments: list[Segment], duration: float, gap: float = GAP) -> list[tuple[float, float]]:
+    """Stretches of at least `gap` seconds that no heard segment covers."""
+    out, at = [], 0.0
+    for s in sorted(segments, key=lambda s: s.start):
+        if s.start - at >= gap:
+            out.append((at, s.start))
+        at = max(at, s.end)
+    if duration - at >= gap:
+        out.append((at, duration))
+    return out
+
+
+def _listen_again(model, audio, language, first: list[Segment], duration: float, deadline) -> list[Segment]:
+    stretches = silent_stretches(first, duration)
+    if not stretches:
+        return []
+    clips = [t for a, b in stretches for t in (max(0.0, a - PAD), min(duration, b + PAD))]
+    segments, _ = model.transcribe(str(audio), language=language or None, vad_filter=False, word_timestamps=True,
+                                   clip_timestamps=clips, condition_on_previous_text=False)
+    found = []
+    for s in segments:
+        if s.text.strip().lower() in PHANTOMS:
+            continue
+        kept = [w for w in _words(s, deadline) if w.confidence is not None and w.confidence >= SURE
+                and any(a <= (w.start + w.end) / 2 < b for a, b in stretches)]
+        if kept:
+            found.append(Segment(kept[0].start, kept[-1].end, " ".join(w.text for w in kept), kept))
+    return found
+
+
 class FasterWhisper:
     name = "faster-whisper"
 
@@ -65,27 +122,30 @@ class FasterWhisper:
             raise StudioError("speech could not be transcribed: faster-whisper is not installed on this server")
         cfg = get_settings()
         compute = cfg.speech_compute or ("float16" if cfg.speech_device == "cuda" else "int8")
+        model = WhisperModel(cfg.speech_model, device=cfg.speech_device, compute_type=compute,
+                             download_root=cfg.whisper_cache or None)
+        out = Heard(language=language or "", provider=self.name, model=cfg.speech_model)
+        duration = 0.0
         try:
-            model = WhisperModel(cfg.speech_model, device=cfg.speech_device, compute_type=compute,
-                                 download_root=cfg.whisper_cache or None)
             segments, info = model.transcribe(str(audio), language=language or None, vad_filter=cfg.speech_vad,
                                               word_timestamps=True)
-            out = Heard(language=info.language or language or "", provider=self.name, model=cfg.speech_model)
+            out.language = info.language or language or ""
+            duration = float(getattr(info, "duration", 0) or 0)
             for s in segments:
-                if deadline and time.monotonic() > deadline:
-                    raise Timeout("speech recognition took too long and was stopped")
-                words = [Word(w.word.strip(), float(w.start), float(w.end), float(w.probability))
-                         for w in (s.words or []) if w.word.strip() and w.end >= w.start]
+                words = _words(s, deadline)
                 text = s.text.strip()
                 if text:
                     out.segments.append(Segment(float(s.start), float(s.end), text, words or None))
                 if progress:
                     progress(float(s.end))
-            return out
         except ValueError as e:
-            if "empty sequence" in str(e):       # nothing left after removing non-speech
-                return Heard(language=language or "", provider=self.name, model=cfg.speech_model)
-            raise
+            if "empty sequence" not in str(e):       # "empty sequence": nothing left after removing non-speech
+                raise
+            duration = _seconds(audio)               # the whole clip is then one silent stretch to hear again
+        if cfg.speech_vad and cfg.speech_noisy_pass and duration > 0:
+            out.segments = sorted(out.segments + _listen_again(model, audio, out.language or language, out.segments,
+                                                               duration, deadline), key=lambda s: s.start)
+        return out
 
 
 class WhisperX:

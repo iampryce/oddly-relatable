@@ -32,7 +32,20 @@ Updated 2026-11-28. Longer detail lives in the docs linked in section 5; this fi
 - `docs/RIVET-STYLE-GUIDE.md` and `studio-app/api/oddstudio/house_style.py` still describe the old look; update
   them to this style (not done yet).
 
-## 4. Current status (updated 2026-12-13)
+## 4. Current status (updated 2026-12-13; latest fixes 2026-12-28)
+**2026-12-28 fixes (pushed to main, deployed; owner's go):** the repo now works through `fix/*`/`feat/*` branches merged into main, or
+direct pushes on the owner's word. (1) `oddstudio/ffexpr.py`: FFmpeg on the server refuses expression trees deeper than 100, so the
+crop path, face-track position, auto-fit gaps and emoji times are balanced sums (long clips with many shots now render; story 38
+83 s / 29 shots rendered); `media.run` keeps ffmpeg's first error line. (2) Media links never point at the bucket: `S3Storage.url`
+returns the signed `/api/media` link and the API streams from S3 with single byte ranges (Safari flagged
+`eu2.contabostorage.com` as malware); Caddy sends `GET /api/media/*` straight to the API; `bucket_url()` for services that fetch
+files themselves. (3) Speech: after the VAD pass, every silent stretch of 1 s or more is heard again without VAD
+(`speech/providers.py` `_listen_again`, words kept at >= 0.5 confidence, Whisper phantoms dropped; `SPEECH_NOISY_PASS=false`
+turns it off), because VAD dropped lines shouted over crowd noise. Known local test failures that also fail on untouched main:
+two caption tests and three storage-settings tests (environment). Barnaby Studio MCP connector is live; the owner approves
+subtitles and final videos (story 38's subtitles were approved by a Claude session, which should not happen again).
+
+**Earlier status (2026-12-13):**
 **Live on main / production:** engine layer (`studio-app/api/oddstudio/engines.py`, `engine_adapters.py`): one interface,
 capability data, spend guard (estimate first, per-run ceiling ODD_ENGINE_RUN_CEILING_USD $10, daily ODD_ENGINE_DAILY_CEILING_USD
 $20, approve flag), JSONL generation records. Adapters: WaveSpeed Seedance 2.0 reference-to-video (terms unknown: off until

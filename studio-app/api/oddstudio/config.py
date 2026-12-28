@@ -57,6 +57,9 @@ class Settings:
     speech_device: str = field(default_factory=lambda: _env("SPEECH_DEVICE", "cpu"))          # cpu | cuda
     speech_compute: str = field(default_factory=lambda: _env("SPEECH_COMPUTE_TYPE", ""))      # "" = int8 on cpu, float16 on cuda
     speech_vad: bool = field(default_factory=lambda: _env("SPEECH_VAD", "true").lower() != "false")
+    # Listen again, without the speech filter, to every stretch the first pass left silent: the filter drops lines shouted
+    # over crowd noise or music. Only confidently heard words are kept from that pass.
+    speech_noisy_pass: bool = field(default_factory=lambda: _env("SPEECH_NOISY_PASS", "true").lower() != "false")
     speech_timeout: int = field(default_factory=lambda: int(_env("SPEECH_TIMEOUT_SECONDS", "1800")))
     speech_retries: int = field(default_factory=lambda: int(_env("SPEECH_RETRIES", "2")))
     max_upload_bytes: int = field(default_factory=lambda: int(_env("MAX_UPLOAD_MB", "1024")) * 1024 * 1024)
