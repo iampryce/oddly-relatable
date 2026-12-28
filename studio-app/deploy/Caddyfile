@@ -3,7 +3,8 @@
 #   PUBLIC_PORT  the HTTPS port (443; claude.ai connects on no other)
 # Port 80 is used only for Let's Encrypt HTTP-01 validation and renewals; any other request there is redirected.
 # Postgres, Redis, the API and the worker have no published ports. Caddy sends the Claude connector's paths to it, and everything else to the dashboard container,
-# which forwards /api/* to the API on the private Compose network, with ONE exception: footage uploads
+# which forwards /api/* to the API on the private Compose network, with two exceptions: media links (GET /api/media/*,
+# streamed by the API) and footage uploads
 # (PUT /api/media/upload) go straight to the API, so they never pass through Next.js and are the only route allowed
 # above 50 MB. So do the three small calls that run a direct-to-bucket upload (start, finish, abort): finishing a big file
 # (joining the parts, checking it) takes minutes, and Next.js gives up on a proxied request after 30 seconds.
@@ -55,6 +56,15 @@ http://{$PUBLIC_HOST} {
 		request_body {
 			max_size 5MB
 		}
+		reverse_proxy api:8000
+	}
+	# Media links (renders, clips, pictures) also go straight to the API, which streams them from the bucket: a long
+	# video download would outlast Next.js's 30-second limit on a proxied request.
+	@media_get {
+		method GET HEAD
+		path /api/media/*
+	}
+	handle @media_get {
 		reverse_proxy api:8000
 	}
 	handle {

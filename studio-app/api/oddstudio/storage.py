@@ -1,7 +1,7 @@
 """Media storage behind one interface.
 
-- S3Storage: objects in S3 under S3_PREFIX; the browser gets short-lived presigned GET URLs (credentials stay on the
-  server: an IAM role or AWS_* environment variables read by boto3).
+- S3Storage: objects in S3 under S3_PREFIX (credentials stay on the server: an IAM role or AWS_* environment variables read
+  by boto3). The browser gets the same signed /api/media link as for local files; the API streams the object from the bucket.
 - LocalStorage: files under <work_dir>/storage; the browser gets an HMAC-signed, expiring URL served by the API.
 Keys are always relative ("episodes/12/r1/video.mp4"); paths are never exposed.
 """
@@ -204,10 +204,20 @@ class S3Storage:
         self.client.delete_object(Bucket=self.bucket, Key=self._k(key))
 
     def url(self, key: str, seconds: int | None = None) -> str:
-        if self.local.local_path(key).exists():
-            return self.local.url(key, seconds)
+        """A signed link on the studio's own address; /api/media streams the object from the bucket. Browsers never get
+        the bucket's host: a shared S3 host (Contabo's eu2.contabostorage.com) can sit on Safe Browsing lists because of
+        other customers' files, and Safari then blocks every download from it with a malware warning."""
+        return self.local.url(key, seconds)
+
+    def bucket_url(self, key: str, seconds: int | None = None) -> str:
+        """A presigned link straight to the bucket, for a service that must fetch the file itself (not for browsers)."""
         return self.client.generate_presigned_url("get_object", Params={"Bucket": self.bucket, "Key": self._k(key)},
                                                   ExpiresIn=seconds or get_settings().presign_seconds)
+
+    def open_range(self, key: str, byte_range: str | None = None) -> dict:
+        """The object's body for streaming, with S3's own answer to a single "bytes=a-b" range (passed on as is)."""
+        extra = {"Range": byte_range} if byte_range else {}
+        return self.client.get_object(Bucket=self.bucket, Key=self._k(check_key(key)), **extra)
 
     def check(self) -> dict:
         """Real round trip: upload, read back and delete a small object."""
